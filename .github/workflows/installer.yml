@@ -102,6 +102,10 @@ jobs:
           & "$dir\python\python.exe" -m phenom_translator.cli panel --web --no-browser --close-after 3
           if ($LASTEXITCODE -ne 0) { throw "the web panel did not start and stop" }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt\phnt panel (browser).lnk")) { throw "no browser panel shortcut" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt\phnt panel (network).lnk")) { throw "no network panel shortcut" }
+          & "$dir\python\python.exe" -m phenom_translator.cli panel --web --network --network-port 18773 --no-browser --close-after 4
+          if ($LASTEXITCODE -ne 0) { throw "the network panel did not start and stop" }
+          if (-not (Test-Path "$env:USERPROFILE\phnt\panel\tls\cert.pem")) { throw "no certificate made for the network panel" }
           # a request on the fake XL, through the detached runner as on the instrument PC
           $env:PHNT_CONFIRM = "never"
           '{"a": {"kind": "image", "setup": {"kv": 10}, "acquire": {"size_px": [256, 256], "frames": 1}}, "b": {"kind": "navcam", "navcam": {"overview": true}}}' | Out-File -Encoding ascii studies.json

@@ -67,7 +67,7 @@ let request = null;
 const $ = id => document.getElementById(id);
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c])); }
 async function post(path, body) {
-  try { await fetch(path + "?k=" + KEY, {method: "POST", headers: {"Content-Type": "application/json"},
+  try { await fetch(path + "?k=" + KEY, {method: "POST", headers: {"Content-Type": "application/json", "X-Phnt": "1"},
                                          body: JSON.stringify(body)}); } catch (e) {}
   refresh();
 }
@@ -160,10 +160,24 @@ def make_server(src, port: int = 0) -> ThreadingHTTPServer:
     return httpd
 
 
-def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | None = None) -> int:
+def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | None = None,
+         network: bool = False, network_port: int | None = None) -> int:
     httpd = make_server(src, port)
     print(f"phnt panel in the browser: {httpd.url}\n(this window keeps it running: close it, or Ctrl+C, to stop)",
           flush=True)
+    net = None
+    if network:
+        from . import netpanel
+        try:
+            net = netpanel.make_server(src, network_port or netpanel.PORT)
+        except Exception as e:  # noqa: BLE001 - the local panel goes on
+            print(f"\nthe panel could not be opened to the network ({type(e).__name__}: {e})", flush=True)
+        else:
+            threading.Thread(target=net.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+            print(f"\nfrom other computers: {net.url}\n  certificate SHA-256 fingerprint: {net.tls['fingerprint']}"
+                  f"\n  access: a one-time code from the chat (ask Claude for panel access) or phnt panel-code here"
+                  f"\n  if other computers cannot reach it, allow the port once, as an administrator:"
+                  f"\n    {netpanel.firewall_command(net.port)}", flush=True)
     if open_browser:
         try:
             webbrowser.open(httpd.url)
@@ -177,6 +191,10 @@ def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | N
         pass
     finally:
         httpd.server_close()
+        if net is not None:
+            net.shutdown()
+            net.server_close()
+            netpanel.clear_status()
         src.close()
         time.sleep(0.1)
     return 0

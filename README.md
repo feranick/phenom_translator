@@ -74,6 +74,7 @@ PC's screen (planning.md, Q23).
 | `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live, the request, STOP, Yes/No |
 | `phnt panel --ssh USER@PC` | The same window on another computer (a Mac), fed over SSH by `phnt panel-feed` on the PC (INSTALL.md) |
 | `phnt panel --web [--ssh USER@PC]` | The panel in a web browser, on the PC or (with `--ssh`) on another computer; local only, with a random key in its address |
+| `phnt panel --web --network`, `phnt panel-code` | The PC's browser panel also from other computers: HTTPS (port 8773), opened with a one-time link from the chat (`panel_access`) or `panel-code` |
 | `phnt connect [check]` | The Claude app's SSH entry for another computer; starts the MCP server here to check it |
 | `phnt fake state / set KEY=JSON / reset` | The fake XL's state (`PHNT_MODE=fake`) |
 
@@ -141,6 +142,7 @@ on this instrument; benchmarks with known answers come with each phase.
 | `panel.py` | The operator panel (tkinter): the SEM's state on its own connection, the request, STOP, Yes/No |
 | `render.py` | PNG previews and the fake XL's TIFFs (numpy and the standard library only) |
 | `webpanel.py` | The panel in a web browser: a local web server (127.0.0.1, a random key) over the same sources as `panel.py` |
+| `netpanel.py` | The browser panel on the network: HTTPS with phnt's (or a given) certificate, one-time codes from the chat, sessions |
 | `connect.py`, `winsetup.py` | The Claude app's entry for another computer; the installer's setup step |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
 | `config.py`, `store.py` | Settings; the small JSON files phnt keeps, written atomically |
@@ -150,7 +152,8 @@ on this instrument; benchmarks with known answers come with each phase.
 `phnt-mcp` (stdio; `--http 8772` for HTTP). It answers the handshake at once and reads the instrument only when a
 tool asks. Tools: `study_format`, `validate_studies`, `instrument` (status, discover); from 2a `run_studies` (returns
 at once with the request id), `study_status` (the state; `awaiting_confirmation` with the question the person
-answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG).
+answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG), `panel_access` (a one-time link to the network panel and the certificate's
+fingerprint, when the person asks).
 Later: `get_file`, `run_benchmarks`.
 
 **A request**: the runner takes phnt's lock (one request at a time), checks the instrument (Operational, door
@@ -198,6 +201,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.15 | 2a | the PC's browser panel from other computers: HTTPS, a one-time link from the chat (`panel_access`) |
 | 2026.12.01.14 | 2a | the operator panel in a web browser (`phnt panel --web`, on the PC or with `--ssh`; at log-in as an installer option) |
 | 2026.12.01.13 | 2a | colour images (NavCam) handled; a failed preview no longer fails a study; studies run in the order of their names |
 | 2026.12.01.12 | 2a | the panel's No and Yes buttons apart; H6 passed |

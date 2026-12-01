@@ -140,6 +140,7 @@ Section "phnt (required)" SecCore
   RMDir /r "$INSTDIR\examples"
   Delete "$SMSTARTUP\phnt panel.lnk"                 ; the log-in options are set again by this installation's ticks
   Delete "$SMSTARTUP\phnt panel (browser).lnk"
+  Delete "$SMSTARTUP\phnt panel (network).lnk"
   File /r "${STAGEFILES}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\phnt" "InstallDir" "$INSTDIR"
@@ -168,6 +169,8 @@ Section "Start menu shortcuts" SecMenu
   CreateShortcut "$SMPROGRAMS\phnt\Connect from another computer.lnk" "$PROFILE\phnt\connect.txt"
   CreateShortcut "$SMPROGRAMS\phnt\phnt panel (browser).lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli panel --web" \
     "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
+  CreateShortcut "$SMPROGRAMS\phnt\phnt panel (network).lnk" "$INSTDIR\python\python.exe" \
+    "-m phenom_translator.cli panel --web --network" "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
 !ifdef HAS_TK
   CreateShortcut "$SMPROGRAMS\phnt\phnt panel.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli panel" \
     "$INSTDIR\python\pythonw.exe" 0
@@ -183,10 +186,18 @@ Section /o "Start the operator panel when you log in" SecPanel
 SectionEnd
 !endif
 
-; the browser panel at log-in: its console window (which keeps it running and shows the page's address) minimized
+; the browser panel at log-in: its console window (which keeps it running and shows the page's address) minimized;
+; the network one includes the local page, so it replaces it when both are ticked
+Section /o "Start the browser panel, also for other computers, when you log in" SecNetPanel
+  CreateShortcut "$SMSTARTUP\phnt panel (network).lnk" "$INSTDIR\python\python.exe" \
+    "-m phenom_translator.cli panel --web --network" "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
+SectionEnd
+
 Section /o "Start the browser panel when you log in" SecWebPanel
-  CreateShortcut "$SMSTARTUP\phnt panel (browser).lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli panel --web" \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
+  ${IfNot} ${SectionIsSelected} ${SecNetPanel}
+    CreateShortcut "$SMSTARTUP\phnt panel (browser).lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli panel --web" \
+      "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
+  ${EndIf}
 SectionEnd
 
 Section "-setup" SecSetup
@@ -212,6 +223,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run phnt and phnt-mcp."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: phnt PowerShell, phnt panel (window and browser), Connect from another computer, the guides, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecNetPanel} "As below, and reachable from other computers' browsers: HTTPS on port 8773, opened with a one-time link from the chat (ask Claude for panel access). Windows' firewall must allow the port once (INSTALL.md)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecWebPanel} "The operator panel opens in your browser when you log in to this PC (its small window, minimized, keeps it running and shows its address). Also: Start > phnt > phnt panel (browser)."
 !ifdef HAS_TK
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPanel} "The operator panel (the SEM's state, the request, STOP, Yes/No) opens when you log in to this PC (also: Start > phnt > phnt panel)."
@@ -230,6 +242,12 @@ Function .onInit
   ${IfNot} ${Errors}
     !insertmacro SelectSection ${SecWebPanel}
   ${EndIf}
+  ; /NETPANEL: the browser panel also for other computers, at log-in
+  ClearErrors
+  ${GetOptions} $R0 "/NETPANEL" $R1
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecNetPanel}
+  ${EndIf}
 FunctionEnd
 
 ; ------------------------------------------------------------------------------------------------ uninstall
@@ -245,6 +263,7 @@ Section "Uninstall"
   RMDir /r "$SMPROGRAMS\phnt"
   Delete "$SMSTARTUP\phnt panel.lnk"
   Delete "$SMSTARTUP\phnt panel (browser).lnk"
+  Delete "$SMSTARTUP\phnt panel (network).lnk"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\docs"

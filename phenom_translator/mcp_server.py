@@ -42,6 +42,8 @@ can keep working while they read it, call study_status with wait_s 50 (again whi
 result when it comes; otherwise end your turn with the question, and when they reply (an answer, or "done in the
 panel"), confirm with their answer or call study_status with wait_s.
 STOP: cancel, at any time; also when the person asks to stop.
+Panel from the person's own computer: when they ask for it, panel_access gives a one-time link (with its code)
+and the certificate's fingerprint: give both (the link is for them only; never open it yourself).
 At the end the runner puts kV, spot, field width and WD back as it found them; report what study_status says.
 Studies run in the order of their names (numbers as numbers): number them (1_..., 2_...) when the order matters.
 Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
@@ -137,6 +139,15 @@ def cancel(request: str = "") -> dict:
 def jobs() -> dict:
     """The latest requests and their states, which request holds the instrument, whether the panel runs on the PC."""
     return api.jobs()
+
+
+@server.tool()
+def panel_access() -> dict:
+    """Only when the person asks to open the operator panel from their own computer's browser: a one-time link to the
+    panel running on the PC for the network (5 minutes, one use, one browser) and the certificate's SHA-256
+    fingerprint to check the first time. Give both to the person."""
+    from . import netpanel
+    return netpanel.access()
 
 
 @server.tool()

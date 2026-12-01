@@ -67,7 +67,7 @@ def test_mcp_server_over_stdio():
                 return init, tools, st, vs
     init, tools, st, vs = asyncio.run(go())
     assert "phase 2a" in (init.instructions or "")
-    assert tools == ["cancel", "confirm", "get_image", "instrument", "jobs", "run_studies", "study_format",
-                     "study_status", "validate_studies"]
+    assert tools == ["cancel", "confirm", "get_image", "instrument", "jobs", "panel_access", "run_studies",
+                     "study_format", "study_status", "validate_studies"]
     assert '"can_image": true' in st.content[0].text.replace(" ", "").replace('"can_image":true', '"can_image": true')
     assert json.loads(vs.content[0].text)["a"]["ok"] is True

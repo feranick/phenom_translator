@@ -117,6 +117,34 @@ to open it again after closing the browser tab. The address carries a random key
 question and can stop it, so nothing without the key (another web page in the same browser) can call it, and only
 under the names localhost and 127.0.0.1. `--port N` fixes the port; `--no-browser` prints the address only.
 
+## The operator panel from another computer's browser (network)
+
+The browser panel on the PC can also be opened from another computer's browser, with a one-time link from the
+chat:
+
+1. On the PC, once, as an administrator (PowerShell *Run as administrator*), allow the port in Windows' firewall
+   (`phnt panel --web --network` prints this line with the right path):
+   ```
+   netsh advfirewall firewall add rule name="phnt panel (8773)" dir=in action=allow protocol=TCP localport=8773 program="C:\Users\<user>\AppData\Local\Programs\phnt\python\python.exe"
+   ```
+   Add `remoteip=` with your Mac's address or network to allow only those.
+2. On the PC, start it: *Start > phnt > phnt panel (network)*, or `phnt panel --web --network`, or tick *Start the
+   browser panel, also for other computers, when you log in* in the installer (`/NETPANEL` silently). It also opens
+   the panel in the PC's own browser as before.
+3. In the chat, ask Claude for panel access. Claude gives you a link with a one-time code
+   (`https://<pc>:8773/?code=XXXXXXXX`: one use, 5 minutes) and the certificate's SHA-256 fingerprint. On the PC
+   itself, `phnt panel-code` prints the same.
+4. Open the link on the Mac. The first time, the browser warns that it does not know the certificate: open its
+   details and accept it only if its SHA-256 fingerprint is the one from the chat. The panel opens (no login page);
+   that browser stays connected until the panel restarts (or 12 h). A used or expired link says to ask for a new
+   one.
+
+It is HTTPS with a certificate phnt makes once for the PC's names (in `%USERPROFILE%\phnt\panel\tls`). To use a
+certificate from a known authority instead (for an MIT host name, from MIT's IT), put it there as `cert.pem` (with
+its chain) and `key.pem`: browsers then trust it without a warning; the fingerprint the chat gives is then that
+certificate's. A Let's Encrypt certificate cannot come with the installer: Let's Encrypt must see the name proven
+from the internet or in mit.edu's DNS, and renewed every 90 days.
+
 ## The operator panel on another computer
 
 The panel (the SEM's state live, the request, STOP, Yes/No) runs on the instrument PC (*Start > phnt > phnt panel*),
