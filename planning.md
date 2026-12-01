@@ -426,6 +426,14 @@ prompts) cannot be a window on the instrument PC opened by that server. Options:
 desktop session (logon task) that the server talks to through files in PHNT_HOME, as ls6t's bridge does; or STOP and
 prompts in the chat itself plus a STOP file. To decide at the start of phase 2.
 
+Q24 (phase 2a): does `AbortAcquisition` (called by the watchdog thread on the runner's connection) end a
+running `SemAcquireImage`, or does a STOP wait for the image? Does
+PyPhenom release Python's GIL while it acquires (otherwise no other thread runs until it returns)? TESTING H3.
+`limits.image_s_max` (120 s) bounds the wait until this is known.
+
+Q25 (phase 2a): `np.asarray(acquisition.image)`: does PyPhenom's Image give its pixels to numpy (the PNG preview,
+later the analysis)? Otherwise read them another way (Save to a raw format and read back). TESTING H1.
+
 ## State log
 
 The dated log of what was done, found at the instrument and decided: [planning_log.md](planning_log.md) (add new
@@ -438,7 +446,11 @@ entries at its end).
 3. ~~Phase 1~~ (2026.11.23.1): read-only adapter, fake XL, profile, study format,
    validation, estimates, CLI, MCP server. **At the XL: TESTING.md T0–T6** (install into Python 3.12, status in Standby and live, status while the
    Phenom UI acquires, discover and import the profile, the PPI simulator, the Claude app).
-4. Phase 2: the request lifecycle (request folders, the detached runner, `run_studies` / `study_status` / `cancel` /
+4. **Phase 2a written (2026.12.01.5)**: requests, the runner, the lock, the Yes (chat; the tkinter panel, which
+   also shows the SEM's state live, as Nicola asked 2026-12-01), exclusive access, the watchdog, settings put back,
+   `image` at the current spot and `navcam`; TESTING H0–H8 at the XL. Decided 2026-12-01: the Yes and STOP in the
+   chat by default, the panel optional (Q23); 2a without any sample movement, 2b after it is tested.
+   Phase 2 (the rest, 2b): the request lifecycle (request folders, the detached runner, `run_studies` / `study_status` / `cancel` /
    `jobs`, the instrument lock with `GetExclusiveAccess`), the operator panel (STOP, Yes/No) and the watchdog
    (events), `image`, `navcam`, `move`, `focus` on tiers 1–2; the fake XL's images (a sample with particles and a
    grid, defocus vs WD, drift, stage error with and without backlash); `ppisim.py`; `render.py`, `get_image`,

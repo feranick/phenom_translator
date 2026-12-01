@@ -126,9 +126,11 @@ def test_adapter_uses_only_allowed_pyphenom_names():
     assert not names & adapter.PPI_FORBIDDEN, f"forbidden: {sorted(names & adapter.PPI_FORBIDDEN)}"
 
 
-def test_phase1_adapter_uses_tier0_only():
+def test_phase2a_adapter_never_moves_the_sample():
+    # 2a: reads (tier 0) and imaging (tier 1); stage moves and NavCam <-> SEM (tier 2) wait for 2b, tier 3 never
     tiers = {n: adapter.PPI_ALLOWED[n] for n in _pyphenom_names()}
-    assert all(t == 0 for t in tiers.values()), {n: t for n, t in tiers.items() if t}
+    assert all(t <= 1 for t in tiers.values()), {n: t for n, t in tiers.items() if t > 1}
+    assert {"SemAcquireImage", "GetExclusiveAccess", "AbortAcquisition"} <= set(tiers)
 
 
 def test_allowed_and_forbidden_do_not_overlap():

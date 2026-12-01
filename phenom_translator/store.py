@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -39,7 +40,8 @@ def write_json(p: Path, data: dict) -> dict:
     """Atomic: never a half-written file for a reader (the runner, the MCP server, another app)."""
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
+    # one temporary file per writer: the runner and its watchdog thread (and the panel) write state files at once
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
     replace_retry(tmp, p)
     return data

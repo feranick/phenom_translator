@@ -6,16 +6,21 @@ from __future__ import annotations
 import datetime as _dt
 import importlib.metadata
 import json
+import os
 import platform
+import secrets
+import subprocess
+import sys
 import time
 from pathlib import Path
 
-from . import __version__, adapter, config, profile, store
+from . import __version__, adapter, config, profile, runner, store
 from . import format as fmt
 
-PHASE = 1
-PHASE_NOTE = ("phase 1: read the instrument, validate and estimate studies; running studies arrives with phase 2 "
-              "(image, navcam, move, focus)")
+PHASE = "2a"
+PHASE_NOTE = ("phase 2a: runs image (at the current spot) and navcam (under the NavCam, or the overview); nothing "
+              "moves the sample. Stage moves, NavCam <-> SEM, focus and points: phase 2b")
+RUNNABLE = ("image", "navcam")
 
 
 def tool_status() -> dict:
@@ -264,6 +269,171 @@ def _report_text(rep: dict) -> str:
         lines += [_change_line(c) for c in w["changes"]]
     lines.append(f"FILES: {rep['files']['text']} and {rep['files']['json']} (all details)")
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------------------------- requests (phase 2a)
+
+def runnable(name: str, s: dict) -> list:
+    """What phase 2a cannot run in a study that validates: each with what to do instead."""
+    kind = s.get("kind")
+    if kind not in RUNNABLE:
+        ph = fmt.KINDS.get(kind, {}).get("phase")
+        return [f"{name}: {kind} runs from phase {'2b' if ph == 2 else ph} (this is 2a: image and navcam)"]
+    errs = []
+    if kind == "image":
+        if s.get("points"):
+            errs.append(f"{name}: points need stage moves (phase 2b): one image at the current spot for now")
+        f = (s.get("focus") or {}).get("mode")
+        if s.get("focus") and f != "none":
+            errs.append(f"{name}: focus.mode {f} runs from phase 2b: leave focus out (the focus as it is) or give "
+                        "setup.wd_mm")
+        setup = s.get("setup") or {}
+        for k in ("emission", "charge_reduction"):
+            if k in setup:
+                errs.append(f"{name}: setup.{k} runs from phase 2b")
+        if setup.get("detector") in ("Sed", "Mix"):
+            errs.append(f"{name}: the SED (and Mix) run from phase 2b (the SED must be switched on): a BSD "
+                        "detector for now (All, A–D, NorthSouth, EastWest)")
+    return errs
+
+
+def _new_folder() -> Path:
+    base = config.out_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    f = base / f"run_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
+    f.mkdir()
+    return f
+
+
+def _spawn(folder: Path) -> str:
+    """The runner in its own process, detached, so that it outlives the MCP server's call (and, over SSH, the
+    session when Windows allows it): ls6t's way (labspec_translator/api.py)."""
+    cmd = [sys.executable, "-m", "phenom_translator.cli", "run-request", str(folder)]
+    log = open(folder / "runner.log", "ab")
+    env = dict(os.environ)
+    here = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    kw = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True, cwd=str(folder), env=env)
+    if os.name == "nt":
+        detached, group, breakaway, nowin = 0x00000008, 0x00000200, 0x01000000, 0x08000000
+        try:
+            subprocess.Popen(cmd, creationflags=detached | group | breakaway, **kw)
+            how = "detached (outside the session's job)"
+        except OSError:
+            subprocess.Popen(cmd, creationflags=detached | group | nowin, **kw)
+            how = "detached, inside the session's job: it ends if the app's connection ends"
+    else:
+        subprocess.Popen(cmd, start_new_session=True, **kw)
+        how = "detached (own session)"
+    log.close()
+    return how
+
+
+def run_studies(studies: dict) -> dict:
+    """Validate, check that 2a runs them, take a request folder and start the runner. Returns at once."""
+    v = validate(studies)
+    if not all_ok(v):
+        return {"ok": False, "error": "the studies do not validate: fix every error (validate_studies)",
+                "validation": v}
+    gate = [e for n, s in studies.items() for e in runnable(n, s)]
+    if gate:
+        return {"ok": False, "error": "not runnable in this phase", "errors": gate}
+    prof = profile.load()
+    if config.mode() == "phenom" and not prof.get("reviewed"):
+        return {"ok": False, "error": "the machine profile is not reviewed: a person imports it first "
+                                      "(phnt profile import FILE --who NAME)"}
+    holder = runner.lock_holder()
+    if holder:
+        return {"ok": False, "error": f"the instrument is busy with request {holder.get('request')}: "
+                                      "study_status, or cancel it"}
+    folder = _new_folder()
+    req = {"request": folder.name, "studies": studies, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "mode": config.mode(), "version": __version__, "confirm": runner.confirm_policy(),
+           "estimate_min": round(sum(r["estimate"]["minutes"] for r in v.values()), 2)}
+    store.write_json(folder / "request.json", req)
+    store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
+    how = _spawn(folder)
+    out = {"ok": True, "request": folder.name, "state": "queued", "runner": how, "estimate_min": req["estimate_min"],
+           "confirm": req["confirm"]}
+    if req["confirm"] != "never":
+        out["next"] = ("the runner asks the operator before it starts: call study_status, show its question to the "
+                       "person, and call confirm with their own answer (or they answer in the panel on the PC)")
+    return out
+
+
+def _folder(request: str | None) -> Path | None:
+    base = config.out_dir()
+    if request:
+        f = base / Path(request).name
+        return f if (f / "request.json").exists() else None
+    runs = sorted(base.glob("run_*/request.json"))
+    return runs[-1].parent if runs else None
+
+
+def study_status(request: str | None = None) -> dict:
+    f = _folder(request)
+    if f is None:
+        return {"ok": False, "error": f"no request {request!r}" if request else "no request yet"}
+    st = store.read_json(f / "state.json")
+    out = {"ok": True, **st, "folder": str(f)}
+    res = store.read_json(f / "results.json")
+    if res:
+        out["results"] = {n: {k: v for k, v in r.items() if k != "meta"} for n, r in res.get("studies", {}).items()}
+        for k in ("restored", "restore_errors", "stopped", "error", "confirmations", "exclusive", "watchdog"):
+            if k in res:
+                out[k] = res[k]
+    if st.get("state") not in runner.FINAL and st.get("pid") and not runner.pid_alive(int(st["pid"])):
+        out["warning"] = "the runner is no longer running but did not finish: see runner.log in the folder"
+    return out
+
+
+def confirm(request: str, answer: str, by: str = "chat") -> dict:
+    f = _folder(request)
+    if f is None:
+        return {"ok": False, "error": f"no request {request!r}"}
+    st = store.read_json(f / "state.json")
+    if st.get("state") != "awaiting_confirmation":
+        return {"ok": False, "error": f"request {f.name} is not waiting for a confirmation ({st.get('state')})"}
+    a = str(answer).strip().lower()
+    if a not in ("yes", "no"):
+        return {"ok": False, "error": "answer is yes or no: the person's own answer"}
+    store.write_json(f / "answer.json", {"answer": a, "by": by, "time": time.time()})
+    return {"ok": True, "request": f.name, "answer": a}
+
+
+def cancel(request: str | None = None, by: str = "cancel") -> dict:
+    f = _folder(request)
+    if f is None:
+        return {"ok": False, "error": f"no request {request!r}" if request else "no request"}
+    st = store.read_json(f / "state.json")
+    if st.get("state") in runner.FINAL:
+        return {"ok": True, "request": f.name, "state": st.get("state"), "note": "already finished"}
+    store.write_json(f / "stop", {"by": by, "time": time.time()})
+    return {"ok": True, "request": f.name, "note": "STOP sent: the runner stops within about a second (an image "
+            "already being acquired may finish first), puts the settings back and releases the instrument"}
+
+
+def jobs(n: int = 10) -> dict:
+    base = config.out_dir()
+    rows = []
+    for f in sorted(base.glob("run_*/request.json"))[-n:][::-1]:
+        st = store.read_json(f.parent / "state.json")
+        req = store.read_json(f)
+        rows.append({"request": f.parent.name, "state": st.get("state"), "created": req.get("created"),
+                     "studies": list((req.get("studies") or {}).keys()), "message": st.get("message")})
+    return {"ok": True, "holder": runner.lock_holder(), "panel_running": runner.panel_alive(), "requests": rows}
+
+
+def image_png(request: str, name: str) -> bytes:
+    """A study's image as PNG bytes: the preview the runner wrote (at most 1024 px on its longer side)."""
+    f = _folder(request)
+    if f is None:
+        raise ValueError(f"no request {request!r}")
+    p = f / f"{Path(name).stem}.png"
+    if not p.exists():
+        have = sorted(x.stem for x in f.glob("*.png"))
+        raise ValueError(f"no image {name!r} in {f.name}: {', '.join(have) or 'none yet'}")
+    return p.read_bytes()
 
 
 def _changes(a: dict, b: dict, prefix: str = "") -> dict:

@@ -9,8 +9,12 @@ Runs on Windows, macOS or Linux with Python 3.10+ and pip. It:
   2. builds the phenom-translator wheel and installs it, with its extra mcp and every dependency, as Windows
      wheels into that Python's Lib/site-packages (pip --platform win_amd64: no compiler, nothing runs at
      install time);
-  3. adds the launchers (installer/bin), the guides (Markdown and HTML) and the examples;
-  4. runs makensis (NSIS 3) on installer/phnt.nsi.
+  3. adds tkinter (for the operator panel, `phnt panel`), which the embeddable Python lacks: Lib/tkinter,
+     _tkinter.pyd, the Tcl/Tk DLLs and the tcl folder, copied from a full Windows Python 3.12 (--tk-from FOLDER;
+     by default the Python running this script when it is Windows' 3.12, as on GitHub's runner); without one the
+     installer is built without the panel (it says so);
+  4. adds the launchers (installer/bin), the guides (Markdown and HTML) and the examples;
+  5. runs makensis (NSIS 3) on installer/phnt.nsi.
 
 PyPhenom is not in it: it is the instrument's (licensed to it), and phnt's Python loads it from where the
 Phenom software put it (C:\\Program Files\\Python312\\DLLs). Hence Python 3.12, the version PyPhenom 2.1.0 is
@@ -125,6 +129,29 @@ def install_packages(whl: Path, site: Path, tag: str, wheels: str | None):
         shutil.rmtree(junk, ignore_errors=True)
 
 
+def copy_tk(pydir: Path, tag: str, src: str | None) -> bool:
+    """tkinter into the embeddable Python: the package into site-packages, _tkinter.pyd and the Tcl/Tk DLLs next to
+    python.exe, and tcl/ (the Tcl and Tk libraries, found by _tkinter at sys.prefix/tcl)."""
+    base = Path(src) if src else (Path(sys.base_prefix) if os.name == "nt" and
+                                  f"{sys.version_info.major}{sys.version_info.minor}" == tag else None)
+    if base is None:
+        log("tkinter: no Windows Python 3.12 to take it from (--tk-from): the installer has no panel")
+        return False
+    lib, dlls, tcl = base / "Lib" / "tkinter", base / "DLLs", base / "tcl"
+    need = [lib, dlls / "_tkinter.pyd", tcl]
+    missing = [str(p) for p in need if not p.exists()]
+    if missing:
+        log(f"tkinter: {base} lacks {', '.join(missing)}: the installer has no panel")
+        return False
+    shutil.copytree(lib, pydir / "Lib" / "site-packages" / "tkinter",
+                    ignore=shutil.ignore_patterns("__pycache__", "test", "tests"))
+    for dll in ["_tkinter.pyd"] + [p.name for p in dlls.glob("t*86t.dll")] + [p.name for p in dlls.glob("zlib*.dll")]:
+        shutil.copy2(dlls / dll, pydir / dll)
+    shutil.copytree(tcl, pydir / "tcl", ignore=shutil.ignore_patterns("*demos*", "*.lib", "*.a"))
+    log(f"tkinter: from {base}")
+    return True
+
+
 def render_docs(dest: Path):
     """The guides as Markdown and HTML (the HTML opens with a double click on any Windows PC)."""
     tools = BUILD / "tools"
@@ -171,6 +198,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-nsis", action="store_true", help="stage the files only")
     ap.add_argument("--out", default=str(ROOT / "dist"), help="where the setup goes (default dist/)")
     ap.add_argument("--sign", help='a command to sign the result, with {file} for its path')
+    ap.add_argument("--tk-from", help="a full Windows Python 3.12 folder to take tkinter from (the panel)")
     a = ap.parse_args(argv)
     ver = version()
     stage = BUILD / "stage"
@@ -179,6 +207,7 @@ def main(argv=None) -> int:
     tag = stage_python(get_python_zip(a.python, a.python_zip), stage / "python")
     log(f"embeddable Python 3.{tag[1:]}")
     install_packages(build_wheel(), stage / "python" / "Lib" / "site-packages", tag, a.wheels)
+    has_tk = copy_tk(stage / "python", tag, a.tk_from)
     shutil.copytree(HERE / "bin", stage / "bin")
     render_docs(stage / "docs")
     shutil.copytree(ROOT / "examples", stage / "examples")
@@ -194,7 +223,8 @@ def main(argv=None) -> int:
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     exe = out / f"phnt-setup-{ver}.exe"
-    run([mk, "-V2", f"-DVERSION={ver}", f"-DSTAGE={stage}", f"-DOUTFILE={exe}", HERE / "phnt.nsi"])
+    run([mk, "-V2", f"-DVERSION={ver}", f"-DSTAGE={stage}", f"-DOUTFILE={exe}"] + (["-DHAS_TK=1"] if has_tk else [])
+        + [HERE / "phnt.nsi"])
     if a.sign:
         run(shlex.split(a.sign.replace("{file}", str(exe)), posix=os.name != "nt"))
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()

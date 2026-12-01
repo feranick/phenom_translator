@@ -92,10 +92,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content validate.json; throw "the examples do not validate" }
           & "$dir\bin\phnt.cmd" connect check
           if ($LASTEXITCODE -ne 0) { throw "the MCP server does not start as an app would" }
+          # the operator panel: tkinter in the bundled Python, the window opens and closes
+          & "$dir\python\python.exe" -c "import tkinter; r = tkinter.Tk(); print('tk', tkinter.TkVersion); r.destroy()"
+          if ($LASTEXITCODE -ne 0) { throw "tkinter does not work in the bundled Python" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt\phnt panel.lnk")) { throw "no panel shortcut" }
+          & "$dir\python\python.exe" -m phenom_translator.cli panel --close-after 5
+          if ($LASTEXITCODE -ne 0) { throw "the panel did not open and close" }
+          # a request on the fake XL, through the detached runner as on the instrument PC
+          $env:PHNT_CONFIRM = "never"
+          '{"a": {"kind": "image", "setup": {"kv": 10}, "acquire": {"size_px": [256, 256], "frames": 1}}, "b": {"kind": "navcam", "navcam": {"overview": true}}}' | Out-File -Encoding ascii studies.json
+          $r = & "$dir\bin\phnt.cmd" run studies.json | Out-String | ConvertFrom-Json
+          if (-not $r.ok) { $r | ConvertTo-Json -Depth 6; throw "run refused" }
+          $final = @("done", "failed", "stopped", "refused", "not_confirmed")
+          for ($i = 0; $i -lt 120; $i++) {
+            $st = & "$dir\bin\phnt.cmd" request status $r.request | Out-String | ConvertFrom-Json
+            if ($final -contains $st.state) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          $st | ConvertTo-Json -Depth 6
+          if ($st.state -ne "done" -or -not $st.results.a.ok -or -not $st.results.b.ok) {
+            Get-Content "$env:USERPROFILE\phnt_runs\$($r.request)\runner.log"; throw "the request on the fake XL did not finish"
+          }
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           Start-Sleep -Seconds 15
           if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
           if (-not (Test-Path "$env:USERPROFILE\phnt\connect.txt")) { throw "the uninstaller removed the user's data" }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt") { throw "the uninstaller left the Start menu folder" }
 
       - uses: actions/upload-artifact@v6
         if: always()

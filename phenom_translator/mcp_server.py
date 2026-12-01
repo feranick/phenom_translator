@@ -18,29 +18,31 @@ import inspect
 from . import api
 
 try:  # MCP Python SDK 2.x
-    from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver import Image, MCPServer as _Server
     from mcp.server.mcpserver.exceptions import ToolError
     _V2 = True
 except ImportError:  # 1.x
-    from mcp.server.fastmcp import FastMCP as _Server
+    from mcp.server.fastmcp import FastMCP as _Server, Image
     from mcp.server.fastmcp.exceptions import ToolError
     _V2 = False
 
-INSTRUCTIONS = """phenom-translator (phnt) prepares and (from phase 2) runs SEM studies on a Thermo Scientific Phenom XL
-with EDS, through PyPhenom on the instrument PC. This is phase 1: it reads the instrument (read only) and validates
-and estimates studies; it does not move the stage, switch the beam or acquire anything yet. Say so if asked to.
+INSTRUCTIONS = """phenom-translator (phnt) runs SEM studies on a Thermo Scientific Phenom XL with EDS, through
+PyPhenom on the instrument PC, while a person can watch (the panel on the PC) and stop it.
+This is phase 2a: it runs `image` (one SEM image at the current spot, with kV, spot, WD, field width, detector and
+frames as asked) and `navcam` (a NavCam image with the sample already under the NavCam, or the Phenom's overview). It
+does not move the stage, switch between NavCam and SEM, focus, or take EDS spectra yet: say so if asked.
 Only these tools reach the instrument. Never use scripts, shell commands or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
-Workflow: study_format once (kinds, blocks, units, this instrument's ranges, presets and limits, licenses);
-instrument status for the instrument now (summary.can_image, warnings); write {name: study}; validate_studies and
-fix every error (each says the fix); report the estimate.
-Kinds: image, navcam, move, focus (phase 2); montage, series, calibration, particles (phase 3); eds_point, eds_grid
-(phase 4). EDS on this XL: raw spectra, peaks and element identification; no quantification and no EDS maps (Thermo
-licenses it does not have): say so rather than promising compositions.
-Conventions: stage offsets in µm from the home spot; scan_center and EDS spots as fractions of the field width
-(+x right, +y down); kV positive; presets by name (setup.kv "Analysis", setup.spot "Map").
-Limits come from the profile a person reviewed; the LLM cannot change them: give the person the command
-(phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s."""
+Workflow: study_format once (kinds, blocks, units, ranges, presets, limits); instrument status (summary.can_image,
+warnings); write {name: study}; validate_studies and fix every error (each says the fix); run_studies; then
+study_status until the state is final (done, stopped, failed, refused, not_confirmed); get_image to look.
+Confirmation: when study_status says awaiting_confirmation, show its question to the person word for word and call
+confirm only with the person's own answer, never on your own. The person may answer in the panel instead.
+STOP: cancel, at any time; also when the person asks to stop.
+At the end the runner puts kV, spot, field width and WD back as it found them; report what study_status says.
+Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
+(setup.kv "Analysis", setup.spot "Map"). Limits come from the profile a person reviewed; the LLM cannot change them:
+give the person the command (phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s."""
 
 server = _Server("phenom-translator", instructions=INSTRUCTIONS)
 
@@ -93,6 +95,48 @@ def instrument(action: str = "status") -> dict:
     the instrument's properties (presets, EDX geometry), saved, and a profile proposal for a person to review
     (it does not change the profile in use)."""
     return api.instrument(action)
+
+
+@server.tool()
+def run_studies(studies: dict) -> dict:
+    """Run {name: study} (phase 2a: image, navcam): validated, then a request folder and a runner in the background.
+    Returns at once with the request id; follow it with study_status. The runner asks the operator first
+    (study_status: awaiting_confirmation)."""
+    return api.run_studies(studies)
+
+
+@server.tool()
+def study_status(request: str = "") -> dict:
+    """A request's state (queued, starting, awaiting_confirmation with its question, running with the study,
+    done, stopped, failed, refused, not_confirmed), its results per study (files, settings read back, seconds),
+    what was put back at the end. The newest request when none is given."""
+    return api.study_status(request or None)
+
+
+@server.tool()
+def confirm(request: str, answer: str) -> dict:
+    """The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer
+    for them."""
+    return api.confirm(request, answer, by="chat")
+
+
+@server.tool()
+def cancel(request: str = "") -> dict:
+    """STOP a request (the newest when none is given): the runner stops within about a second, puts the settings
+    back and releases the instrument."""
+    return api.cancel(request or None, by="chat")
+
+
+@server.tool()
+def jobs() -> dict:
+    """The latest requests and their states, which request holds the instrument, whether the panel runs on the PC."""
+    return api.jobs()
+
+
+@server.tool()
+def get_image(request: str, name: str) -> Image:
+    """A study's image (the preview PNG, at most 1024 px) to look at: request id and study name."""
+    return Image(data=api.image_png(request, name), format="png")
 
 
 def main() -> None:

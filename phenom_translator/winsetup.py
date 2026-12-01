@@ -135,6 +135,11 @@ def install(python: Path, bindir: Path, add_path: bool, compile_: bool, log: Log
         log("the installed packages do not load: the installation is incomplete")
         return 1
     pyphenom(log)
+    try:
+        import tkinter  # noqa: F401
+        log(f"tkinter {tkinter.TkVersion}: the operator panel (phnt panel) can run")
+    except Exception as exc:  # noqa: BLE001
+        log(f"no tkinter ({exc}): the operator panel cannot run here; the chat asks and stops instead")
     if compile_:
         import compileall
         import re

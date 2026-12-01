@@ -36,6 +36,7 @@ DEFAULT = {
         "spot_max": 5.1, "spot_max_sensitive": 3.3,
         "max_move_mm": 10.0,          # stage, from the home spot
         "frames_max": 64, "dwell_us_max": 100.0,
+        "image_s_max": 120.0,         # one image: a STOP may wait for it (Q24)
         "eds_live_s_max": 10.0,       # one spectrum: a spectrum cannot be stopped early (Q19)
         "eds_points_max": 4096,
         "montage_tiles_max": 400,
@@ -67,7 +68,7 @@ DEFAULT = {
 # keys only a person changes, and the bounds a value must stay within
 LIMIT_BOUNDS = {"kv_max": (4.8, 20.5), "kv_max_sensitive": (4.8, 20.5), "spot_max": (0.0, 5.8),
                 "spot_max_sensitive": (0.0, 5.8), "max_move_mm": (0.0, 50.0), "frames_max": (1, 256),
-                "dwell_us_max": (0.05, 1000.0), "eds_live_s_max": (0.1, 120.0), "eds_points_max": (1, 100000),
+                "dwell_us_max": (0.05, 1000.0), "image_s_max": (1.0, 3600.0), "eds_live_s_max": (0.1, 120.0), "eds_points_max": (1, 100000),
                 "montage_tiles_max": (1, 10000), "series_count_max": (1, 100000),
                 "study_minutes_max": (1.0, 1440.0), "request_minutes_max": (1.0, 1440.0)}
 

@@ -376,6 +376,13 @@ def _cross_checks(kind, s, prof, errors, warnings):
     if sensitive and "kv" not in setup:
         warnings.append(f"sensitive sample without setup.kv: the instrument's kV is used if within "
                         f"limits.kv_max_sensitive ({lim['kv_max_sensitive']} kV), otherwise the study stops")
+    # one image's time: a STOP may have to wait for an image being acquired (Q24)
+    if kind in ("image", "montage", "series", "calibration", "particles") and acq:
+        t = plan.image_s({**acq, "size_px": acq.get("size_px") or [1024, 1024]}, prof)
+        cap = lim.get("image_s_max", 120.0)
+        if t > cap:
+            errors.append(f"one image takes about {t:.0f} s, above limits.image_s_max = {cap:g} s (a STOP may wait "
+                          "for it): fewer frames, a smaller size or a shorter dwell")
     # image geometry
     if "hfw_um" in acq and "pixel_um" in acq:
         errors.append("acquire: give hfw_um or pixel_um, not both")

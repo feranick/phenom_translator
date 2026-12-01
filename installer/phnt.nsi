@@ -58,9 +58,9 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "This installs phnt, which lets an LLM app (the Claude desktop app) read and, in later versions, drive a Thermo Scientific Phenom XL through PyPhenom, with checked limits.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python and the phnt commands. PyPhenom is not part of it: phnt uses the one the Phenom software installed (C:\Program Files\Python312\DLLs).$\r$\n$\r$\nInstall it with the Windows account that the Claude app on your other computer will log in as over SSH.$\r$\n$\r$\nBefore continuing: quit the Claude app on the other computer if it uses phnt (a running phnt cannot be replaced). The Phenom software can stay open."
 !define MUI_FINISHPAGE_TITLE "phnt is installed"
-!define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md):$\r$\n$\r$\n1. Start > phnt > phnt PowerShell, then: phnt instrument status (the Phenom now; read only).$\r$\n2. To use phnt from the Claude app on another computer (your Mac): this PC needs the OpenSSH server and your key; connect.txt (opened below) has the check command and the app's entry, with this installation's paths.$\r$\n3. On an update: nothing to change in the app."
+!define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md):$\r$\n$\r$\n1. Start > phnt > phnt PowerShell, then: phnt instrument status.$\r$\n2. From the Claude app on another computer: connect.txt (below) has its entry."
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Show how to connect from another computer (connect.txt)"
+!define MUI_FINISHPAGE_RUN_TEXT "Show how to connect from another computer"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenConnect
 !define MUI_FINISHPAGE_SHOWREADME ""
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Show the installation guide"
@@ -151,9 +151,20 @@ Section "Start menu shortcuts" SecMenu
   CreateShortcut "$SMPROGRAMS\phnt\phnt PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\phnt-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
   CreateShortcut "$SMPROGRAMS\phnt\Connect from another computer.lnk" "$PROFILE\phnt\connect.txt"
+!ifdef HAS_TK
+  CreateShortcut "$SMPROGRAMS\phnt\phnt panel.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli panel" \
+    "$INSTDIR\python\pythonw.exe" 0
+!endif
   CreateShortcut "$SMPROGRAMS\phnt\phnt guides.lnk" "$INSTDIR\docs"
   CreateShortcut "$SMPROGRAMS\phnt\Uninstall phnt.lnk" "$INSTDIR\uninstall.exe"
 SectionEnd
+
+!ifdef HAS_TK
+Section /o "Start the operator panel when you log in" SecPanel
+  CreateShortcut "$SMSTARTUP\phnt panel.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli panel" \
+    "$INSTDIR\python\pythonw.exe" 0
+SectionEnd
+!endif
 
 Section "-setup" SecSetup
   StrCpy $1 "--compile"
@@ -177,7 +188,10 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run phnt and phnt-mcp."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: phnt PowerShell, Connect from another computer, the guides, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: phnt PowerShell, phnt panel, Connect from another computer, the guides, Uninstall."
+!ifdef HAS_TK
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPanel} "The operator panel (the SEM's state, the request, STOP, Yes/No) opens when you log in to this PC (also: Start > phnt > phnt panel)."
+!endif
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
@@ -197,6 +211,7 @@ Section "Uninstall"
     Pop $0
   ${EndIf}
   RMDir /r "$SMPROGRAMS\phnt"
+  Delete "$SMSTARTUP\phnt panel.lnk"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\docs"

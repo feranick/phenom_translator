@@ -7,8 +7,10 @@ Nothing else in phnt imports PyPhenom. The adapter offers a fixed set of verbs, 
   2  stage       inside a request, within the profile's limits: backlash-corrected moves, NavCam <-> SEM
   3  operator    never inside a study, each after the operator's Yes: load, unload, door, activate, standby
 
-This version (phase 1) implements tier 0 only. PPI_ALLOWED lists every PyPhenom name the adapter may use (with the
-tier that will use it); PPI_FORBIDDEN lists the names it must never use. tests/test_adapter.py reads this file's
+Phase 1 implemented tier 0; phase 2a adds the tier-1 imaging verbs the runner uses inside a request (exclusive
+access, kV, spot, HFW, WD, SEM and NavCam acquisitions, abort, save). Nothing in 2a moves the sample (tier 2: phase
+2b). PPI_ALLOWED lists every PyPhenom name the adapter may use (with the tier that will use it); PPI_FORBIDDEN lists
+the names it must never use. tests/test_adapter.py reads this file's
 source and fails on any PyPhenom name outside PPI_ALLOWED or inside PPI_FORBIDDEN.
 
 Conventions (measured on the XL, 2026-11-23, see planning.md):
@@ -28,7 +30,7 @@ PPI_ALLOWED = {
     "Error": 0, "Position": 1, "Size": 1, "ScanParams": 1, "ScanParamsEx": 1, "DetectorMode": 1, "ScanMode": 1,
     "EdsTimeType": 1, "NavigationAlgorithm": 2, "ImagingDevice": 2, "OperationalMode": 0, "Save": 1,
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
-    "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1,
+    "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1,
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,
@@ -223,6 +225,25 @@ class Adapter:
     # what changes from second to second: read often by watches (and the phase-2 watchdog); a full status took
     # 0.39 s on the XL (2026-11-23), too long to poll fast
     QUICK = ("instrument_mode", "operational_mode", "door", "sed", "charge_reduction", "viewing_mode", "spectrometer")
+
+    # ---- tier 1 (phase 2a): only the runner calls these, inside a request that holds the instrument -------------
+    def as_found(self) -> dict:
+        """The settings a request may change, read before it does (restored at its end)."""
+        return {"kv": self.high_tension()["kv"], "spot": self.spot()["value"], "hfw_m": self.hfw()["hfw_m"],
+                "wd_m": self.wd()["wd_m"]}
+
+    def exclusive_get(self, message: str): raise NotImplementedError
+    def exclusive_release(self): raise NotImplementedError
+    def set_kv(self, kv_: float) -> float: raise NotImplementedError
+    def set_spot(self, value: float) -> float: raise NotImplementedError
+    def set_hfw(self, hfw_m: float) -> float: raise NotImplementedError
+    def set_wd(self, wd_m: float) -> float: raise NotImplementedError
+    def keep_awake(self): raise NotImplementedError
+    def abort(self): raise NotImplementedError
+    def acquire_sem(self, acq: dict) -> dict: raise NotImplementedError
+    def acquire_navcam(self, size_px, frames: int = 1) -> dict: raise NotImplementedError
+    def navcam_overview(self) -> dict: raise NotImplementedError
+    def save(self, acq: dict, path) -> str: raise NotImplementedError
 
     def status(self) -> dict:
         """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status."""
@@ -452,6 +473,72 @@ class PhenomAdapter(Adapter):
     def features(self):
         return list(self._p.GetActivatedFeatures())
 
+    # ---- tier 1 (phase 2a) ---------------------------------------------------------------------------------------
+    def exclusive_get(self, message):
+        self._p.GetExclusiveAccess(message)
+
+    def exclusive_release(self):
+        self._p.ReleaseExclusiveAccess()
+
+    def set_kv(self, kv_):
+        # PyPhenom reports the high tension negative on the XL (−15000 V): it is set with the sign it reports (Q2,
+        # checked on PyPhenom's simulator first, TESTING H2), and the runner checks the read-back
+        sign = -1.0 if self._p.GetSemHighTension() < 0 else 1.0
+        self._p.SetSemHighTension(sign * abs(float(kv_)) * 1000.0)
+        return kv(self._p.GetSemHighTension())
+
+    def set_spot(self, value):
+        self._p.SetSemSpotSize(float(value))
+        return self._p.GetSemSpotSize()
+
+    def set_hfw(self, hfw_m):
+        self._p.SetHFW(float(hfw_m))
+        return self._p.GetHFW()
+
+    def set_wd(self, wd_m):
+        self._p.SetSemWD(float(wd_m))
+        return self._p.GetSemWD()
+
+    def keep_awake(self):
+        self._p.ResetStandbyTimer()
+
+    def abort(self):
+        # documented for BeginSemAcquisition; whether it ends a SemAcquireImage running in another thread is Q24
+        self._p.AbortAcquisition()
+
+    def acquire_sem(self, acq):
+        ppi = self.ppi
+        w, h = acq["size_px"]
+        ex = acq.get("dwell_us") is not None or bool(acq.get("drift_correction"))
+        sp = ppi.ScanParamsEx() if ex else ppi.ScanParams()
+        sp.size = ppi.Size(int(w), int(h))
+        sp.nFrames = int(acq.get("frames", 1))
+        sp.detector = getattr(ppi.DetectorMode, acq.get("detector", "All"))
+        sp.hdr = bool(acq.get("hdr", False))
+        sp.scale = float(acq.get("scan_scale", 1.0))
+        cx, cy = acq.get("scan_center") or [0.0, 0.0]
+        sp.center = ppi.Position(float(cx), float(cy))
+        if ex:
+            sp.dwellTime = float(acq.get("dwell_us") or 0.32) * 1e-6
+            sp.driftCorrect = bool(acq.get("drift_correction", False))
+            a = self._p.SemAcquireImageEx(sp)
+        else:
+            a = self._p.SemAcquireImage(sp)
+        return _acquisition(a, "sem")
+
+    def acquire_navcam(self, size_px, frames=1):
+        cp = self.ppi.CamParams()
+        cp.size = self.ppi.Size(int(size_px[0]), int(size_px[1]))
+        cp.nFrames = int(frames)
+        return _acquisition(self._p.NavCamAcquireImage(cp), "navcam")
+
+    def navcam_overview(self):
+        return _acquisition(self._p.NavCamGetOverviewImage(), "overview")
+
+    def save(self, acq, path):
+        self.ppi.Save(acq["raw"], str(path))      # TIFF with the Phenom's metadata
+        return str(path)
+
     def properties(self):
         out = {}
         for n in self._p.GetPropertyNames():
@@ -465,6 +552,56 @@ class PhenomAdapter(Adapter):
             else:
                 out[n] = None
         return out
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pair(v):
+    """A PyPhenom (x, y) or (width, height) value as [a, b]; a plain number as [v, v]."""
+    for a, b in (("x", "y"), ("width", "height")):
+        if hasattr(v, a) and hasattr(v, b):
+            return [_num(getattr(v, a)), _num(getattr(v, b))]
+    n = _num(v)
+    return [n, n] if n is not None else None
+
+
+META = {"pixelSize": "pixel_m", "position": "stage_m", "highVoltage": "high_tension_v", "workingDistance": "wd_m",
+        "dwellTime": "dwell_s", "spotSize": "spot", "emissionCurrent": "emission_a", "integrations": "frames",
+        "samplePressureEstimate": "pressure_pa", "time": "time_s", "detector": "detector", "rotation": "rotation_rad",
+        "scanCenter": "scan_center", "scanScale": "scan_scale"}
+
+
+def _acquisition(a, kind: str) -> dict:
+    """An Acquisition as {array (numpy, or None with the reason), meta, raw}. The image's pixels: numpy's array
+    interface on PyPhenom's Image (to confirm at the XL: TESTING H1); the TIFF is written by PyPhenom either way."""
+    import numpy as np
+    out = {"kind": kind, "raw": a, "meta": {}, "array": None}
+    try:
+        arr = np.asarray(a.image)
+        if arr.dtype == object or arr.ndim < 2:
+            raise TypeError(f"not an image array (dtype {arr.dtype}, shape {arr.shape})")
+        out["array"] = arr
+    except Exception as e:  # noqa: BLE001
+        out["array_error"] = f"{type(e).__name__}: {e}"
+    m = getattr(a, "metadata", None)
+    for k, name in META.items():
+        v = getattr(m, k, None) if m is not None else None
+        if v is None:
+            continue
+        if k in ("pixelSize", "position", "scanCenter"):
+            out["meta"][name] = _pair(v)
+        elif k == "detector":
+            out["meta"][name] = short(v)
+        else:
+            out["meta"][name] = _num(v)
+    if out["meta"].get("high_tension_v") is not None:
+        out["meta"]["kv"] = kv(out["meta"]["high_tension_v"])
+    return out
 
 
 def get(mode: str | None = None) -> Adapter:

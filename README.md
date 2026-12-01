@@ -20,13 +20,14 @@ does not have), anything that changes the instrument's calibration, alignment, p
 | Phase | What | State |
 |---|---|---|
 | 1 | Read the instrument (read only), machine profile from discovery, study format, validation and estimates, CLI, MCP server, fake XL | **done** |
-| 2 | `image`, `navcam`, `move`, `focus`; request folders and the runner, the instrument lock, the operator panel (STOP, Yes/No), the watchdog | next |
+| 2a | Requests (a runner in the background, one at a time), the operator's Yes (chat, or the panel), STOP, the watchdog, settings put back; `image` at the current spot, `navcam`; the operator panel (tkinter) | **written** (2026.12.01.5), to test at the XL |
+| 2b | `move`, `focus`, points, NavCam <-> SEM, the SED | next |
 | 3 | `montage` (phnt's own stitching), `series`, `calibration`, `particles` | |
 | 4 | `eds_point`, `eds_grid`, particles with EDS | |
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
 
-Phase 1 never moves the stage, switches the beam or acquires anything: the adapter uses only read-only PyPhenom
-calls, and the tests check its source against the list of allowed and forbidden PyPhenom names.
+Phase 2a acquires images but never moves the sample: the adapter uses read (tier 0) and imaging (tier 1) PyPhenom
+calls only, and the tests check its source against the lists of allowed and forbidden PyPhenom names and tiers.
 
 ## Install
 
@@ -67,6 +68,11 @@ PC's screen (planning.md, Q23).
 | `phnt instrument discover` | The same plus the instrument's properties, saved; writes `profile.proposed.json` |
 | `phnt profile show / default / propose / import FILE / set KEY VALUE` | The machine profile; only a person imports or changes it |
 | `phnt report [--watch S] [--every S] [--out FILE]` | Everything for a test session in two files (short text, full JSON): versions, the instrument now, the profile and proposal, the simulator; `--watch` reads every 0.5 s (a full status every 30 s) and lists every change of state and read error while someone uses the Phenom UI |
+| `phnt run studies.json` | Runs the studies (2a: `image`, `navcam`) in the background; prints the request id |
+| `phnt request status / confirm ID yes\|no / cancel [ID]` | A request's state and results; the operator's answer; STOP |
+| `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
+| `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live, the request, STOP, Yes/No |
+| `phnt connect [check]` | The Claude app's SSH entry for another computer; starts the MCP server here to check it |
 | `phnt fake state / set KEY=JSON / reset` | The fake XL's state (`PHNT_MODE=fake`) |
 
 ## A study
@@ -128,17 +134,30 @@ on this instrument; benchmarks with known answers come with each phase.
 | `fake.py` | phnt's own XL for any OS, answering with the values measured on 2026-11-23 |
 | `profile.py` | The machine profile: defaults, the proposal from a discovery, import and set by a person |
 | `format.py` | One schema per block and kind: validation and `study_format` from the same source |
-| `plan.py` | Time estimates from the measured timings (study -> PyPhenom calls from phase 2) |
+| `plan.py` | Time estimates from the measured timings |
+| `runner.py` | A request in its own process: the lock, the operator's Yes, exclusive access, the studies, the watchdog (STOP, door, mode, Standby), the settings put back, results |
+| `panel.py` | The operator panel (tkinter): the SEM's state on its own connection, the request, STOP, Yes/No |
+| `render.py` | PNG previews and the fake XL's TIFFs (numpy and the standard library only) |
+| `connect.py`, `winsetup.py` | The Claude app's entry for another computer; the installer's setup step |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
 | `config.py`, `store.py` | Settings; the small JSON files phnt keeps, written atomically |
 
 ## For LLM tools: the MCP server
 
 `phnt-mcp` (stdio; `--http 8772` for HTTP). It answers the handshake at once and reads the instrument only when a
-tool asks. Tools in phase 1: `study_format`, `validate_studies`, `instrument` (status, discover). From phase 2:
-`run_studies` and `study_status` (`wait_s` up to 50 s; long runs come back pending with an ETA: polling costs tokens,
-so past about 5 minutes the model tells the user when to come back), `cancel`, `jobs`, `get_file`, `get_image`,
-`get_inputs`, `run_benchmarks`, `bench_status`.
+tool asks. Tools: `study_format`, `validate_studies`, `instrument` (status, discover); from 2a `run_studies` (returns
+at once with the request id), `study_status` (the state; `awaiting_confirmation` with the question the person
+answers), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG).
+Later: `get_file`, `run_benchmarks`.
+
+**A request**: the runner takes phnt's lock (one request at a time), checks the instrument (Operational, door
+closed), asks the operator (`PHNT_CONFIRM`: in the chat, and in the panel if it runs; the first answer counts), takes
+PyPhenom's exclusive access, reads kV, spot, field width and WD as found, runs the studies with the watchdog beside
+it, and always puts those settings back and releases everything at the end. Each image: `<study>.tiff` (PyPhenom's,
+with the Phenom's metadata), `<study>.png` (a preview), `<study>.json` (settings read back, metadata, time);
+`results.json` and `state.json` for the request; `runner.log`. STOP (`cancel`, `phnt stop`, the panel) and the
+watchdog (door, Standby, health, the operating mode changed in the Phenom UI) end the request within about a
+second; an image being acquired may finish first (Q24), which `limits.image_s_max` bounds.
 
 ## Settings
 
@@ -150,6 +169,9 @@ so past about 5 minutes the model tells the user when to come back), `cancel`, `
 | `PHNT_OUT` | request folders; the simulators' records (`sim_*`) | `~/phnt_runs` |
 | `PHNT_PROFILE` | the machine profile | `$PHNT_HOME/profile.json` |
 | `PHNT_MAX_MINUTES` | ceiling for one study's estimate (below `limits.study_minutes_max`) | unset |
+| `PHNT_CONFIRM` | the operator's Yes: before each `request`, each `study`, or `never` | `request` |
+| `PHNT_CONFIRM_TIMEOUT_S` | how long the runner waits for the answer | `600` |
+| `PHNT_EXCLUSIVE` | take PyPhenom's exclusive access for a request (`off` to skip) | `on` |
 
 phnt has no setting for credentials: PyPhenom connects with the PPI license installed on the instrument PC, and phnt
 never reads, stores or prints license details.
@@ -157,8 +179,9 @@ never reads, stores or prints license details.
 ## Files
 
 ```
-phenom_translator/   adapter.py, fake.py, profile.py, format.py, plan.py, api.py, cli.py, mcp_server.py, config.py,
-                     store.py
+phenom_translator/   adapter.py, fake.py, profile.py, format.py, plan.py, runner.py, panel.py, render.py, api.py,
+                     cli.py, mcp_server.py, connect.py, winsetup.py, config.py, store.py
+installer/           build_installer.py, phnt.nsi, bin/ (launchers); the workflow in .github/workflows
 tests/               pytest: the fake XL, and PhenomAdapter on a PyPhenom stand-in (tests/ppi_stub)
 examples/            studies.json
 docs/discovery/      the PyPhenom dumps, the probe, the EDS bring-up scripts and their results
@@ -172,6 +195,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.5 | 2a | requests, the operator's Yes (chat or panel), STOP, watchdog, settings put back; `image` and `navcam`; the operator panel (tkinter, in the installer) |
 | 2026.12.01.4 | 1 | placeholders for the sample user and PC name in the code and tests |
 | 2026.12.01.3 | 1 | T6 passed from the Mac over SSH: phase 1 complete |
 | 2026.12.01.2 | 1 | Windows installer (`phnt-setup-<version>.exe`, built on GitHub for every tag), `phnt connect`, INSTALL.md |

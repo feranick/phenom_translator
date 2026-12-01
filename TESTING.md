@@ -54,6 +54,47 @@ computer, over SSH"). First, from the Mac's terminal, `ssh -x <user>@<instrument
 phenom_translator.cli instrument status'` must give the same status as at the PC (PyPhenom and its license work in an
 SSH session); then the two questions in the app.
 
+## Phase 2a: images and NavCam, no sample movement
+
+From 2026.12.01.5, installed with its setup (I1), the Claude app on the Mac connected (T6). The sample under the
+SEM in focus, in live imaging, unless a step says otherwise. Each step from the Mac's Claude app unless it says
+`phnt` (the phnt PowerShell on the PC). Answers to Q2, Q3, Q10, Q24 go in planning.md.
+
+**H0 The panel.** *Start > phnt > phnt panel* on the PC (over remote desktop). Pass: the window shows the SEM's
+state as the Phenom UI does (modes, kV, spot, WD, field, vacuum, SED, stage, EDS) and follows a change made in the
+Phenom UI (the field width) within a few seconds; no read errors. Note how it looks and what is missing.
+
+**H1 The first image.** "Take a 1024×1024 image at the current spot, 2 frames, field as it is". Pass: the app
+validates, runs, shows the question (the stage does not move); answer yes in the chat; `done` in a few seconds;
+`get_image` shows the image; on the PC, `%USERPROFILE%\phnt_runs\run_...\` has the TIFF (it opens in the Phenom
+software or ImageJ, with the Phenom's data bar or metadata), the PNG and the JSON (pixel size, kV, WD). If the
+results say "no preview: the image's pixels were not readable", note the reason (numpy and PyPhenom's Image).
+
+**H2 kV and spot, read back.** First on PyPhenom's simulator: `$env:PHNT_MODE="ppisim"; phnt run h2.json` with
+`{"a": {"kind": "navcam", "navcam": {"overview": true}}, "b": {"kind": "image", "setup": {"kv": 10, "spot": 3.3}}}`
+and `phnt request confirm <id> yes`: the kV read back 10 (the sign SetSemHighTension wants: Q2) even if the
+simulator cannot image. Then on the XL: an image at 10 kV and spot "Image". Pass: the setup read back (10 kV,
+3.3), the image taken, and after `done` the Phenom UI shows the kV and spot as before the request.
+
+**H3 STOP.** A long image (2048×2048, 16 frames: about 20 s). After 3 s: "stop it" in the chat (cancel). Then again
+with the panel's STOP, and with `phnt stop`. Note for each the seconds from STOP to `stopped` (Q24: does
+AbortAcquisition end a running SemAcquireImage, or does the image finish first?), and that the settings came back.
+
+**H4 Exclusive access.** While a request runs (a 20 s image), look at the Phenom UI: is phnt's message shown, can
+the operator still act (Q3)? Does the panel keep reading (a second connection while the access is held)?
+
+**H5 The watchdog.** A 20 s image; during it, select the NavCam in the Phenom UI. Pass: `stopped`, "the operating
+mode changed" (or note what happened: the UI may refuse while phnt holds the access).
+
+**H6 The Yes in the panel.** With the panel open: a request; the panel shows the question with Yes/No; answer No.
+Pass: `not_confirmed`, nothing done. Again with Yes in the panel: `done`.
+
+**H7 NavCam.** "The NavCam overview" (any time) and, with the sample under the NavCam (selected in the Phenom
+UI), "a NavCam image". Pass: both saved and shown; with the sample under the SEM, the NavCam image says what to do.
+
+**H8 The runner outlives the chat.** Start a 20 s image, answer yes, quit the Claude app at once. After a minute,
+reopen it: `jobs` shows the request `done` (the runner was detached from the SSH session), or note that it ended.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

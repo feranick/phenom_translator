@@ -20,6 +20,14 @@
                                      while someone uses the Phenom UI and
                                      lists every change and read error (read only); changes are printed as
                                      they happen, the text at the end. Nothing on stderr (PowerShell ISE).
+  phnt run studies.json              runs the studies (phase 2a: image, navcam): a request folder and a runner in the
+                                     background; prints the request (then: phnt request status)
+  phnt request status [ID]           the request's state (the newest without ID), its question, its results
+  phnt request confirm ID yes|no     the operator's answer to the request's question
+  phnt request cancel [ID]           STOP the request (the newest without ID)
+  phnt jobs                          the latest requests, who holds the instrument, whether the panel runs
+  phnt stop                          STOP whatever request runs (as the panel's STOP)
+  phnt panel                         the operator panel (tkinter): the SEM's state live, the request, STOP, Yes/No
   phnt connect [--user U] [--host H] [--json]
                                      how the Claude app on another computer starts phnt's MCP server here over SSH:
                                      the check command and the app's config entry, with this installation's paths
@@ -64,6 +72,18 @@ def main(argv=None) -> int:
     r.add_argument("--every", type=float, default=0.5, metavar="S")
     r.add_argument("--no-ppisim", action="store_true")
     r.add_argument("--out", default=None, metavar="FILE")
+    rn = sub.add_parser("run")
+    rn.add_argument("file")
+    rq = sub.add_parser("request")
+    rq.add_argument("action", choices=["status", "confirm", "cancel"])
+    rq.add_argument("args", nargs="*")
+    sub.add_parser("jobs")
+    sub.add_parser("stop")
+    pn = sub.add_parser("panel")
+    pn.add_argument("--every", type=float, default=1.0, metavar="S")
+    pn.add_argument("--close-after", type=float, default=None, metavar="S", help=argparse.SUPPRESS)
+    rr = sub.add_parser("run-request")
+    rr.add_argument("folder")
     c = sub.add_parser("connect")
     c.add_argument("action", nargs="?", choices=["check"])
     c.add_argument("--user")
@@ -92,6 +112,31 @@ def main(argv=None) -> int:
         out = api.report(a.watch, a.every, not a.no_ppisim, a.out, progress=say if a.watch > 0 else None)
         say("\n" + out["text"])
         return 0
+    elif a.cmd == "run":
+        out = api.run_studies(_studies(a.file))
+    elif a.cmd == "request":
+        if a.action == "status":
+            out = api.study_status(a.args[0] if a.args else None)
+        elif a.action == "confirm":
+            if len(a.args) != 2:
+                out = {"ok": False, "error": "usage: phnt request confirm ID yes|no"}
+            else:
+                out = api.confirm(a.args[0], a.args[1], by="phnt request confirm")
+        else:
+            out = api.cancel(a.args[0] if a.args else None, by="phnt request cancel")
+    elif a.cmd == "jobs":
+        out = api.jobs()
+    elif a.cmd == "stop":
+        from . import runner
+        h = runner.lock_holder()
+        runner.write_stop(h.get("request", "*") if h else "*", by="phnt stop")
+        out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
+    elif a.cmd == "panel":
+        from . import panel
+        return panel.main(every_s=a.every, close_after_s=a.close_after)
+    elif a.cmd == "run-request":
+        from . import runner
+        return runner.main(a.folder)
     elif a.cmd == "connect":
         from . import connect
         if a.action == "check":

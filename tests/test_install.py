@@ -64,7 +64,7 @@ def test_connect_check_starts_the_server_as_an_app_would(monkeypatch, tmp_path):
     monkeypatch.setenv("PYTHONPATH", str(ROOT))
     r = connect.check(timeout_s=60)
     assert r["ok"], r
-    assert r["tools"] == ["instrument", "study_format", "validate_studies"]
+    assert r["tools"] == connect.TOOLS
 
 
 def test_winsetup_check_and_connect_txt(tmp_path, capsys):
