@@ -279,7 +279,12 @@ class Remote:
                     elif d.get("error"):
                         self.error = d["error"]
                 err = (self.proc.stderr.read() or "").strip().splitlines()
-                self.error = "the connection ended" + (f": {err[-1]}" if err else "")
+                if any("invalid choice: 'panel-feed'" in e for e in err):
+                    # 2026-12-01: the Mac's panel against a PC still on 2026.12.01.5
+                    self.error = ("the phnt on the PC is older than 2026.12.01.6 (no panel-feed): install the "
+                                  "latest phnt-setup there; this window connects again by itself")
+                else:
+                    self.error = "the connection ended" + (f": {err[-1]}" if err else "")
             except Exception as e:  # noqa: BLE001
                 self.error = f"{type(e).__name__}: {e}"
             self.latest = None

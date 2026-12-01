@@ -105,20 +105,32 @@ the Claude app). On a Mac:
 
 1. A Python with tkinter: python.org's installer has it; with Homebrew, `brew install python-tk` (for
    `brew install python`). Check: `python3 -c "import tkinter; print(tkinter.TkVersion)"`.
-2. phnt in a venv (no PyPhenom needed there):
+2. phnt, from the repository (no PyPhenom needed there), either in a venv:
    ```bash
    cd ~/Software/phenom_translator          # or: git clone https://github.com/feranick/phenom_translator
    python3 -m venv .venv && . .venv/bin/activate
    pip install -e .
    ```
+   or into your main Python, the one that has tkinter:
+   ```bash
+   cd ~/Software/phenom_translator
+   python3 -m pip install -e .              # Homebrew's Python may want --user or --break-system-packages
+   ```
+   With `-e` the installed phnt is the repository itself: a `git pull` updates it. A plain `pip install .` copies
+   it, and the next version needs `pip install .` again.
 3. The panel, with the user and PC from `connect.txt`:
    ```bash
    phnt panel --ssh <user>@<instrument-pc>
+   # or, when pip did not put phnt on the PATH:
+   python3 -m phenom_translator.cli panel --ssh <user>@<instrument-pc>
    ```
+   If it says it needs tkinter: `python3 -c "import tkinter; print(tkinter.TkVersion)"` fails too; with Homebrew,
+   install the one for your Python's version (`python3 --version`), e.g. `brew install python-tk@3.13`.
    It runs `phnt panel-feed` on the PC with the installer's Python (`--python PATH` for another one), which reads
    the instrument there and sends what the window shows once a second; STOP and Yes/No go back over the same
    connection. If the connection drops, the window says so and connects again every 5 s. The PC needs phnt
-   2026.12.01.6 or later (`panel-feed`).
+   2026.12.01.6 or later (`panel-feed`); with an older one the window says to install the latest setup there.
+   The panel only reads the instrument, sends STOP and answers a request's question: it can stay open.
 
 ## Building the installer
 

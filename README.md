@@ -196,6 +196,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.7 | 2a | the Mac panel with the main Python (docs); image estimates without a focus; H0, H0b passed |
 | 2026.12.01.6 | 2a | the operator panel on another computer: `phnt panel --ssh USER@PC` |
 | 2026.12.01.5 | 2a | requests, the operator's Yes (chat or panel), STOP, watchdog, settings put back; `image` and `navcam`; the operator panel (tkinter, in the installer) |
 | 2026.12.01.4 | 1 | placeholders for the sample user and PC name in the code and tests |

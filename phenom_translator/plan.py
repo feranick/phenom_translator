@@ -76,8 +76,9 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         travel += math.dist(prev, (0.0, 0.0))
         parts["moves"] = (len(pts) + 1) * _t(prof, "stage_settle_s") + travel / 1000 / _t(prof, "stage_mm_per_s") \
             if s.get("points") else 0.0
-        n_focus = _n_focus(focus, len(pts))
-        parts["focus"] = n_focus * focus_s(focus, acq, prof)
+        # an image without a focus block keeps the focus as it is (2026-12-01: the estimate counted an autofocus 2a
+        # does not do)
+        parts["focus"] = _n_focus(focus, len(pts)) * focus_s(focus, acq, prof) if "focus" in s else 0.0
         parts["images"] = len(pts) * image_s(acq, prof)
     elif kind == "navcam":
         parts["navcam"] = _t(prof, "navcam_s")
