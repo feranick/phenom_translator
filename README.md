@@ -73,6 +73,7 @@ PC's screen (planning.md, Q23).
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
 | `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live, the request, STOP, Yes/No |
 | `phnt panel --ssh USER@PC` | The same window on another computer (a Mac), fed over SSH by `phnt panel-feed` on the PC (INSTALL.md) |
+| `phnt panel --web [--ssh USER@PC]` | The panel in a web browser, on the PC or (with `--ssh`) on another computer; local only, with a random key in its address |
 | `phnt connect [check]` | The Claude app's SSH entry for another computer; starts the MCP server here to check it |
 | `phnt fake state / set KEY=JSON / reset` | The fake XL's state (`PHNT_MODE=fake`) |
 
@@ -139,6 +140,7 @@ on this instrument; benchmarks with known answers come with each phase.
 | `runner.py` | A request in its own process: the lock, the operator's Yes, exclusive access, the studies, the watchdog (STOP, door, mode, Standby), the settings put back, results |
 | `panel.py` | The operator panel (tkinter): the SEM's state on its own connection, the request, STOP, Yes/No |
 | `render.py` | PNG previews and the fake XL's TIFFs (numpy and the standard library only) |
+| `webpanel.py` | The panel in a web browser: a local web server (127.0.0.1, a random key) over the same sources as `panel.py` |
 | `connect.py`, `winsetup.py` | The Claude app's entry for another computer; the installer's setup step |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
 | `config.py`, `store.py` | Settings; the small JSON files phnt keeps, written atomically |
@@ -196,6 +198,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.14 | 2a | the operator panel in a web browser (`phnt panel --web`, on the PC or with `--ssh`; at log-in as an installer option) |
 | 2026.12.01.13 | 2a | colour images (NavCam) handled; a failed preview no longer fails a study; studies run in the order of their names |
 | 2026.12.01.12 | 2a | the panel's No and Yes buttons apart; H6 passed |
 | 2026.12.01.11 | 2a | H5: exclusive access locks the Phenom UI (Q3 corrected); the status wait no longer returns early |

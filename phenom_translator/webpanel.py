@@ -1,0 +1,182 @@
+"""webpanel.py — the operator panel in a web browser (`phnt panel --web`, `phnt panel --web --ssh USER@PC`).
+
+The same panel as the tkinter window (panel.py: what it shows, from where), drawn by a page in the browser:
+
+  phnt panel --web                    on the instrument PC: reads the instrument there (panel.Local);
+  phnt panel --web --ssh USER@PC      on another computer (a Mac): fed over SSH by `phnt panel-feed` on the PC
+                                      (panel.Remote), as the tkinter panel --ssh; no port is opened on the PC.
+
+A small web server inside phnt, on 127.0.0.1 only, serves the page, the panel's contents as JSON once a second, and
+STOP and Yes/No. Because the page can answer a request's question and stop it, every call must carry the random key
+in the address phnt opens (a web page from elsewhere in the same browser cannot guess it), and must name this
+computer as localhost or 127.0.0.1 (no DNS rebinding). Needs nothing but the standard library: no tkinter.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import secrets
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from . import __version__
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>phnt: Phenom XL</title>
+<style>
+:root { --ok:#1b7f3b; --warn:#a86400; --bad:#b3261e; --none:#555; --bg:#fff; --fg:#1d1d1f; --line:#ddd; }
+@media (prefers-color-scheme: dark) { :root { --ok:#5cc97a; --warn:#e0a040; --bad:#ff6b5e; --none:#aaa; --bg:#1c1c1e;
+  --fg:#f2f2f2; --line:#3a3a3c; } }
+body { font: 15px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg);
+  max-width: 560px; margin: 1.2em auto; padding: 0 1em; }
+h1 { font-size: 1.15em; margin: 0 0 .4em; display: flex; justify-content: space-between; align-items: baseline; }
+h1 small { font-weight: normal; color: var(--none); font-size: .8em; }
+h2 { font-size: 1.05em; margin: 1.2em 0 .3em; border-top: 1px solid var(--line); padding-top: .8em; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: .15em 0; vertical-align: top; } td:first-child { width: 8.5em; color: var(--none); }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .none { color: var(--fg); }
+#warnings { color: var(--warn); margin: .5em 0 0; padding-left: 1.2em; } #when { color: var(--none); font-size: .85em; }
+#question { color: #0b63c4; margin: .4em 0; }
+.buttons { display: flex; gap: .6em; margin-top: .8em; align-items: center; }
+button { font: inherit; padding: .5em 1em; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+button:disabled { opacity: .35; cursor: default; }
+#no { background: #e8e8e8; color: #222; } #yes { background: #d8f0dc; color: #1b5e20; margin-left: 2.5em; }
+#stop { margin-left: auto; background: #b3261e; color: #fff; font-weight: bold; padding: .55em 1.6em; border: 0; }
+#gone { display: none; color: var(--bad); margin-top: .6em; }
+</style></head><body>
+<h1>The SEM now <small id="where"></small></h1>
+<table id="rows"></table>
+<ul id="warnings"></ul>
+<div id="when"></div>
+<h2>Request</h2>
+<div id="req">No request</div>
+<div id="question"></div>
+<div class="buttons">
+  <button id="no" disabled>No, do not run</button>
+  <button id="yes" disabled>Yes, go ahead</button>
+  <button id="stop" disabled>STOP</button>
+</div>
+<div id="gone">phnt's panel server is not answering (closed?): restart it with phnt panel --web.</div>
+<script>
+const KEY = "__KEY__";
+let request = null;
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c])); }
+async function post(path, body) {
+  try { await fetch(path + "?k=" + KEY, {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify(body)}); } catch (e) {}
+  refresh();
+}
+$("no").onclick = () => request && post("/answer", {request, yes: false});
+$("yes").onclick = () => request && post("/answer", {request, yes: true});
+$("stop").onclick = () => post("/stop", {request});
+async function refresh() {
+  let v;
+  try { const r = await fetch("/view?k=" + KEY, {cache: "no-store"}); if (!r.ok) throw 0; v = await r.json(); }
+  catch (e) { $("gone").style.display = "block"; return; }
+  $("gone").style.display = "none";
+  $("where").textContent = v.where || "";
+  $("rows").innerHTML = v.rows.map(([n, t, l]) => `<tr><td>${esc(n)}</td><td class="${esc(l)}">${esc(t)}</td></tr>`).join("");
+  $("warnings").innerHTML = (v.warnings || []).map(w => `<li>${esc(w)}</li>`).join("");
+  $("when").textContent = v.when || "";
+  const q = v.request; request = q.request;
+  $("req").textContent = q.line; $("req").className = q.level;
+  $("question").textContent = q.question || "";
+  $("no").disabled = $("yes").disabled = !q.can_answer;
+  $("stop").disabled = !q.can_stop;
+}
+refresh(); setInterval(refresh, 1000);
+</script></body></html>
+"""
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server_version = f"phnt-panel/{__version__}"
+
+    def log_message(self, *a):            # quiet: the console shows the address only
+        pass
+
+    def _allowed(self) -> bool:
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        key = (parse_qs(urlparse(self.path).query).get("k") or [""])[0]
+        return hmac.compare_digest(key, self.server.key)
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, obj):
+        self._send(code, json.dumps(obj, default=str).encode("utf-8"), "application/json")
+
+    def do_GET(self):
+        if not self._allowed():
+            return self._send(403, b"forbidden", "text/plain")
+        path = urlparse(self.path).path
+        if path == "/":
+            return self._send(200, PAGE.replace("__KEY__", self.server.key).encode("utf-8"), "text/html; charset=utf-8")
+        if path == "/view":
+            v = dict(self.server.src.view())
+            v["where"] = f"via {self.server.src.where}" if self.server.src.where != "this PC" else "this PC"
+            return self._json(200, v)
+        self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        if not self._allowed():
+            return self._send(403, b"forbidden", "text/plain")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+        except (ValueError, OSError):
+            return self._json(400, {"ok": False, "error": "a JSON body"})
+        path = urlparse(self.path).path
+        if path == "/stop":
+            self.server.src.stop(body.get("request"))
+            return self._json(200, {"ok": True})
+        if path == "/answer" and body.get("request"):
+            self.server.src.answer(body["request"], bool(body.get("yes")))
+            return self._json(200, {"ok": True})
+        self._json(400, {"ok": False, "error": "POST /stop {request} or /answer {request, yes}"})
+
+
+def make_server(src, port: int = 0) -> ThreadingHTTPServer:
+    """The server on 127.0.0.1 (port 0: any free one), with a fresh random key; .url is the address to open."""
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    httpd.daemon_threads = True
+    httpd.src = src
+    httpd.key = secrets.token_urlsafe(18)
+    httpd.url = f"http://127.0.0.1:{httpd.server_address[1]}/?k={httpd.key}"
+    return httpd
+
+
+def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | None = None) -> int:
+    httpd = make_server(src, port)
+    print(f"phnt panel in the browser: {httpd.url}\n(this window keeps it running: close it, or Ctrl+C, to stop)",
+          flush=True)
+    if open_browser:
+        try:
+            webbrowser.open(httpd.url)
+        except Exception:  # noqa: BLE001 - the address is printed above
+            pass
+    if close_after_s:
+        threading.Timer(close_after_s, httpd.shutdown).start()
+    try:
+        httpd.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        src.close()
+        time.sleep(0.1)
+    return 0

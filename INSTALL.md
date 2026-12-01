@@ -23,7 +23,9 @@ Python loads it from there.
    |---|---|---|
    | phnt | always | The commands (`phnt`, `phnt-mcp`), the MCP server, a private Python, the guides, the examples |
    | Add phnt to PATH | on | `phnt` and `phnt-mcp` in any new PowerShell window |
-   | Start menu shortcuts | on | *phnt PowerShell*, *Connect from another computer*, *phnt guides*, *Uninstall phnt* |
+   | Start menu shortcuts | on | *phnt PowerShell*, *phnt panel*, *phnt panel (browser)*, *Connect from another computer*, *phnt guides*, *Uninstall phnt* |
+   | Start the browser panel when you log in | off | The operator panel opens in the browser at each log-in |
+   | Start the operator panel when you log in | off | The same in its own window (tkinter) |
 
    It checks that everything loads, looks for PyPhenom and says where it found it (or where it looked), and
    precompiles the packages. Its last page opens `connect.txt`: how the Claude app on another computer reaches phnt
@@ -47,8 +49,8 @@ of phnt's Python does not change: nothing to change in the app's config.
 Uninstall phnt*. It removes the program and the PATH entry; your data stays. Remove the `phnt` entry from the Claude
 app on the other computer yourself.
 
-**Silent install** (for IT): `phnt-setup-<version>.exe /S`; `/D=C:\path\phnt` (last on the line) changes the
-folder.
+**Silent install** (for IT): `phnt-setup-<version>.exe /S`; `/WEBPANEL` also opens the browser panel at each
+log-in; `/D=C:\path\phnt` (last on the line) changes the folder.
 
 **PyPhenom not found:** the installer warns and finishes; `phnt status` shows where it looked. phnt looks for
 `PyPhenom.pyd` with a plain import, then in `PHNT_PYPHENOM` if set, then in the DLLs folder of the usual Python 3.12
@@ -99,6 +101,21 @@ Each chat that uses phnt starts its own server on the instrument PC; it ends whe
 **Without the installer** (a Python 3.12 install with phnt installed into it, as before 2026.12.01.2): the same,
 with that Python's path, e.g. `C:\Program Files\Python312\python.exe`. Not `py -3.12`: on the XL's PC the launcher
 pointed to a per-user Python that was no longer there.
+
+## The operator panel in a web browser
+
+The same panel as a page in the browser, with no tkinter needed, on either computer:
+
+- on the instrument PC: *Start > phnt > phnt panel (browser)*, or `phnt panel --web`; to have it open each time
+  you log in, tick *Start the browser panel when you log in* in the installer (unticked by default; run the setup
+  again to change it);
+- on another computer, fed over SSH as below: `phnt panel --web --ssh <user>@<instrument-pc>`.
+
+phnt starts a small web server on that computer only (127.0.0.1), opens the page, and keeps a window open (started
+minimized from the Start menu and at log-in): closing it, or Ctrl+C, stops the panel; it shows the page's address,
+to open it again after closing the browser tab. The address carries a random key, new each time: the page answers a request's
+question and can stop it, so nothing without the key (another web page in the same browser) can call it, and only
+under the names localhost and 127.0.0.1. `--port N` fixes the port; `--no-browser` prints the address only.
 
 ## The operator panel on another computer
 

@@ -32,6 +32,9 @@
   phnt panel                         the operator panel (tkinter): the SEM's state live, the request, STOP, Yes/No
   phnt panel --ssh USER@PC [--python PATH]
                                      the same window on another computer (a Mac), fed over SSH by the PC
+  phnt panel --web [--ssh USER@PC] [--port N] [--no-browser]
+                                     the same panel in a web browser (on this computer only, with a random key in
+                                     its address), on the PC or, with --ssh, on another computer; no tkinter needed
   phnt panel-feed                    (on the PC, started by panel --ssh) what the panel shows, as JSON lines
   phnt connect [--user U] [--host H] [--json]
                                      how the Claude app on another computer starts phnt's MCP server here over SSH:
@@ -90,6 +93,9 @@ def main(argv=None) -> int:
     pn.add_argument("--close-after", type=float, default=None, metavar="S", help=argparse.SUPPRESS)
     pn.add_argument("--ssh", metavar="USER@PC", help="run the panel here, fed by the instrument PC over SSH")
     pn.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: the installer's)")
+    pn.add_argument("--web", action="store_true", help="in a web browser instead of a tkinter window")
+    pn.add_argument("--port", type=int, default=0, help="--web: the local port (default: any free one)")
+    pn.add_argument("--no-browser", action="store_true", help="--web: print the address, do not open it")
     pf = sub.add_parser("panel-feed")
     pf.add_argument("--every", type=float, default=1.0, metavar="S")
     rr = sub.add_parser("run-request")
@@ -143,6 +149,10 @@ def main(argv=None) -> int:
         out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
     elif a.cmd == "panel":
         from . import panel
+        if a.web:
+            from . import webpanel
+            src = panel.Remote(panel.ssh_command(a.ssh, a.python), a.ssh) if a.ssh else panel.Local(a.every)
+            return webpanel.main(src, port=a.port, open_browser=not a.no_browser, close_after_s=a.close_after)
         return panel.main(every_s=a.every, close_after_s=a.close_after, ssh=a.ssh, python=a.python)
     elif a.cmd == "panel-feed":
         from . import panel
