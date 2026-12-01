@@ -126,11 +126,14 @@ def test_adapter_uses_only_allowed_pyphenom_names():
     assert not names & adapter.PPI_FORBIDDEN, f"forbidden: {sorted(names & adapter.PPI_FORBIDDEN)}"
 
 
-def test_phase2a_adapter_never_moves_the_sample():
-    # 2a: reads (tier 0) and imaging (tier 1); stage moves and NavCam <-> SEM (tier 2) wait for 2b, tier 3 never
+def test_phase2b_adapter_moves_but_never_loads_or_opens():
+    # 2b: reads, imaging, and the stage and NavCam <-> SEM (tier 2); tier 3 (load, door, standby) never; every move
+    # backlash-corrected
     tiers = {n: adapter.PPI_ALLOWED[n] for n in _pyphenom_names()}
-    assert all(t <= 1 for t in tiers.values()), {n: t for n, t in tiers.items() if t > 1}
-    assert {"SemAcquireImage", "GetExclusiveAccess", "AbortAcquisition"} <= set(tiers)
+    assert all(t <= 2 for t in tiers.values()), {n: t for n, t in tiers.items() if t > 2}
+    assert {"SemAcquireImage", "GetExclusiveAccess", "AbortAcquisition", "MoveTo", "SelectImagingDevice",
+            "SemAutoFocus"} <= set(tiers)
+    assert "MoveBy" not in tiers and "NavigationAlgorithm.BacklashOnly" in SRC.split("def move_to", 2)[2]
 
 
 def test_allowed_and_forbidden_do_not_overlap():

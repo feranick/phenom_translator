@@ -1,7 +1,12 @@
 """runner.py — runs a request in its own process: `phnt run-request <folder>` (started by api.run_studies).
 
-Phase 2a: `image` (at the current spot) and `navcam` (the sample already under the NavCam, or the Phenom's overview).
-Nothing here moves the sample: stage moves, NavCam <-> SEM switching (which moves the sample) and focus are phase 2b.
+Phase 2a: `image` (at the current spot) and `navcam` (under the NavCam, or the Phenom's overview).
+Phase 2b: `move` (an offset from the home spot, back home, or a new home with `stay`), `image` at `points`, `focus`
+(the Phenom's autofocus, FineOnly, a fixed WD, or phnt's own focus curve), the sample moved under the SEM or the
+NavCam as a study needs it, and the SED enabled for a study that asks for it. The home spot is where the stage was
+when the request started; every position is an offset from it, every move is backlash-corrected and checked against
+limits.max_move_mm and the stroke, and at the end the stage goes back home and the sample under the device it was
+found under. The operator's Yes names the moves and the switch.
 
 A request, in order:
   1. phnt's instrument lock (one request at a time on this PC; PHNT_HOME/instrument.lock; a dead holder is cleared);
@@ -9,19 +14,20 @@ A request, in order:
   3. the operator's Yes (PHNT_CONFIRM: request (default), study, never): asked in the chat (the `confirm` tool, with
      the person's answer) and, if it runs, in the panel on the PC (`phnt panel`); the first answer counts;
   4. PyPhenom's exclusive access ("phnt: <request>"; PHNT_EXCLUSIVE=off skips it);
-  5. the settings a study may change (kV, spot, HFW, WD) read as found;
+  5. the settings a study may change (kV, spot, HFW, WD, the stage, the imaging device, the SED) read as found;
   6. each study, with the watchdog running beside it;
   7. always, whatever happened: the settings put back as found, exclusive access and the lock released, results.
 
 The watchdog (a thread with its own connection to the instrument) stops the request on: STOP (the `cancel` tool,
 `phnt stop`, the panel), the door opening, the instrument leaving Operational, a health flag, or the operating mode
 changing under the study (someone switched to NavCam in the Phenom UI). It sets the stop and asks PyPhenom to abort
-the acquisition; whether a running SemAcquireImage ends at once is Q24 (TESTING H3); otherwise the request stops
-when it returns (limits.image_s_max bounds that).
+the acquisition (a running SemAcquireImage ends within 1-2 s: Q24, TESTING H3), a stage move (Stop: TESTING J4) or
+an autofocus.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import threading
@@ -156,6 +162,16 @@ def study_order(studies: dict) -> list:
     return sorted(studies, key=key)
 
 
+def sharpness(a) -> float:
+    """Gradient energy of an image after a 3x3 box smoothing: high when in focus, little moved by pixel noise."""
+    import numpy as np
+    a = np.asarray(a, dtype=float)
+    k = (a[:-2, :-2] + a[:-2, 1:-1] + a[:-2, 2:] + a[1:-1, :-2] + a[1:-1, 1:-1] + a[1:-1, 2:]
+         + a[2:, :-2] + a[2:, 1:-1] + a[2:, 2:]) / 9.0
+    gx, gy = np.diff(k, axis=1), np.diff(k, axis=0)
+    return float((gx ** 2).mean() + (gy ** 2).mean())
+
+
 class Stop(Exception):
     """The request ends early, cleanly (STOP, the door, a mode change, no confirmation): not a failure."""
 
@@ -181,6 +197,10 @@ class Run:
         self.started = time.time()
         self._watch_thread = None
         self._watch_info = {"reads": 0, "read_errors": 0, "last_error": None}
+        self.home = None            # stage (x_m, y_m): where offsets count from
+        self.stroke = None
+        self._moving = False
+        self._focusing = False
 
     # ---- state -------------------------------------------------------------------------------------------------
     def state(self, **kw):
@@ -221,11 +241,15 @@ class Run:
         self.stop_reason = reason
         self.stop.set()
         self.log(f"watchdog: {reason}")
-        try:
-            if self.a is not None:
-                self.a.abort()
-        except Exception as e:  # noqa: BLE001
-            self.log(f"abort: {type(e).__name__}: {e}")
+        for what, on, fn in (("abort", True, lambda: self.a.abort()),
+                             ("stage stop", self._moving, lambda: self.a.stage_stop()),
+                             ("autofocus abort", self._focusing, lambda: self.a.autofocus_abort())):
+            if not on or self.a is None:
+                continue
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                self.log(f"{what}: {type(e).__name__}: {e}")
 
     def _watch(self, every_s: float = 0.5):
         w = None
@@ -266,17 +290,68 @@ class Run:
             self._watch_thread.join(timeout=10)
 
     # ---- confirmation ------------------------------------------------------------------------------------------
+    @staticmethod
+    def _offsets(s: dict) -> list:
+        """The stage offsets (µm from home) a study goes to."""
+        if s["kind"] == "move":
+            m = s.get("move") or {}
+            return [[0.0, 0.0]] if m.get("to_home") else [[float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0))]]
+        return [[float(x), float(y)] for x, y in (s.get("points") or [])]
+
+    @staticmethod
+    def _device(s: dict) -> str | None:
+        """The imaging device a study needs: Sem, NavCam, or None (the overview, a move)."""
+        if s["kind"] in ("image", "focus"):
+            return "Sem"
+        if s["kind"] == "navcam" and not (s.get("navcam") or {}).get("overview"):
+            return "NavCam"
+        return None
+
+    def _describe(self, n: str, s: dict) -> str:
+        setup, k = s.get("setup") or {}, s["kind"]
+        f = s.get("focus") or {}
+        focus = {"auto": "autofocus", "fine": "fine autofocus", "fixed_wd": f"WD {f.get('wd_mm')} mm",
+                 "curve": f"a focus curve over ±{f.get('range_mm', 0.3)} mm of WD", "none": None}.get(f.get("mode", "auto"))
+        if k == "navcam":
+            what = "the Phenom's NavCam overview" if (s.get("navcam") or {}).get("overview") else "a NavCam image"
+        elif k == "move":
+            m = s.get("move") or {}
+            what = ("the stage back to the start" if m.get("to_home") else
+                    f"the stage to ({m.get('x_um', 0)}, {m.get('y_um', 0)}) µm from the start"
+                    + (", which becomes the new start" if m.get("stay") else ""))
+        elif k == "focus":
+            what = focus or "no focus change"
+        else:
+            pts = s.get("points") or []
+            what = (f"{len(pts)} SEM image(s) at stage points up to "
+                    f"{max(math.hypot(*p) for p in pts) / 1000:.2f} mm from the start" if pts else
+                    "an SEM image at the current spot")
+            if "focus" in s and focus:
+                what += f", {focus}" + (f" every {f['every_n']} points" if f.get("every_n") else "")
+        extra = ", ".join(f"{a} {b}" for a, b in setup.items())
+        return f"{n}: {what}" + (f" ({extra})" if extra else "")
+
     def question(self, names) -> str:
-        parts = []
-        for n in names:
-            s = self.studies[n]
-            setup = s.get("setup") or {}
-            what = "the Phenom's NavCam overview" if (s.get("navcam") or {}).get("overview") else \
-                "a NavCam image" if s["kind"] == "navcam" else "an SEM image at the current spot"
-            extra = ", ".join(f"{k} {v}" for k, v in setup.items())
-            parts.append(f"{n}: {what}" + (f" ({extra})" if extra else ""))
-        return (f"phnt request {self.id}: " + "; ".join(parts) + ". The stage does not move; kV, spot, field width "
-                "and WD are put back at the end. Go ahead?")
+        parts = [self._describe(n, self.studies[n]) for n in names]
+        far = max((math.hypot(*p) for n in names for p in self._offsets(self.studies[n])), default=0.0)
+        stays = any((self.studies[n].get("move") or {}).get("stay") for n in names)
+        try:
+            om = self.a.operational_mode() if self.a is not None else None
+        except Exception:  # noqa: BLE001
+            om = None
+        here = "Sem" if om in SEM_MODES else "NavCam" if om in NAVCAM_MODES else None
+        need = sorted({d for n in names for d in [self._device(self.studies[n])] if d and d != here})
+        tail = []
+        if far > 0:
+            tail.append(f"The stage moves up to {far / 1000:.2f} mm from where it is now (backlash-corrected) and "
+                        + ("ends at the new start" if stays else "comes back at the end"))
+        else:
+            tail.append("The stage does not move")
+        if need:
+            names_ = " and ".join("the SEM" if d == "Sem" else "the NavCam" for d in need)
+            tail.append(f"the sample is moved under {names_}" + (" and back at the end" if here else ""))
+        return (f"phnt request {self.id}: " + "; ".join(parts) + ". " + "; ".join(tail)
+                + "; kV, spot, field width and WD are put back at the end. Go ahead?")
 
     def confirm(self, names):
         q = self.question(study_order({n: None for n in names}))
@@ -340,6 +415,23 @@ class Run:
         if not self.found or not self.changed:
             return {}
         done, errors = {}, {}
+        f = self.found
+        if "device" in self.changed and f.get("device"):
+            try:
+                done["device"] = self.a.select_device(f["device"])
+            except Exception as e:  # noqa: BLE001
+                errors["device"] = f"{type(e).__name__}: {e}"
+        if "stage" in self.changed and self.home:
+            try:
+                st = self.a.move_to(*self.home)
+                done["stage_m"] = [st["x_m"], st["y_m"]]
+            except Exception as e:  # noqa: BLE001
+                errors["stage"] = f"{type(e).__name__}: {e}"
+        if "sed" in self.changed and f.get("sed") in ("Disabled", "Disabling"):
+            try:
+                done["sed"] = self.a.sed_disable()
+            except Exception as e:  # noqa: BLE001
+                errors["sed"] = f"{type(e).__name__}: {e}"
         for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("hfw_m", self.a.set_hfw),
                         ("wd_m", self.a.set_wd)):
             if key in self.changed:
@@ -378,13 +470,129 @@ class Run:
         files["json"] = f"{name}.json"
         return files
 
-    def run_image(self, name: str, s: dict) -> dict:
-        self.allowed_modes = SEM_MODES
-        q = self.a.quick()
-        if q.get("operational_mode") not in SEM_MODES:
-            raise RuntimeError(f"the sample is not under the SEM ({q.get('operational_mode')}): select the SEM in the "
-                               "Phenom UI (phnt switches only from phase 2b)")
-        set_ = self.setup(s)
+    # ---- phase 2b: device, stage, focus, SED --------------------------------------------------------------------
+    def need_device(self, device: str):
+        """The sample under `device` ('Sem' or 'NavCam'): moved there if it is not (named in the operator's Yes)."""
+        modes = SEM_MODES if device == "Sem" else NAVCAM_MODES
+        if self.a.quick().get("operational_mode") in modes:
+            self.allowed_modes = modes
+            return
+        self.log(f"selecting the {device}")
+        self.allowed_modes = ()                   # the mode passes through Selecting... meanwhile
+        self.changed.add("device")
+        got = self.a.select_device(device)
+        self.check()
+        if got not in modes:
+            raise RuntimeError(f"selecting the {device} left the instrument in {got}")
+        self.allowed_modes = modes
+
+    def goto(self, x_um: float, y_um: float) -> dict:
+        """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
+        read back. Returns {target_um, at_um, error_um}."""
+        lim = self.prof["limits"]["max_move_mm"] * 1000.0
+        if math.hypot(x_um, y_um) > lim + 1e-6:
+            raise RuntimeError(f"({x_um}, {y_um}) µm is beyond limits.max_move_mm {lim / 1000} mm from home")
+        x, y = self.home[0] + x_um * 1e-6, self.home[1] + y_um * 1e-6
+        nav = self.a.quick().get("operational_mode") in NAVCAM_MODES
+        if self.stroke:
+            xr = self.stroke["navcam_x_m" if nav else "x_m"]
+            yr = self.stroke["navcam_y_m" if nav else "y_m"]
+            if not (xr[0] <= x <= xr[1] and yr[0] <= y <= yr[1]):
+                raise RuntimeError(f"({x * 1e3:.3f}, {y * 1e3:.3f}) mm is outside the stage's stroke")
+        self.check()
+        self.changed.add("stage")
+        self._moving = True
+        try:
+            st = self.a.move_to(x, y)
+        except Exception:
+            self.check()                          # stopped by the watchdog: a Stop, not a failure
+            raise
+        finally:
+            self._moving = False
+        self.check()
+        at = [(st["x_m"] - self.home[0]) * 1e6, (st["y_m"] - self.home[1]) * 1e6]
+        return {"target_um": [x_um, y_um], "at_um": [round(at[0], 2), round(at[1], 2)],
+                "error_um": round(math.hypot(at[0] - x_um, at[1] - y_um), 2)}
+
+    def sed_for(self, detector: str):
+        if detector not in ("Sed", "Mix"):
+            return
+        st = (self.a.sed() or {}).get("state")
+        if st == "Enabled":
+            return
+        if st == "NotAllowed":
+            raise RuntimeError("the SED is not allowed now (it needs high vacuum: charge reduction Off, and the "
+                               "vacuum stable): use a BSD detector, or wait")
+        self.changed.add("sed")
+        got = self.a.sed_enable()
+        if got != "Enabled":
+            raise RuntimeError(f"the SED did not enable ({got})")
+
+    def focus(self, f: dict, s: dict) -> dict:
+        """The focus block: auto (the Phenom's), fine (FineOnly), fixed_wd, curve (phnt's WD sweep), none."""
+        mode = f.get("mode", "auto")
+        if mode == "none":
+            return {"mode": "none"}
+        self.changed.add("wd_m")
+        t0 = time.time()
+        if mode == "fixed_wd":
+            got = self.a.set_wd(f["wd_mm"] / 1000.0)
+            out = {"mode": mode}
+        elif mode == "curve":
+            got, out = self.focus_curve(f, s)
+        else:
+            self.a.keep_awake()
+            self._focusing = True
+            try:
+                got = self.a.autofocus("FineOnly" if mode == "fine" else "Auto")
+            except Exception:
+                self.check()
+                raise
+            finally:
+                self._focusing = False
+            self.check()
+            out = {"mode": mode}
+        lo, hi = self.prof["ranges"]["wd_mm"]
+        if not lo <= got * 1000.0 <= hi:
+            raise RuntimeError(f"the focus ended at WD {got * 1000:.3f} mm, outside {lo}-{hi} mm")
+        out.update(wd_mm=round(got * 1000.0, 4), seconds=round(time.time() - t0, 2))
+        return out
+
+    def focus_curve(self, f: dict, s: dict):
+        """phnt's own focus: small fast images over a WD range around the current WD, each scored by its sharpness
+        (gradient energy after a 3x3 smoothing, so that the noise does not count as detail); the WD of the best score,
+        refined by a parabola through its neighbours."""
+        import numpy as np
+        wd0 = self.a.wd()["wd_m"]
+        r, n = float(f.get("range_mm", 0.3)) * 1e-3, int(f.get("steps", 21))
+        lo, hi = (v * 1e-3 for v in self.prof["ranges"]["wd_mm"])
+        wds = [min(hi, max(lo, wd0 - r + 2 * r * i / (n - 1))) for i in range(n)]
+        acq = {"size_px": [256, 256], "frames": 1, "detector": (s.get("setup") or {}).get("detector", "All")}
+        scores = []
+        for wd in wds:
+            self.check()
+            self.a.set_wd(wd)
+            img = self.a.acquire_sem(acq).get("array")
+            if img is None:
+                raise RuntimeError("the focus curve needs the images' pixels, which were not readable")
+            a = np.asarray(img, dtype=float)
+            if a.ndim == 3:
+                a = a.mean(axis=-1)
+            scores.append(sharpness(a))
+        i = int(np.argmax(scores))
+        best = wds[i]
+        if 0 < i < n - 1:
+            y0, y1, y2 = scores[i - 1], scores[i], scores[i + 1]
+            den = y0 - 2 * y1 + y2
+            if den < 0:
+                best = wds[i] + 0.5 * (y0 - y2) / den * (wds[1] - wds[0])
+        got = self.a.set_wd(best)
+        edge = i in (0, n - 1)
+        return got, {"mode": "curve", "curve": [[round(w * 1000, 4), round(v, 3)] for w, v in zip(wds, scores)],
+                     **({"warning": "the sharpest image was at the edge of the range: widen range_mm"} if edge else {})}
+
+    # ---- the kinds ---------------------------------------------------------------------------------------------
+    def _field(self, s: dict, set_: dict) -> dict:
         acq = dict(s.get("acquire") or {})
         acq.setdefault("size_px", [1024, 1024])
         acq.setdefault("frames", 2)
@@ -397,6 +605,9 @@ class Run:
                 raise RuntimeError(f"HFW read back {got * 1e6:.2f} µm after setting {hfw_um} µm (the largest field "
                                    "depends on the WD)")
             set_["hfw_um"] = round(got * 1e6, 3)
+        return acq
+
+    def _acquire(self, acq: dict):
         self.check()
         self.a.keep_awake()
         t0 = time.time()
@@ -406,9 +617,36 @@ class Run:
             self.check()                   # an abort from the watchdog: a Stop, not a failure
             raise
         self.check()
-        dt = round(time.time() - t0, 2)
-        files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
-        return {"ok": True, "kind": "image", "files": files, "setup": set_, "seconds": dt, "meta": res.get("meta")}
+        return res, round(time.time() - t0, 2)
+
+    def run_image(self, name: str, s: dict) -> dict:
+        self.need_device("Sem")
+        set_ = self.setup(s)
+        acq = self._field(s, set_)
+        self.sed_for(acq["detector"])
+        f = s.get("focus") if "focus" in s else None
+        pts = s.get("points") or []
+        if not pts:
+            focus = self.focus(f, s) if f else None
+            res, dt = self._acquire(acq)
+            files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt, "focus": focus})
+            out = {"ok": True, "kind": "image", "files": files, "setup": set_, "seconds": dt, "meta": res.get("meta")}
+            if focus:
+                out["focus"] = focus
+            return out
+        every = int((f or {}).get("every_n", 0))
+        shots = []
+        for i, (x, y) in enumerate(pts):
+            pos = self.goto(float(x), float(y))
+            focus = self.focus(f, s) if f and (i == 0 or (every and i % every == 0)) else None
+            res, dt = self._acquire(acq)
+            pn = f"{name}_p{i + 1:02d}"
+            files = self._save(pn, res, {"setup": set_, "acquire": acq, "seconds": dt, "point": pos, "focus": focus})
+            shots.append({"point": i + 1, **pos, "files": files, "seconds": dt,
+                          **({"focus": focus} if focus else {})})
+            self.state(point=i + 1, points=len(pts))
+        return {"ok": True, "kind": "image", "points": shots, "setup": set_,
+                "files": {"png": [p["files"].get("png") for p in shots if p["files"].get("png")]}}
 
     def run_navcam(self, name: str, s: dict) -> dict:
         nc = s.get("navcam") or {}
@@ -416,17 +654,36 @@ class Run:
         if nc.get("overview"):
             res = self.a.navcam_overview()
         else:
-            self.allowed_modes = NAVCAM_MODES
-            q = self.a.quick()
-            if q.get("operational_mode") not in NAVCAM_MODES:
-                raise RuntimeError(f"the sample is not under the NavCam ({q.get('operational_mode')}): select the "
-                                   "NavCam in the Phenom UI, or ask for the overview (phnt switches only from 2b)")
+            self.need_device("NavCam")
             self.a.keep_awake()
             res = self.a.acquire_navcam(nc.get("size_px") or [912, 912], int(nc.get("frames", 1)))
         self.check()
         dt = round(time.time() - t0, 2)
         files = self._save(name, res, {"navcam": nc, "seconds": dt})
         return {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
+
+    def run_move(self, name: str, s: dict) -> dict:
+        m = s.get("move") or {}
+        x, y = (0.0, 0.0) if m.get("to_home") else (float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0)))
+        t0 = time.time()
+        pos = self.goto(x, y)
+        out = {"ok": True, "kind": "move", **pos, "seconds": round(time.time() - t0, 2)}
+        if m.get("stay") and not m.get("to_home"):
+            st = self.a.stage()
+            self.home = [st["x_m"], st["y_m"]]
+            self.results["home_m"] = list(self.home)
+            out["new_home_mm"] = [round(v * 1e3, 4) for v in self.home]
+        return out
+
+    def run_focus(self, name: str, s: dict) -> dict:
+        self.need_device("Sem")
+        set_ = self.setup(s)
+        if s.get("acquire"):
+            self._field(s, set_)
+        f = s.get("focus") or {"mode": "auto"}
+        out = self.focus(f, s)
+        store.write_json(self.folder / f"{name}.json", {"study": name, "setup": set_, "focus": out})
+        return {"ok": True, "kind": "focus", "setup": set_, "files": {"json": f"{name}.json"}, **out}
 
     # ---- the request -------------------------------------------------------------------------------------------
     def precheck(self):
@@ -436,6 +693,13 @@ class Run:
             problems.append(f"the instrument is in {st.get('instrument_mode')}: wake it in the Phenom UI")
         if st.get("door") == "Open":
             problems.append("the sample door is open")
+        moves = any(self._offsets(s) for s in self.studies.values())
+        if moves:
+            try:
+                if (self.a.stage() or {}).get("mode") == "NotHomed":
+                    problems.append("the stage is not homed")
+            except Exception:  # noqa: BLE001
+                pass
         if problems:
             raise Refused("; ".join(problems))
 
@@ -460,6 +724,11 @@ class Run:
                 exclusive = True
             self.found = self.a.as_found()
             self.results["as_found"] = self.found
+            self.home = list(self.found.get("stage_m") or [0.0, 0.0])
+            try:
+                self.stroke = self.a.stroke()
+            except Exception as e:  # noqa: BLE001 - the adapter's own check still applies
+                self.log(f"stroke not read: {e}")
             self.watch_start()
             for i, name in enumerate(names, 1):
                 self.check()
@@ -470,7 +739,8 @@ class Run:
                 self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
                 t0 = time.time()
                 try:
-                    r = (self.run_image if s["kind"] == "image" else self.run_navcam)(name, s)
+                    r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
+                         "focus": self.run_focus}[s["kind"]](name, s)
                 except Stop:
                     raise
                 except Exception as e:  # noqa: BLE001 - one study fails, the request goes on

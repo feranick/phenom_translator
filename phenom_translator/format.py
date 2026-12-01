@@ -234,7 +234,7 @@ CONVENTIONS = [
     "EDS: a spectrum cannot be stopped early: keep eds.live_s short (<= limits.eds_live_s_max) and use repeats. "
     "Raw spectra, peaks and element identification only: quantification and EDS maps need Thermo licenses "
     "this XL does not have.",
-    "Phase 2a runs image (current spot) and navcam; move, focus, points: 2b; montage, series, calibration, "
+    "Phase 2b runs image (current spot or points, focus, BSD or SED), navcam, move, focus; montage, series, calibration, "
     "particles: 3; EDS: 4.",
 ]
 

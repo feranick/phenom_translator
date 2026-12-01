@@ -31,6 +31,7 @@ PPI_ALLOWED = {
     "EdsTimeType": 1, "NavigationAlgorithm": 2, "ImagingDevice": 2, "OperationalMode": 0, "Save": 1,
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
     "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1,
+    "AutoFocusAlgorithm": 1,
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,
@@ -50,8 +51,12 @@ PPI_ALLOWED = {
     "SetSemHighTension": 1, "SetSemSpotSize": 1, "SemSetEmissionCurrent": 1, "SemSetTargetVacuumChargeReduction": 1,
     "SemSetDetectorMixFactors": 1, "SemEnableSed": 1, "SemWaitForSedEnabled": 1, "SetSemBrightness": 1,
     "SetSemContrast": 1, "StartAcquireSpectrum": 1, "GetSpectrum": 1, "ClearSpectrum": 1, "ResetStandbyTimer": 1,
+    "SemDisableSed": 1,
     # tier 2: stage
     "MoveTo": 2, "MoveBy": 2, "SelectImagingDevice": 2, "MoveToSem": 2, "MoveToNavCam": 2,
+    # Stop(): undocumented in PyPhenom's help; taken to stop a stage move (the watchdog calls it only while one runs;
+    # to confirm at the XL: TESTING J4)
+    "Stop": 2,
     # tier 3: operator only, never inside a study
     "Load": 3, "UnloadSample": 3, "OpenDoor": 3, "CloseDoor": 3, "Activate": 3, "Standby": 3,
 }
@@ -228,9 +233,16 @@ class Adapter:
 
     # ---- tier 1 (phase 2a): only the runner calls these, inside a request that holds the instrument -------------
     def as_found(self) -> dict:
-        """The settings a request may change, read before it does (restored at its end)."""
+        """The settings a request may change, read before it does (restored at its end): kV, spot, HFW, WD, and
+        (phase 2b) the stage position (the home spot), the imaging device (SEM or NavCam) and the SED state."""
+        st = self.stage()
+        om = self.operational_mode()
+        sed = self.sed()
         return {"kv": self.high_tension()["kv"], "spot": self.spot()["value"], "hfw_m": self.hfw()["hfw_m"],
-                "wd_m": self.wd()["wd_m"]}
+                "wd_m": self.wd()["wd_m"], "stage_m": [st["x_m"], st["y_m"]],
+                "device": "Sem" if om in ("LiveSem", "AcquireSemImage") else
+                          "NavCam" if om in ("LiveNavCam", "AcquireNavCamImage") else None,
+                "sed": sed.get("state") if sed.get("present") else None}
 
     def exclusive_get(self, message: str): raise NotImplementedError
     def exclusive_release(self): raise NotImplementedError
@@ -244,6 +256,22 @@ class Adapter:
     def acquire_navcam(self, size_px, frames: int = 1) -> dict: raise NotImplementedError
     def navcam_overview(self) -> dict: raise NotImplementedError
     def save(self, acq: dict, path) -> str: raise NotImplementedError
+
+    # ---- tier 2 and focus (phase 2b) ---------------------------------------------------------------------------
+    def move_to(self, x_m: float, y_m: float) -> dict:
+        """Absolute stage position (metres), always backlash-corrected; blocks until the stage is at rest and
+        returns the position read back."""
+        raise NotImplementedError
+    def stage_stop(self): raise NotImplementedError
+    def select_device(self, device: str) -> str:
+        """'Sem' or 'NavCam': moves the sample under it (blocks); returns the operational mode read back."""
+        raise NotImplementedError
+    def autofocus(self, algorithm: str = "Auto") -> float:
+        """The Phenom's autofocus ('Auto', 'CoarseFine' or 'FineOnly'); returns the WD (m) it set."""
+        raise NotImplementedError
+    def autofocus_abort(self): raise NotImplementedError
+    def sed_enable(self) -> str: raise NotImplementedError
+    def sed_disable(self) -> str: raise NotImplementedError
 
     def status(self) -> dict:
         """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status."""
@@ -538,6 +566,49 @@ class PhenomAdapter(Adapter):
     def save(self, acq, path):
         self.ppi.Save(acq["raw"], str(path))      # TIFF with the Phenom's metadata
         return str(path)
+
+    # ---- tier 2 and focus (phase 2b) -------------------------------------------------------------------------------
+    def move_to(self, x_m, y_m):
+        # always BacklashOnly: its accuracy holds only when the moves before it used it too (PyPhenom's docstring)
+        self._p.MoveTo(float(x_m), float(y_m), self.ppi.NavigationAlgorithm.BacklashOnly)
+        # whether MoveTo returns before the stage is at rest is not documented: wait for Rest either way (J0)
+        return self._until(lambda: self.stage(), lambda st: st["mode"] == "Rest", 120.0, "the stage to stop")
+
+    def _until(self, read, done, timeout_s, what):
+        import time
+        end = time.monotonic() + timeout_s
+        v = read()
+        while not done(v):
+            if time.monotonic() > end:
+                raise AdapterError(f"waited {timeout_s:.0f} s for {what}: {v}")
+            time.sleep(0.1)
+            v = read()
+        return v
+
+    def stage_stop(self):
+        self._p.Stop()
+
+    def select_device(self, device):
+        self._p.SelectImagingDevice(getattr(self.ppi.ImagingDevice, device))
+        want = "LiveSem" if device == "Sem" else "LiveNavCam"
+        # the sample travels (SelectingSem / SelectingNavCam): wait until it is under the device (J5)
+        return self._until(self.operational_mode, lambda m: m == want, 120.0, f"the sample under the {device}")
+
+    def autofocus(self, algorithm="Auto"):
+        self._p.SemAutoFocus(getattr(self.ppi.AutoFocusAlgorithm, algorithm))
+        return self._p.GetSemWD()
+
+    def autofocus_abort(self):
+        self._p.SemAbortAutoFocus()
+
+    def sed_enable(self):
+        self._p.SemEnableSed()
+        self._p.SemWaitForSedEnabled()
+        return self.sed()["state"]
+
+    def sed_disable(self):
+        self._p.SemDisableSed()
+        return self.sed()["state"]
 
     def properties(self):
         out = {}

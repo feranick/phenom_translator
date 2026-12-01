@@ -8,9 +8,14 @@ in PHNT_OUT), e.g. {"instrument_mode": "Standby"} or {"door": "Open"}.
 Phase 1 covered the tier-0 reads. Phase 2a adds the imaging verbs: SEM images of a made-up sample (a copper grid
 of 50 µm pitch and particles placed by their stage position, so a field shows the same particles every time), blurred
 by defocus (WD away from `sample_wd_m`) and noisy as 1/sqrt(frames); NavCam images of the holder; exclusive access;
-an acquisition that takes `acq_time_s` and can be aborted. Spectra and the stage arrive with phases 2b–4.
+an acquisition that takes `acq_time_s` and can be aborted. Phase 2b adds the stage (backlash-corrected moves
+within the stroke, a small position error, a time per mm, stopped by stage_stop), the NavCam <-> SEM switch, the
+autofocus (it finds the sample's height under the beam: a sample tilted by `sample_tilt` is in focus at another WD
+elsewhere) and the SED's states. Spectra arrive with phase 4.
 
-Test knobs in the state: acq_time_s (default 0.02), fail_acquire (an error message), sample_wd_m (in focus).
+Test knobs in the state: acq_time_s (default 0.02), fail_acquire (an error message), sample_wd_m (in focus at
+stage 0, 0), sample_tilt ([dWD/dx, dWD/dy], m per m), stage_s_per_mm (default 0.002), switch_s (device switch,
+default 0.02), stage_error_m (default 0.5 µm), fail_move (an error message).
 """
 from __future__ import annotations
 
@@ -50,7 +55,8 @@ DEFAULT_STATE = {
     "health": {"DoorOpen": False, "ElectronicsOK": True, "ImageEngineOK": True, "NavCamOK": True, "OpticsOK": True,
                "SampleOK": True, "SourceOK": True, "StageOK": True, "SystemOK": True, "VacuumOK": True},
     "licenses": {f: False for f in LICENSE_FEATURES},
-    "acq_time_s": 0.02, "sample_wd_m": 0.0063,
+    "acq_time_s": 0.02, "sample_wd_m": 0.0063, "sample_tilt": [0.0, 0.0],
+    "stage_s_per_mm": 0.002, "switch_s": 0.02, "stage_error_m": 5e-7, "moves": 0,
     "features": ["XL 100 x 100 mm stage"],
     "properties": {
         "HighTension.AllMaterials": -5300.0, "HighTension.HighResolution": -10000.0, "HighTension.Analysis": -15000.0,
@@ -93,6 +99,7 @@ class FakeAdapter(Adapter):
 
     def __init__(self):
         self._abort = threading.Event()
+        self._stage_stop = threading.Event()
 
     @property
     def s(self) -> dict:
@@ -223,9 +230,12 @@ class FakeAdapter(Adapter):
         self._wait(float(s.get("acq_time_s", 0.02)))
         w, h = acq["size_px"]
         frames = int(acq.get("frames", 1))
+        det = acq.get("detector", "All")
+        if det in ("Sed", "Mix") and s["sed"].get("state") != "Enabled":
+            raise AdapterError(f"the SED is {s['sed'].get('state')}: enable it first")
         img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
-                        s["stage"]["y_m"], s["wd_m"], s.get("sample_wd_m", 0.0063), frames,
-                        acq.get("detector", "All"), bool(acq.get("hdr")))
+                        s["stage"]["y_m"], s["wd_m"], sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]), frames,
+                        det, bool(acq.get("hdr")))
         px = s["hfw_m"] * float(acq.get("scan_scale", 1.0)) / int(w)
         meta = {"pixel_m": [px, px], "stage_m": [s["stage"]["x_m"], s["stage"]["y_m"]],
                 "high_tension_v": s["high_tension_v"], "kv": abs(s["high_tension_v"]) / 1000.0, "wd_m": s["wd_m"],
@@ -252,8 +262,89 @@ class FakeAdapter(Adapter):
         render.tiff(path, acq["array"])
         return str(path)
 
+    # ---- tier 2 and focus (phase 2b) ---------------------------------------------------------------------------------
+    def _ready(self, what):
+        s = self.s
+        if s["instrument_mode"] != "Operational":
+            raise AdapterError(f"OM_CONTEXT: {what} needs the instrument Operational ({s['instrument_mode']})")
+        if s["door"] == "Open":
+            raise AdapterError(f"OM_CONTEXT: {what} with the door open")
+        return s
+
+    def move_to(self, x_m, y_m):
+        s = self._ready("a stage move")
+        if s.get("fail_move"):
+            raise AdapterError(s["fail_move"])
+        nav = s["operational_mode"] in ("LiveNavCam", "AcquireNavCamImage")
+        st = s["stroke"]
+        xr, yr = (st["navcam_x_m"], st["navcam_y_m"]) if nav else (st["x_m"], st["y_m"])
+        if not (xr[0] <= x_m <= xr[1] and yr[0] <= y_m <= yr[1]):
+            raise AdapterError(f"OM_CLIPPED: ({x_m * 1e3:.3f}, {y_m * 1e3:.3f}) mm is outside the stroke")
+        x0, y0 = s["stage"]["x_m"], s["stage"]["y_m"]
+        dist_mm = ((x_m - x0) ** 2 + (y_m - y0) ** 2) ** 0.5 * 1e3
+        set_state(stage={"mode": "PointToPoint", "x_m": x0, "y_m": y0})
+        self._stage_stop.clear()
+        end = time.monotonic() + dist_mm * float(s.get("stage_s_per_mm", 0.002))
+        t0, T = time.monotonic(), max(end - time.monotonic(), 1e-9)
+        while time.monotonic() < end:
+            if self._stage_stop.is_set():
+                f = min(1.0, (time.monotonic() - t0) / T)
+                set_state(stage={"mode": "Rest", "x_m": x0 + f * (x_m - x0), "y_m": y0 + f * (y_m - y0)})
+                raise AdapterError("stage move stopped")
+            time.sleep(min(0.01, max(0.0, end - time.monotonic())))
+        n = int(s.get("moves", 0)) + 1
+        e = float(s.get("stage_error_m", 5e-7))
+        ex, ey = e * (2 * float(_rand(n, 1, 7)) - 1), e * (2 * float(_rand(n, 2, 7)) - 1)
+        set_state(stage={"mode": "Rest", "x_m": x_m + ex, "y_m": y_m + ey}, moves=n)
+        return self.stage()
+
+    def stage_stop(self):
+        self._stage_stop.set()
+
+    def select_device(self, device):
+        self._ready("selecting the " + device)
+        if device not in ("Sem", "NavCam"):
+            raise AdapterError(f"no imaging device {device}")
+        set_state(operational_mode="SelectingSem" if device == "Sem" else "SelectingNavCam")
+        time.sleep(float(self.s.get("switch_s", 0.02)))
+        set_state(operational_mode="LiveSem" if device == "Sem" else "LiveNavCam")
+        return self.operational_mode()
+
+    def autofocus(self, algorithm="Auto"):
+        s = self._ready("the autofocus")
+        if s["operational_mode"] not in ("LiveSem", "AcquireSemImage"):
+            raise AdapterError(f"OM_CONTEXT: the autofocus needs the SEM ({s['operational_mode']})")
+        self._wait(float(s.get("acq_time_s", 0.02)) * (2 if algorithm == "CoarseFine" else 1))
+        wd = sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]) + (2e-6 if algorithm == "FineOnly" else 5e-6)
+        set_state(wd_m=wd)
+        return wd
+
+    def autofocus_abort(self):
+        self._abort.set()
+
+    def sed_enable(self):
+        sed = self.s["sed"]
+        if not sed.get("present"):
+            raise AdapterError("no SED on this instrument")
+        if sed.get("state") == "NotAllowed":
+            raise AdapterError("the SED is not allowed now (it needs high vacuum)")
+        set_state(sed={"present": True, "state": "Enabled"})
+        return "Enabled"
+
+    def sed_disable(self):
+        sed = self.s["sed"]
+        if sed.get("present") and sed.get("state") != "NotAllowed":
+            set_state(sed={"present": True, "state": "Disabled"})
+        return self.s["sed"]["state"]
+
 
 # ------------------------------------------------------------------------------------------------ made-up images
+
+def sample_wd(s: dict, x_m: float, y_m: float) -> float:
+    """The WD at which the sample is in focus under the beam at stage (x, y): a plane through sample_wd_m at 0, 0."""
+    tx, ty = s.get("sample_tilt") or [0.0, 0.0]
+    return float(s.get("sample_wd_m", 0.0063)) + float(tx) * x_m + float(ty) * y_m
+
 
 def _rand(ix, iy, k):
     """Pseudo-random numbers in [0, 1) from integer cell indices: the same cell always looks the same."""

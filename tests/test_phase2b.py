@@ -1,0 +1,171 @@
+"""Phase 2b on the fake XL: moves from the home spot and back, points, focus (auto, fine, fixed WD, curve), the
+sample moved under the SEM or the NavCam and back, the SED, STOP during a move, the limits."""
+import math
+import threading
+import time
+
+import pytest
+
+from phenom_translator import api, fake, runner, store
+
+IMG = {"kind": "image", "acquire": {"size_px": [128, 96], "frames": 1}}
+
+
+@pytest.fixture(autouse=True)
+def never(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+
+
+def _run(studies, wait=30.0):
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    r = runner.Run(f)
+    t = threading.Thread(target=r.run, daemon=True)
+    t.start()
+    return f, t, r
+
+
+def _done(studies):
+    f, t, r = _run(studies)
+    t.join(30)
+    return store.read_json(f / "results.json"), r
+
+
+def _stage():
+    s = fake.state()["stage"]
+    return s["x_m"], s["y_m"]
+
+
+def test_a_move_goes_to_the_offset_and_the_stage_comes_back_home():
+    home = _stage()
+    res, r = _done({"1_mv": {"kind": "move", "move": {"x_um": 500, "y_um": -300}},
+                    "2_img": dict(IMG)})
+    assert res["state"] == "done", res
+    mv = res["studies"]["1_mv"]
+    assert mv["ok"] and mv["target_um"] == [500.0, -300.0] and mv["error_um"] < 2
+    assert res["studies"]["2_img"]["meta"]["stage_m"][0] == pytest.approx(home[0] + 500e-6, abs=2e-6)
+    back = _stage()
+    assert math.dist(back, home) < 2e-6 and "stage_m" in res["restored"]
+
+
+def test_stay_makes_a_new_home_and_the_request_ends_there():
+    home = _stage()
+    res, _ = _done({"1_mv": {"kind": "move", "move": {"x_um": 1000, "y_um": 0, "stay": True}},
+                    "2_mv": {"kind": "move", "move": {"x_um": 200, "y_um": 0}}})
+    assert res["state"] == "done"
+    assert res["studies"]["2_mv"]["error_um"] < 2
+    # the second move is from the new home: 1.2 mm from the old one; the end is the new home
+    assert _stage()[0] == pytest.approx(home[0] + 1000e-6, abs=2e-6)
+
+
+def test_images_at_points_each_saved_with_its_position():
+    home = _stage()
+    pts = [[0, 0], [100, 0], [100, 100]]
+    res, _ = _done({"img": {**IMG, "points": pts}})
+    r = res["studies"]["img"]
+    assert r["ok"] and [p["point"] for p in r["points"]] == [1, 2, 3]
+    assert all(p["error_um"] < 2 for p in r["points"])
+    assert r["files"]["png"] == ["img_p01.png", "img_p02.png", "img_p03.png"]
+    side = store.read_json(res and (api._folder(res["request"]) / "img_p03.json"))
+    assert side["point"]["target_um"] == [100.0, 100.0]
+    assert math.dist(_stage(), home) < 2e-6
+
+
+def test_autofocus_every_point_follows_a_tilted_sample_and_the_wd_is_put_back():
+    wd0 = fake.state()["wd_m"]
+    fake.set_state(sample_tilt=[0.5, 0.0])               # 0.5 mm of height per mm of x
+    x0 = _stage()[0]
+    res, _ = _done({"img": {**IMG, "points": [[0, 0], [1000, 0]], "focus": {"mode": "auto", "every_n": 1}}})
+    pts = res["studies"]["img"]["points"]
+    s = fake.state()
+    for p, dx in zip(pts, (0.0, 1e-3)):
+        assert p["focus"]["wd_mm"] == pytest.approx((fake.sample_wd(s, x0 + dx, 0.0)) * 1e3, abs=0.01)
+    assert pts[1]["focus"]["wd_mm"] - pts[0]["focus"]["wd_mm"] == pytest.approx(0.5, abs=0.01)
+    assert fake.state()["wd_m"] == pytest.approx(wd0)                       # put back
+
+
+def test_focus_kinds_auto_fine_fixed():
+    res, _ = _done({"1_a": {"kind": "focus"}, "2_f": {"kind": "focus", "focus": {"mode": "fine"}},
+                    "3_w": {"kind": "focus", "focus": {"mode": "fixed_wd", "wd_mm": 7.5}}})
+    st = res["studies"]
+    assert st["1_a"]["ok"] and st["1_a"]["mode"] == "auto"
+    assert st["2_f"]["mode"] == "fine" and st["3_w"]["wd_mm"] == 7.5
+
+
+def test_focus_curve_finds_the_sharp_wd():
+    s = fake.state()
+    fake.set_state(wd_m=s["sample_wd_m"] + 0.15e-3)
+    res, _ = _done({"fc": {"kind": "focus", "acquire": {"hfw_um": 60},
+                           "focus": {"mode": "curve", "range_mm": 0.3, "steps": 21}}})
+    r = res["studies"]["fc"]
+    assert r["ok"], r
+    assert r["wd_mm"] == pytest.approx(s["sample_wd_m"] * 1e3, abs=0.05)
+    assert len(r["curve"]) == 21 and "warning" not in r
+
+
+def test_the_sample_goes_under_the_sem_for_an_image_and_back_under_the_navcam():
+    fake.set_state(operational_mode="LiveNavCam")
+    f, t, r = _run({"img": dict(IMG)})
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    assert res["studies"]["img"]["ok"] and res["restored"]["device"] == "LiveNavCam"
+    assert fake.state()["operational_mode"] == "LiveNavCam"
+
+
+def test_the_question_names_moves_and_the_switch(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    fake.set_state(operational_mode="LiveNavCam")
+    f, t, r = _run({"1_mv": {"kind": "move", "move": {"x_um": 300, "y_um": 400}}, "2_img": dict(IMG)})
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "up to 0.50 mm" in q and "comes back at the end" in q
+    assert "moved under the SEM and back at the end" in q
+    api.confirm(f.name, "no")
+    t.join(10)
+
+
+def test_the_sed_is_switched_on_for_its_study_and_off_again():
+    fake.set_state(sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": {**IMG, "setup": {"detector": "Sed"}}})
+    assert res["studies"]["img"]["ok"] and res["restored"]["sed"] == "Disabled"
+    fake.set_state(sed={"present": True, "state": "NotAllowed"})
+    res, _ = _done({"img": {**IMG, "setup": {"detector": "Sed"}}})
+    assert not res["studies"]["img"]["ok"] and "not allowed" in res["studies"]["img"]["error"]
+
+
+def test_stop_during_a_move_stops_the_stage_and_it_goes_back_home():
+    home = _stage()
+    fake.set_state(stage_s_per_mm=2.0)
+    f, t, r = _run({"mv": {"kind": "move", "move": {"x_um": 3000, "y_um": 0}}})
+    end = time.time() + 10
+    while not r._moving and time.time() < end:
+        time.sleep(0.01)
+    time.sleep(0.3)
+    t0 = time.time()
+    api.cancel(f.name)
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    assert res["state"] == "stopped" and "STOP" in res["stopped"]
+    assert time.time() - t0 < 6                                   # the move stopped, then home again
+    assert math.dist(_stage(), home) < 2e-6
+
+
+def test_a_point_outside_the_stroke_fails_that_study_and_the_rest_runs():
+    fake.set_state(stage={"mode": "Rest", "x_m": 0.0499, "y_m": 0.0})
+    res, _ = _done({"1_far": {**IMG, "points": [[500, 0]]}, "2_here": dict(IMG)})
+    assert not res["studies"]["1_far"]["ok"] and "stroke" in res["studies"]["1_far"]["error"]
+    assert res["studies"]["2_here"]["ok"] and res["state"] == "done"
+
+
+def test_beyond_max_move_is_refused_before_anything_runs():
+    v = api.validate({"far": {"kind": "move", "move": {"x_um": 20000}}})
+    assert not v["far"]["ok"] and any("max_move_mm" in e for e in v["far"]["errors"])
+
+
+def test_a_stage_that_is_not_homed_refuses_a_request_that_moves():
+    fake.set_state(stage={"mode": "NotHomed", "x_m": 0.0, "y_m": 0.0})
+    res, _ = _done({"mv": {"kind": "move", "move": {"x_um": 100}}})
+    assert res["state"] == "refused" and "not homed" in res["stopped"]

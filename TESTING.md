@@ -100,6 +100,39 @@ UI), "a NavCam image". Pass: both saved and shown; with the sample under the SEM
 **H8 The runner outlives the chat.** Start a 20 s image, answer yes, quit the Claude app at once. After a minute,
 reopen it: `jobs` shows the request `done` (the runner was detached from the SSH session), or note that it ended.
 
+## Phase 2b: stage moves, focus, NavCam <-> SEM, SED
+
+A sample with features (a grid, particles, a scratched stub) under the SEM, in focus, at a spot with room around it.
+The Yes names the moves and any switch. Each request must end with the stage where it started (or at a `stay`
+move's position), the sample under the device it started under, and kV, spot, field width and WD as found.
+
+**J0 A move and back.** "Move 500 µm right and take a 1024 image there; then one back at the start." Pass: the move's
+`error_um` small (a few µm), the first image shows the field shifted by 500 µm (half the field at HFW 1 mm), the
+stage back at the start afterwards (`instrument status` stage_mm as before).
+
+**J1 Points.** "Images at (0,0), (200,0), (200,200) µm, HFW 300 µm." Pass: three images `_p01` to `_p03`, each with
+its position in the JSON; neighbouring fields overlap as expected.
+
+**J2 Autofocus.** In the Phenom UI, defocus by ~0.3 mm of WD. "Autofocus, then an image." Pass: the image is sharp;
+the result's `wd_mm` near where the UI's own autofocus lands; afterwards the WD is put back (defocused again, as
+found).
+
+**J3 Focus curve.** The same defocus. "A focus curve over ±0.4 mm, 21 steps, HFW 50 µm." Pass: `wd_mm` within
+~0.02 mm of J2's; the curve peaks inside the range; time per step noted (for the estimate).
+
+**J4 STOP during a move (`Stop()`).** "Move 8 mm right" and STOP from the chat (or the panel) while it moves. Pass:
+the stage stops within ~1 s of the STOP (PyPhenom's undocumented `Stop()`), then goes back to the start; or note that
+the move finished first (then `Stop()` does not stop a move, and STOP waits for the move: noted for the limits).
+
+**J5 NavCam -> SEM and back.** Select the NavCam in the UI. "An SEM image at the current spot." Pass: the Yes says the
+sample is moved under the SEM and back; the image is taken; at the end the UI shows the NavCam again.
+
+**J6 SED.** SED off in the UI (high vacuum). "An SED image." Pass: the SED is switched on, the image is an SED image,
+and the SED is off again at the end. With charge reduction on (SED NotAllowed): the study fails with "not allowed".
+
+**J7 Stage repeatability (BacklashOnly).** "Images at (0,0), (1000,0), (0,0), (1000,0), (0,0), HFW 100 µm." Pass:
+the three images at (0,0) line up within a few µm (by eye, or `Processing.GetShift` later in phase 3): this is Q5.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

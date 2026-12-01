@@ -20,14 +20,16 @@ does not have), anything that changes the instrument's calibration, alignment, p
 | Phase | What | State |
 |---|---|---|
 | 1 | Read the instrument (read only), machine profile from discovery, study format, validation and estimates, CLI, MCP server, fake XL | **done** |
-| 2a | Requests (a runner in the background, one at a time), the operator's Yes (chat, or the panel), STOP, the watchdog, settings put back; `image` at the current spot, `navcam`; the operator panel (tkinter) | **written** (2026.12.01.5), to test at the XL |
-| 2b | `move`, `focus`, points, NavCam <-> SEM, the SED | next |
+| 2a | Requests (a runner in the background, one at a time), the operator's Yes (chat, or the panel), STOP, the watchdog, settings put back; `image` at the current spot, `navcam`; the operator panel (tkinter) | **done**: tested at the XL, H0–H8 (2026-12-01) |
+| 2b | `move` (from the start, back, or a new start), `image` at points, `focus` (autofocus, fine, fixed WD, phnt's focus curve), NavCam <-> SEM as a study needs, the SED | **written** (2026.12.01.19), to test at the XL (TESTING J0–J7) |
 | 3 | `montage` (phnt's own stitching), `series`, `calibration`, `particles` | |
 | 4 | `eds_point`, `eds_grid`, particles with EDS | |
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
 
-Phase 2a acquires images but never moves the sample: the adapter uses read (tier 0) and imaging (tier 1) PyPhenom
-calls only, and the tests check its source against the lists of allowed and forbidden PyPhenom names and tiers.
+Phase 2b moves the stage and the sample (tier 2: backlash-corrected `MoveTo`, `SelectImagingDevice`) but never
+loads, unloads, opens the door or changes the instrument's mode (tier 3), and every position is checked against
+`limits.max_move_mm` from the start and the stroke; the tests check the adapter's source against the lists of allowed
+and forbidden PyPhenom names and tiers.
 
 ## Install
 
@@ -68,7 +70,7 @@ PC's screen (planning.md, Q23).
 | `phnt instrument discover` | The same plus the instrument's properties, saved; writes `profile.proposed.json` |
 | `phnt profile show / default / propose / import FILE / set KEY VALUE` | The machine profile; only a person imports or changes it |
 | `phnt report [--watch S] [--every S] [--out FILE]` | Everything for a test session in two files (short text, full JSON): versions, the instrument now, the profile and proposal, the simulator; `--watch` reads every 0.5 s (a full status every 30 s) and lists every change of state and read error while someone uses the Phenom UI |
-| `phnt run studies.json` | Runs the studies (2a: `image`, `navcam`) in the background; prints the request id |
+| `phnt run studies.json` | Runs the studies (2b: `image`, `navcam`, `move`, `focus`) in the background; prints the request id |
 | `phnt request status / confirm ID yes\|no / cancel [ID]` | A request's state and results; the operator's answer; STOP |
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
 | `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live, the request, STOP, Yes/No |
@@ -201,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.19 | 2b | **phase 2b**: stage moves from the start and back, images at points, focus (autofocus, fine, fixed WD, focus curve), NavCam <-> SEM, the SED |
 | 2026.12.01.18 | 2a | fix: phnt's processes end themselves when the setup asks (`phnt-exit`); otherwise the setup offers to end them as administrator |
 | 2026.12.01.17 | 2a | fix: the setup ends phnt's processes started over SSH too (CIM), with grace times as ls6t |
 | 2026.12.01.16 | 2a | fix: the network panel's certificate in `PHNT_HOME/panel/tls` in every mode (the installer workflow failed) |

@@ -173,12 +173,13 @@ def test_a_failed_study_does_not_stop_the_request_and_settings_come_back(never):
     assert res["studies"]["b"]["ok"] and abs(fake.state()["high_tension_v"]) == 15000.0
 
 
-def test_navcam_needs_the_sample_under_the_navcam_unless_overview(never):
+def test_navcam_moves_the_sample_under_the_navcam_and_back(never):
+    # 2b: the sample is moved under the NavCam for a live NavCam image and back under the SEM at the end
     f, t, box = _start({"live": {"kind": "navcam"}, "ov": {"kind": "navcam", "navcam": {"overview": True}}})
     t.join(20)
     res = store.read_json(f / "results.json")
-    assert not res["studies"]["live"]["ok"] and "not under the NavCam" in res["studies"]["live"]["error"]
-    assert res["studies"]["ov"]["ok"]
+    assert res["studies"]["live"]["ok"] and res["studies"]["ov"]["ok"]
+    assert res["restored"]["device"] == "LiveSem" and fake.state()["operational_mode"] == "LiveSem"
     fake.set_state(operational_mode="LiveNavCam")
     f, t, box = _start({"live": {"kind": "navcam", "navcam": {"size_px": [456, 456]}}})
     t.join(20)
@@ -186,19 +187,18 @@ def test_navcam_needs_the_sample_under_the_navcam_unless_overview(never):
     assert r["ok"] and render.read_png_size((f / "live.png").read_bytes()) == (456, 456)
 
 
-def test_what_2a_does_not_run_yet():
-    bad = {"pts": {**IMG, "points": [[0, 0], [10, 0]]},
-           "foc": {**IMG, "focus": {"mode": "auto"}},
-           "sed": {**IMG, "setup": {"detector": "Sed"}},
-           "mv": {"kind": "move", "move": {"x_um": 10}},
+def test_what_2b_does_not_run_yet():
+    bad = {"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2]}},
            "eds": {"kind": "eds_point", "eds": {"live_s": 1}}}
     r = api.run_studies(bad)
     assert not r["ok"] and r["error"] == "not runnable in this phase"
     text = " | ".join(r["errors"])
-    for frag in ("pts: points need stage moves", "foc: focus.mode auto runs from phase 2b", "sed: the SED",
-                 "mv: move runs from phase 2b", "eds: eds_point runs from phase 4"):
+    for frag in ("mt: montage runs from phase 3", "eds: eds_point runs from phase 4"):
         assert frag in text, frag
-    assert api.runnable("ok", {**IMG, "focus": {"mode": "none"}}) == []
+    for ok in ({**IMG, "points": [[0, 0], [10, 0]]}, {**IMG, "focus": {"mode": "auto"}},
+               {**IMG, "setup": {"detector": "Sed"}}, {"kind": "move", "move": {"x_um": 10}},
+               {"kind": "focus", "focus": {"mode": "curve"}}):
+        assert api.runnable("ok", ok) == [], ok
 
 
 def test_an_image_too_long_for_a_stop_is_refused():

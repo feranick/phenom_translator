@@ -17,10 +17,11 @@ from pathlib import Path
 from . import __version__, adapter, config, profile, runner, store
 from . import format as fmt
 
-PHASE = "2a"
-PHASE_NOTE = ("phase 2a: runs image (at the current spot) and navcam (under the NavCam, or the overview); nothing "
-              "moves the sample. Stage moves, NavCam <-> SEM, focus and points: phase 2b")
-RUNNABLE = ("image", "navcam")
+PHASE = "2b"
+PHASE_NOTE = ("phase 2b: runs image (at the current spot or at stage points, focus, BSD or SED), navcam, move and "
+              "focus; the sample is moved under the SEM or the NavCam as a study needs. montage, series, "
+              "calibration, particles: phase 3; EDS: phase 4")
+RUNNABLE = ("image", "navcam", "move", "focus")
 
 
 def tool_status() -> dict:
@@ -271,29 +272,20 @@ def _report_text(rep: dict) -> str:
     return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------------------------- requests (phase 2a)
+# --------------------------------------------------------------------------------------------- requests (phase 2)
 
 def runnable(name: str, s: dict) -> list:
-    """What phase 2a cannot run in a study that validates: each with what to do instead."""
+    """What this phase cannot run in a study that validates: each with what to do instead."""
     kind = s.get("kind")
     if kind not in RUNNABLE:
         ph = fmt.KINDS.get(kind, {}).get("phase")
-        return [f"{name}: {kind} runs from phase {'2b' if ph == 2 else ph} (this is 2a: image and navcam)"]
+        return [f"{name}: {kind} runs from phase {ph} (this is 2b: image, navcam, move, focus)"]
     errs = []
-    if kind == "image":
-        if s.get("points"):
-            errs.append(f"{name}: points need stage moves (phase 2b): one image at the current spot for now")
-        f = (s.get("focus") or {}).get("mode")
-        if s.get("focus") and f != "none":
-            errs.append(f"{name}: focus.mode {f} runs from phase 2b: leave focus out (the focus as it is) or give "
-                        "setup.wd_mm")
+    if kind in ("image", "focus"):
         setup = s.get("setup") or {}
         for k in ("emission", "charge_reduction"):
             if k in setup:
-                errs.append(f"{name}: setup.{k} runs from phase 2b")
-        if setup.get("detector") in ("Sed", "Mix"):
-            errs.append(f"{name}: the SED (and Mix) run from phase 2b (the SED must be switched on): a BSD "
-                        "detector for now (All, A–D, NorthSouth, EastWest)")
+                errs.append(f"{name}: setup.{k} is not run yet (later in phase 2): leave it to the Phenom UI")
     return errs
 
 

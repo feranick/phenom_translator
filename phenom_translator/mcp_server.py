@@ -28,9 +28,13 @@ except ImportError:  # 1.x
 
 INSTRUCTIONS = """phenom-translator (phnt) runs SEM studies on a Thermo Scientific Phenom XL with EDS, through
 PyPhenom on the instrument PC, while a person can watch (the panel on the PC) and stop it.
-This is phase 2a: it runs `image` (one SEM image at the current spot, with kV, spot, WD, field width, detector and
-frames as asked) and `navcam` (a NavCam image with the sample already under the NavCam, or the Phenom's overview). It
-does not move the stage, switch between NavCam and SEM, focus, or take EDS spectra yet: say so if asked.
+This is phase 2b: it runs `image` (an SEM image at the current spot, or one at each stage point, with kV, spot, WD,
+field width, detector (BSD or SED) and frames as asked, focusing first if a focus block says so), `navcam` (a NavCam
+image, or the Phenom's overview), `move` (the stage to an offset from the start, back to it, or a new start with
+stay) and `focus` (the Phenom's autofocus, fine, a fixed WD, or a focus curve). It moves the sample under the SEM or
+the NavCam when a study needs it. Stage positions are offsets in µm from where the stage was when the request
+started; at the end the stage goes back there (unless a move stayed) and the sample under the device it was under.
+It does not do montages, series or EDS yet: say so if asked.
 Only these tools reach the instrument. Never use scripts, shell commands or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
 Workflow: study_format once (kinds, blocks, units, ranges, presets, limits); instrument status (summary.can_image,
@@ -44,7 +48,8 @@ panel"), confirm with their answer or call study_status with wait_s.
 STOP: cancel, at any time; also when the person asks to stop.
 Panel from the person's own computer: when they ask for it, panel_access gives a one-time link (with its code)
 and the certificate's fingerprint: give both (the link is for them only; never open it yourself).
-At the end the runner puts kV, spot, field width and WD back as it found them; report what study_status says.
+At the end the runner puts kV, spot, field width, WD, the stage and the device back as it found them; report what
+study_status says.
 Studies run in the order of their names (numbers as numbers): number them (1_..., 2_...) when the order matters.
 Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
 (setup.kv "Analysis", setup.spot "Map"). Limits come from the profile a person reviewed; the LLM cannot change them:
@@ -105,7 +110,7 @@ def instrument(action: str = "status") -> dict:
 
 @server.tool()
 def run_studies(studies: dict) -> dict:
-    """Run {name: study} (phase 2a: image, navcam): validated, then a request folder and a runner in the background.
+    """Run {name: study} (phase 2b: image, navcam, move, focus): validated, then a request folder and a runner in the background.
     Returns at once with the request id; follow it with study_status. The runner asks the operator first
     (study_status: awaiting_confirmation)."""
     return api.run_studies(studies)
