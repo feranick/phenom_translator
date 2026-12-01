@@ -175,7 +175,7 @@ def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | N
         else:
             threading.Thread(target=net.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
             print(f"\nfrom other computers: {net.url}\n  certificate SHA-256 fingerprint: {net.tls['fingerprint']}"
-                  f"\n  access: a one-time code from the chat (ask Claude for panel access) or phnt panel-code here"
+                  f"\n  access: a one-time link from the chat (ask Claude for panel access) or phnt panel-code here"
                   f"\n  if other computers cannot reach it, allow the port once, as an administrator:"
                   f"\n    {netpanel.firewall_command(net.port)}", flush=True)
     if open_browser:

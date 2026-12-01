@@ -38,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, runner, store
+from . import __version__, config, runner, store
 
 PORT = 8773
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I/L: read from a chat, typed by hand
@@ -53,7 +53,9 @@ def panel_dir() -> Path:
 
 
 def tls_dir() -> Path:
-    return panel_dir() / "tls"
+    """PHNT_HOME/panel/tls in every mode: the certificate belongs to the PC, not to a simulation (a simulated run keeps
+    its other panel files apart, in PHNT_OUT/sim_panel)."""
+    return config.home() / "panel" / "tls"
 
 
 def names() -> dict:

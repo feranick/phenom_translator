@@ -1,4 +1,4 @@
-"""The panel on the network: HTTPS with phnt's certificate, a one-time code from the chat, the session it gives, and
+"""The panel on the network: HTTPS with phnt's certificate, a one-time link from the chat, the session it gives, and
 everything refused without them."""
 import http.client
 import json
@@ -126,3 +126,16 @@ def test_access_when_the_network_panel_is_not_running():
 def test_firewall_command():
     cmd = netpanel.firewall_command(8773)
     assert cmd.startswith("netsh advfirewall firewall add rule") and "localport=8773" in cmd and "program=" in cmd
+
+
+def test_the_certificate_is_kept_with_the_pc_in_every_mode(tmp_path, monkeypatch):
+    """The installer's check runs on the simulated XL and looks in PHNT_HOME/panel/tls."""
+    monkeypatch.setenv("PHNT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PHNT_OUT", str(tmp_path / "out"))
+    for mode in ("fake", "phenom"):
+        monkeypatch.setenv("PHNT_MODE", mode)
+        assert netpanel.tls_dir() == tmp_path / "home" / "panel" / "tls"
+    monkeypatch.setenv("PHNT_MODE", "fake")
+    netpanel.ensure_cert()
+    assert (tmp_path / "home" / "panel" / "tls" / "cert.pem").exists()
+    assert not (tmp_path / "out" / "sim_panel" / "tls").exists()

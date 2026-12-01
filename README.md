@@ -201,6 +201,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.16 | 2a | fix: the network panel's certificate in `PHNT_HOME/panel/tls` in every mode (the installer workflow failed) |
 | 2026.12.01.15 | 2a | the PC's browser panel from other computers: HTTPS, a one-time link from the chat (`panel_access`) |
 | 2026.12.01.14 | 2a | the operator panel in a web browser (`phnt panel --web`, on the PC or with `--ssh`; at log-in as an installer option) |
 | 2026.12.01.13 | 2a | colour images (NavCam) handled; a failed preview no longer fails a study; studies run in the order of their names |

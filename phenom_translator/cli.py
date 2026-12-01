@@ -36,7 +36,7 @@
                                      the same panel in a web browser (on this computer only, with a random key in
                                      its address), on the PC or, with --ssh, on another computer; no tkinter needed
   phnt panel --web --network         also reachable from other computers: HTTPS on port 8773, entered with a
-                                     one-time code from the chat (panel_access) or from phnt panel-code
+                                     one-time link from the chat (panel_access) or from phnt panel-code
   phnt panel-code                    the network panel's address, a one-time code (5 min) and its fingerprint
   phnt panel-feed                    (on the PC, started by panel --ssh) what the panel shows, as JSON lines
   phnt connect [--user U] [--host H] [--json]
@@ -100,7 +100,7 @@ def main(argv=None) -> int:
     pn.add_argument("--port", type=int, default=0, help="--web: the local port (default: any free one)")
     pn.add_argument("--no-browser", action="store_true", help="--web: print the address, do not open it")
     pn.add_argument("--network", action="store_true",
-                    help="--web: also reachable from other computers (HTTPS, a one-time code from the chat)")
+                    help="--web: also reachable from other computers (HTTPS, a one-time link from the chat)")
     pn.add_argument("--network-port", type=int, default=None, metavar="N", help="--network: the port (8773)")
     sub.add_parser("panel-code")
     pf = sub.add_parser("panel-feed")
