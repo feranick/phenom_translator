@@ -261,10 +261,16 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
 
 ### Design (draft)
 
-1. **Install, per machine** (Program Files; admin rights): the policy in `C:\ProgramData\phnt\policy.json`
-   (Administrators write, Users read); each user's data in their own profile (`phnt`, `phnt_runs`). Start menu for all
-   users: *phnt session*, *phnt panel*. Admin mode adds SSH access (today's `connect`) for the accounts the admin
-   names. The firewall rule for the port is added by the installer.
+1. **Two installs, for two people** (Nicola, 2026-12-01):
+   - **The PC installer is the admin's tool:** per machine (Program Files, admin rights; today's installer is per user,
+     in `%LOCALAPPDATA%\Programs`, and must change). It installs everything that runs on the PC for every account: the
+     session server, the panel (tkinter and browser), the network panel, `phnt admin`, the All Users Start menu
+     (*phnt session*, *phnt panel*; *phnt admin* for Administrators), the firewall rule, the policy in
+     `C:\ProgramData\phnt\policy.json` (Administrators write, Users read). Each user's data stays in their own profile (`phnt`, `phnt_runs`). Admin mode
+     adds SSH access (today's `connect`) for the accounts the admin names.
+   - **Users install only the bridge**, on their own computer (Windows or Mac): one `.mcpb` file, opened with the
+     Claude desktop app. No Python, no pip, no phnt. The panel they need is the browser one (`panel_access`).
+   - `pip install` stays for development and for an admin's own computer (`phnt panel --ssh`, `phnt admin --ssh`).
 2. **Session** (on the PC, as the logged-in user): *Start > phnt > phnt session* opens a window with the user's name,
    a pairing code (8 characters, 5 minutes, *New code*), the panel (state, request, Yes/No, STOP) and *End session*.
    One HTTPS server on 8773, the network panel's (same certificate, one port, one firewall rule), serves the panel
@@ -279,14 +285,18 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
    policy: unsupervised allowed, the longest request, the longest session. The session window shows who has the XL
    and until when, for the next person. The user can follow from their own computer while the token is valid and
    they can reach the PC (MIT network or VPN).
-5. **The bridge:** a Claude Desktop extension (`.mcpb`, one click; Node, to be checked that the app's own runtime
-   serves it, so no Python on the user's computer). It forwards the tools the PC offers, so it rarely changes. The
-   PC's address and certificate fingerprint are built in by the admin page's download, or asked at install and
-   pinned on first use.
+5. **The bridge:** a Claude Desktop extension (`.mcpb`), the only thing a user installs: one file for Windows and Mac,
+   double-clicked to open in the Claude desktop app, which ships its own Node.js (checked: no runtime to install). It
+   forwards the tools the PC offers, so it rarely changes. **Where users get it: the GitHub release**, as is, at a
+   fixed link to the latest one (`https://github.com/feranick/phenom_translator/releases/latest/download/phnt-bridge.mcpb`;
+   the workflow builds it and attaches it). It holds no PC address (none in the repo): the Claude desktop app asks for
+   it at install (`user_config`), and the session window shows the address and the certificate fingerprint to enter
+   and check; the bridge pins the certificate on first use and refuses a changed one. The PC's installer keeps no
+   copy of its own.
 6. **The admin page:** `phnt admin` on the PC (Administrators only; writes the policy), from the admin's computer
    through SSH as the panel (`phnt admin --ssh`). Sections: limits (the profile: kV, spot, image time, frames; later
    moves and EDS), users (accounts seen; per user allowed or not, study kinds, unsupervised, request and session
-   hours, lower caps), sessions (now; end one), usage (who, when, beam time; CSV), the bridge download.
+   hours, lower caps), sessions (now; end one), usage (who, when, beam time; CSV), and the address and fingerprint users enter in the bridge (with the link to it).
 7. **What the limits are:** guardrails on what Claude does through phnt. Not a boundary against a person with a
    Windows login at the PC, who can use the Phenom UI anyway.
 8. **User mode sees only that user's requests and files.**
