@@ -310,6 +310,32 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
 7. **What the limits are:** guardrails on what Claude does through phnt. Not a boundary against a person with a
    Windows login at the PC, who can use the Phenom UI anyway.
 8. **User mode sees only that user's requests and files.**
+9. **Instrument data is shared, request data is per user** (from the ls6t review, 2026-12-01; applies to phnt as
+   is). Today everything that describes the XL sits in `PHNT_HOME` = `%USERPROFILE%\phnt`; with one account per
+   user each would get their own profile and, worse, **their own instrument lock: two accounts could drive the XL
+   at once.** So:
+   - **Shared, `C:\ProgramData\phnt`:** the profile, `instrument.lock`, the panel folder (the runner's
+     `status.json`, `stop`, `alive`), everything phnt learns about the XL (NavCam to SEM offsets, focus maps,
+     stage and EDS checks), `session.json`, the usage logs, the certificate, and `pairing.json`. The policy and
+     the profile: Administrators write. The lock, the panel folder, the learned stores and the logs: Users modify
+     (phnt is what writes them; a person with a login could too, which is lab policy, as 7).
+   - **Per user, `%USERPROFILE%`:** `phnt_runs` (requests, images, results) and `connect.txt` (admin mode).
+   - `config.home()` splits into a machine folder and a user folder; `store.path` names which one each record
+     uses. A per-user install (today's, and development) keeps both in the user's folder, as now.
+10. **The Phenom software in another account.** If the last user left the Phenom UI open and only switched
+    accounts, the next account's phnt may or may not reach the XL. The session window checks at start (connect,
+    read the mode) and says so plainly rather than failing at the first request. To find out at the XL (U-row): does
+    PyPhenom connect from account B while the UI runs in account A, and is the PPI license installed per machine or
+    per user (if per user, every account needs it, or phnt runs where it is).
+11. **Tools in user mode:** `pair`, `study_format`, `validate_studies` (with the user's effective limits),
+    `instrument` (status only), `run_studies` (the user's allowed kinds), `study_status`, `confirm` (only with the
+    person's own answer, as now), `cancel`, `jobs`, `get_image` and `get_file` (the user's own requests),
+    `panel_access` (only for the paired session's panel). Profile and discovery stay CLI-only, as now; any later
+    tool that changes the XL's settings outside a study (tier 3) is admin only.
+12. **A run killed by a log-off:** the runner already outlives the MCP server and a session, but a log-off ends it.
+    Today `study_status` adds a warning when the runner's pid is gone; it should mark the request `interrupted`,
+    free the lock (it does), mark the studies not done, and show it to that user at their next session.
+13. **Timings:** 30 minutes of grace after an unsupervised run, 4 h as the longest session (defaults in the policy).
 
 ### Order (after H7 and H8)
 
