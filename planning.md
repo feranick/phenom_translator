@@ -388,8 +388,8 @@ request under `PHNT_OUT\run_...` (studies, TIFFs with sidecars, `.msa`, maps, PN
    `Spectrometer.GetStatus` (fast vs slow counts), and whether `EdsLiveMap` (licensed EdsMap) is refused.
    Q1c Which other non-instrument functions are license-free. **Answered 2026-11-23** on the XL (list above);
    `Application.UltraFocusAcquire` and `EdsLiveMap(phenom)` still to try.
-2. Q2 The sign `SetSemHighTension` expects (negative, as `GetSemHighTension` reports?). Simulator first.
-3. Q3 Does the exclusive-access message show on the Phenom's screen; does it lock out the operator's UI?
+2. Q2 **Answered** (2026-12-01, TESTING H2): `SetSemHighTension` takes the negative value, as `GetSemHighTension` reports it (10 kV set and read back; the reported range is −20500 … −4800 V). A kV change takes ~15–20 s on the XL.
+3. Q3 **Answered** (2026-12-01, TESTING H4): the Phenom UI shows phnt's message ("phnt: <request>"), and the operator can still act in the UI: exclusive access marks who works, it does not lock the operator out. Other clients keep reading meanwhile (the watchdog, the panel).
 4. Q4 `Activate` from Standby: time to operational; ranges (HFW, spot) once operational.
 5. Q5 Stage repeatability with BacklashOnly vs Auto (there-and-back, measured by image shift).
 6. Q6 **Answered**: fractions of the field, +x right, +y down (above). Open: non-square fields (the live view),
@@ -426,7 +426,7 @@ prompts) cannot be a window on the instrument PC opened by that server. Options:
 desktop session (logon task) that the server talks to through files in PHNT_HOME, as ls6t's bridge does; or STOP and
 prompts in the chat itself plus a STOP file. To decide at the start of phase 2.
 
-Q24 (phase 2a): does `AbortAcquisition` (called by the watchdog thread on the runner's connection) end a
+Q24 **Answered** (2026-12-01, TESTING H3): yes: a STOP ended a 20 s acquisition within about a second or two, and the watchdog thread kept reading meanwhile (PyPhenom releases the GIL while it acquires). `limits.image_s_max` stays as a bound. (Was: does `AbortAcquisition` (called by the watchdog thread on the runner's connection) end a
 running `SemAcquireImage`, or does a STOP wait for the image? Does
 PyPhenom release Python's GIL while it acquires (otherwise no other thread runs until it returns)? TESTING H3.
 `limits.image_s_max` (120 s) bounds the wait until this is known.
