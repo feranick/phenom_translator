@@ -276,9 +276,17 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
    One HTTPS server on 8773, the network panel's (same certificate, one port, one firewall rule), serves the panel
    and `/mcp` (MCP over Streamable HTTP, the user-mode tools). One session on the PC at a time; another account's
    start is refused while a session or a request is active.
-3. **Pairing:** "connect to the Phenom, code K7QM3XRA" in the chat; the bridge calls `pair(code)`, gets a session
-   token (bearer on every call), keeps it until the session ends. Before pairing only `pair` and `study_format`.
-   Ending the session, or the admin ending it, revokes the token.
+3. **Pairing, everything through the chat:** the session window shows one line to type, e.g.
+   `sem-pc.mit.edu K7QM-3XRA 3AF9-C046-B2BF-E618`: the PC's address, the one-time code, and the first 16 hex digits
+   of its certificate's fingerprint. The user types it in the chat ("connect to the Phenom: ..."); the bridge's `pair`
+   connects to that address, checks the certificate against the digits (so the code goes to the PC on the screen, not
+   to whoever answers), sends the code, and gets a session token (bearer on every call) for that session. The window
+   also shows the line as a QR code (Nicola, 2026-12-01; `segno`, pure Python, drawn in tkinter as a PNG): scanned with
+   a phone, the text can be pasted on the computer (Universal Clipboard between iPhone and Mac, or any phone-to-computer
+   copy). The typed line stays the main way: the code is short, dashes and case do not matter, and a photo of the QR
+   attached to the chat is not a reliable way in (the chat would have to read it by eye, and the image goes to Claude,
+   not to the bridge). Before
+   pairing only `pair` and `study_format`. Ending the session, or the admin ending it, revokes the token.
 4. **Unsupervised runs:** a request keeps running after the user walks away (the runner is detached already). The
    user locks the screen; logging off or switching user would end their processes (the session window says so).
    The first beam-on still needs the Yes; the watchdog still stops on the door, a mode change, STOP. Per user in the
@@ -289,10 +297,12 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
    double-clicked to open in the Claude desktop app, which ships its own Node.js (checked: no runtime to install). It
    forwards the tools the PC offers, so it rarely changes. **Where users get it: the GitHub release**, as is, at a
    fixed link to the latest one (`https://github.com/feranick/phenom_translator/releases/latest/download/phnt-bridge.mcpb`;
-   the workflow builds it and attaches it). It holds no PC address (none in the repo): the Claude desktop app asks for
-   it at install (`user_config`), and the session window shows the address and the certificate fingerprint to enter
-   and check; the bridge pins the certificate on first use and refuses a changed one. The PC's installer keeps no
-   copy of its own.
+   the workflow builds it and attaches it). **The file holds nothing specific** (Nicola,
+   2026-12-01): no PC address, user, session, code or certificate, and no settings at install; the same file serves
+   every PC and user. The address, the code and the certificate check all come through the chat when pairing (3).
+   What the bridge keeps at run time, in its own data folder on the user's computer: the session's token while it
+   lasts (so an app restart keeps it) and the fingerprint seen for each address (a later change is refused). The
+   PC's installer keeps no copy of the file.
 6. **The admin page:** `phnt admin` on the PC (Administrators only; writes the policy), from the admin's computer
    through SSH as the panel (`phnt admin --ssh`). Sections: limits (the profile: kV, spot, image time, frames; later
    moves and EDS), users (accounts seen; per user allowed or not, study kinds, unsupervised, request and session

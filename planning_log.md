@@ -115,3 +115,5 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-01: phase 2c decided (Nicola): admin and user modes; option A (a local bridge in the Claude desktop app, users' own computers); users start at the microscope, runs may go on unsupervised; one Windows account per user; an admin page for limits and permissions. Design in planning.md; after H7 and H8.
 - 2026-12-01: phase 2c install split (Nicola): the PC installer is the admin's tool, per machine, for every account (session, panels, admin page, bridge file); users install only the bridge (.mcpb, Windows and Mac) in the Claude desktop app; served by the PC at /bridge.
 - 2026-12-01: the bridge .mcpb is provided as is from the GitHub release (fixed latest link); the user enters the PC's address at install; no copy on the PC.
+- 2026-12-01: the .mcpb holds nothing specific and asks nothing at install; address, code and a fingerprint check are one line from the session window, typed in the chat at pairing.
+- 2026-12-01: the pairing line also as a QR code in the session window (Nicola); the typed line stays the main way.
