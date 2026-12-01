@@ -317,3 +317,13 @@ def test_status_waits_for_a_panel_answer_and_the_run():
     assert st["confirmations"][0]["by"] == "panel"
     t.join(20)
     assert api.study_status(f.name, wait_s=99)["waited_s"] == 0.0    # final at once; at most 50 s anyway
+
+
+def test_the_wait_goes_on_when_the_answered_question_is_cleared():
+    # 2026-12-01: the wait returned at the moment the runner cleared the question it had just been answered
+    f, t, box = _start({"a": IMG})
+    _wait_state(f, ("awaiting_confirmation",))
+    threading.Timer(0.3, lambda: api.confirm(f.name, "yes")).start()
+    st = api.study_status(f.name, wait_s=50)
+    assert st["state"] == "done", st
+    t.join(20)

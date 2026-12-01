@@ -196,8 +196,9 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.11 | 2a | H5: exclusive access locks the Phenom UI (Q3 corrected); the status wait no longer returns early |
 | 2026.12.01.10 | 2a | the installer ends phnt's running processes itself (a running request stopped cleanly first) |
-| 2026.12.01.9 | 2a | H2–H4 passed (kV and spot set and put back; STOP ends a running image; exclusive access does not lock the Phenom UI); dwell estimate 0.21 µs |
+| 2026.12.01.9 | 2a | H2–H4 passed (kV and spot set and put back; STOP ends a running image; exclusive access shows phnt's message in the Phenom UI (it locks it: H5, .10)); dwell estimate 0.21 µs |
 | 2026.12.01.8 | 2a | `study_status` waits for the end (a panel answer reaches the chat); H1 passed: the first image |
 | 2026.12.01.7 | 2a | the Mac panel with the main Python (docs); image estimates without a focus; H0, H0b passed |
 | 2026.12.01.6 | 2a | the operator panel on another computer: `phnt panel --ssh USER@PC` |

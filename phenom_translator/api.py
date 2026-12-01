@@ -388,8 +388,9 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
         while time.time() < end:
             if st.get("state") in runner.FINAL:
                 break
-            if st.get("state") == "awaiting_confirmation" and st.get("question") != asked:
+            if st.get("state") == "awaiting_confirmation" and st.get("question") and st.get("question") != asked:
                 break                                  # a new question (PHNT_CONFIRM=study): the person is asked
+            # (not when the runner clears the answered question: the wait went on to the end of the run, 2026-12-01)
             if st.get("pid") and not runner.pid_alive(int(st["pid"])):
                 break
             time.sleep(0.25)

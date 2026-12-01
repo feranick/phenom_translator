@@ -389,7 +389,7 @@ request under `PHNT_OUT\run_...` (studies, TIFFs with sidecars, `.msa`, maps, PN
    Q1c Which other non-instrument functions are license-free. **Answered 2026-11-23** on the XL (list above);
    `Application.UltraFocusAcquire` and `EdsLiveMap(phenom)` still to try.
 2. Q2 **Answered** (2026-12-01, TESTING H2): `SetSemHighTension` takes the negative value, as `GetSemHighTension` reports it (10 kV set and read back; the reported range is −20500 … −4800 V). A kV change takes ~15–20 s on the XL.
-3. Q3 **Answered** (2026-12-01, TESTING H4): the Phenom UI shows phnt's message ("phnt: <request>"), and the operator can still act in the UI: exclusive access marks who works, it does not lock the operator out. Other clients keep reading meanwhile (the watchdog, the panel).
+3. Q3 **Answered** (2026-12-01, TESTING H4, corrected with H5): while phnt holds exclusive access the Phenom UI shows a panel "the Phenom is locked by your process" and none of its buttons act: the operator cannot intervene in the Phenom software during a request; phnt's STOP (chat, panel, `phnt stop`; H3: ~1–2 s) is the way, and the UI returns when phnt releases the access. Other clients keep reading meanwhile (the watchdog, the panel). **Design, phase 3**: long requests (montages, series) take exclusive access per study or per acquisition, not for the whole request, so the operator gets the UI back in between.
 4. Q4 `Activate` from Standby: time to operational; ranges (HFW, spot) once operational.
 5. Q5 Stage repeatability with BacklashOnly vs Auto (there-and-back, measured by image shift).
 6. Q6 **Answered**: fractions of the field, +x right, +y down (above). Open: non-square fields (the live view),
