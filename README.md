@@ -196,6 +196,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.13 | 2a | colour images (NavCam) handled; a failed preview no longer fails a study; studies run in the order of their names |
 | 2026.12.01.12 | 2a | the panel's No and Yes buttons apart; H6 passed |
 | 2026.12.01.11 | 2a | H5: exclusive access locks the Phenom UI (Q3 corrected); the status wait no longer returns early |
 | 2026.12.01.10 | 2a | the installer ends phnt's running processes itself (a running request stopped cleanly first) |

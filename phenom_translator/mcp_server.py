@@ -43,6 +43,7 @@ result when it comes; otherwise end your turn with the question, and when they r
 panel"), confirm with their answer or call study_status with wait_s.
 STOP: cancel, at any time; also when the person asks to stop.
 At the end the runner puts kV, spot, field width and WD back as it found them; report what study_status says.
+Studies run in the order of their names (numbers as numbers): number them (1_..., 2_...) when the order matters.
 Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
 (setup.kv "Analysis", setup.spot "Map"). Limits come from the profile a person reviewed; the LLM cannot change them:
 give the person the command (phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s."""

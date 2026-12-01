@@ -224,7 +224,8 @@ KINDS = {
 }
 
 CONVENTIONS = [
-    "A request is {name: study}; each study has a kind. Units are in the key names.",
+    "A request is {name: study}; each study has a kind; they run in name order (1_a, 2_b, 10_c). Units are in the "
+    "key names.",
     "Stage positions (points, move) are offsets in µm from the home spot: where the operator left the stage, or "
     "where a move with stay: true went. +x right, +y up (stage axes). At the end the stage returns home.",
     "scan_center and eds.spots are fractions of the field WIDTH in image axes: +x right, +y down (= stage −y). "
@@ -233,7 +234,8 @@ CONVENTIONS = [
     "EDS: a spectrum cannot be stopped early: keep eds.live_s short (<= limits.eds_live_s_max) and use repeats. "
     "Raw spectra, peaks and element identification only: quantification and EDS maps need Thermo licenses "
     "this XL does not have.",
-    "Phase 1: studies are validated and estimated; running them arrives with phase 2 (image, navcam, move, focus).",
+    "Phase 2a runs image (current spot) and navcam; move, focus, points: 2b; montage, series, calibration, "
+    "particles: 3; EDS: 4.",
 ]
 
 EXAMPLE = {

@@ -583,6 +583,14 @@ def _acquisition(a, kind: str) -> dict:
     out = {"kind": kind, "raw": a, "meta": {}, "array": None}
     try:
         arr = np.asarray(a.image)
+        if arr.dtype.names:
+            # a colour image (NavCam, overview) comes as one record of 3 (or 4) bytes per pixel (2026-12-01:
+            # dtype [('f0','u1'),('f1','u1'),('f2','u1')]): made [h, w, channels], in RGB order
+            arr = np.stack([arr[n] for n in arr.dtype.names], axis=-1)
+            enc = short(getattr(a.image, "encoding", "")) if hasattr(a.image, "encoding") else ""
+            if enc.upper().startswith("BGR"):
+                arr = arr[..., [2, 1, 0] + list(range(3, arr.shape[-1]))]
+            out["encoding"] = enc or None
         if arr.dtype == object or arr.ndim < 2:
             raise TypeError(f"not an image array (dtype {arr.dtype}, shape {arr.shape})")
         out["array"] = arr

@@ -327,3 +327,42 @@ def test_the_wait_goes_on_when_the_answered_question_is_cleared():
     st = api.study_status(f.name, wait_s=50)
     assert st["state"] == "done", st
     t.join(20)
+
+
+def test_studies_run_in_the_order_of_their_names():
+    # 2026-12-01: the app's call reached phnt with its studies sorted by name; the order is now a rule
+    assert runner.study_order({"b": 1, "10_x": 1, "2_y": 1, "1_z": 1, "A": 1}) == ["1_z", "2_y", "10_x", "A", "b"]
+
+
+def test_a_colour_image_as_records_becomes_channels(monkeypatch):
+    # 2026-12-01 on the XL: the NavCam overview's pixels came as records ('f0','f1','f2') of uint8, and the preview
+    # failed ("Cannot cast array data from dtype([('f0','u1'),...]) to float64")
+    import numpy as np
+    from phenom_translator import adapter
+    rgb = np.zeros((4, 6), dtype=[("f0", "u1"), ("f1", "u1"), ("f2", "u1")])
+    rgb["f0"], rgb["f1"], rgb["f2"] = 10, 20, 30
+
+    class Img:
+        encoding = "PyPhenom.PixelType.BGR"
+
+        def __array__(self, dtype=None, copy=None):
+            return rgb
+
+    class Acq:
+        image = Img()
+        metadata = None
+    out = adapter._acquisition(Acq(), "overview")
+    a = out["array"]
+    assert a.shape == (4, 6, 3) and a.dtype == np.uint8 and list(a[0, 0]) == [30, 20, 10]   # BGR -> RGB
+    assert out["encoding"] == "BGR"
+    assert render.read_png_size(render.png_bytes(render.preview(a))) == (6, 4)
+
+
+def test_a_failed_preview_is_a_warning_not_a_failed_study(never, monkeypatch):
+    monkeypatch.setattr(render, "preview", lambda a, n=1024: (_ for _ in ()).throw(TypeError("odd pixels")))
+    f, t, box = _start({"ov": {"kind": "navcam", "navcam": {"overview": True}}})
+    t.join(20)
+    r = store.read_json(f / "results.json")["studies"]["ov"]
+    side = store.read_json(f / "ov.json")
+    assert r["ok"] and "tiff" in r["files"] and "png" not in r["files"]
+    assert any("no preview" in w and "odd pixels" in w for w in side["warnings"])

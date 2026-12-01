@@ -146,6 +146,16 @@ def write_stop(request: str = "*", by: str = "phnt stop") -> Path:
 
 # --------------------------------------------------------------------------------------------- the run
 
+def study_order(studies: dict) -> list:
+    """The studies in the order of their names, numbers as numbers (1_a, 2_b, 10_c): what reaches phnt may have its
+    keys reordered on the way (2026-12-01: the app's call came sorted by name), so the order is a rule, not luck."""
+    import re
+
+    def key(n):
+        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", n)]
+    return sorted(studies, key=key)
+
+
 class Stop(Exception):
     """The request ends early, cleanly (STOP, the door, a mode change, no confirmation): not a failure."""
 
@@ -266,7 +276,7 @@ class Run:
                 "and WD are put back at the end. Go ahead?")
 
     def confirm(self, names):
-        q = self.question(names)
+        q = self.question(study_order({n: None for n in names}))
         where = "in the chat" + (" or in the panel on the PC" if panel_alive() else "")
         self.state(state="awaiting_confirmation", question=q, answer_where=where)
         self.log(f"asking ({where}): {q}")
@@ -350,8 +360,13 @@ class Run:
         except Exception as e:  # noqa: BLE001
             extra.setdefault("warnings", []).append(f"TIFF not saved: {type(e).__name__}: {e}")
         if acq.get("array") is not None:
-            render.png(self.folder / f"{name}.png", render.preview(acq["array"], 1024))
-            files["png"] = f"{name}.png"
+            try:
+                render.png(self.folder / f"{name}.png", render.preview(acq["array"], 1024))
+                files["png"] = f"{name}.png"
+            except Exception as e:  # noqa: BLE001 - the TIFF is the result; a preview that fails is a warning
+                a = acq["array"]
+                extra.setdefault("warnings", []).append(f"no preview ({type(e).__name__}: {e}; array {a.dtype} "
+                                                        f"{a.shape}); the TIFF has the image")
         else:
             extra.setdefault("warnings", []).append(f"no preview: the image's pixels were not readable "
                                                     f"({acq.get('array_error')}); the TIFF has the image")
@@ -432,7 +447,7 @@ class Run:
             self.state(state="starting", pid=os.getpid())
             self.a = adapter.get()
             self.precheck()
-            names = list(self.studies)
+            names = study_order(self.studies)
             policy = confirm_policy()
             self.results["confirm_policy"] = policy
             if policy == "request":
