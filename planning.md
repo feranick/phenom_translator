@@ -244,6 +244,59 @@ license username removed from the probe before committing).
   40.3 µA, `Low` 20 µA; sample pressure `High` 60 Pa, `Medium` 10 Pa, `Low` 0.1 Pa. The EDS detector is an Amptek
   DP5 (USB), window C2, 25 mm².
 
+## Phase 2c: user mode for the facility (decided 2026-12-01, not started)
+
+The XL is a shared facility instrument; SSH keys and accounts on the PC for every user are too much. Decisions
+(Nicola, 2026-12-01):
+
+- **Two modes, chosen at install (which needs admin rights):** *admin* (today's: SSH, all tools, the person who runs
+  the PC) and *user* (the default for facility users).
+- **Option A:** the user's own computer runs a small local bridge in the **Claude desktop app** (local MCP servers
+  use the computer's own network; custom connectors are brokered from Anthropic's cloud and cannot reach a PC on
+  MIT's network). claude.ai in a browser is not supported, and need not be.
+- **The user is at the microscope** to start a session (the code is shown on the PC's screen, typed in the chat).
+  Some runs (maps) then go on **unsupervised**.
+- **Every user has their own Windows account** on the PC.
+- **An admin page** sets the limits and each user's permissions.
+
+### Design (draft)
+
+1. **Install, per machine** (Program Files; admin rights): the policy in `C:\ProgramData\phnt\policy.json`
+   (Administrators write, Users read); each user's data in their own profile (`phnt`, `phnt_runs`). Start menu for all
+   users: *phnt session*, *phnt panel*. Admin mode adds SSH access (today's `connect`) for the accounts the admin
+   names. The firewall rule for the port is added by the installer.
+2. **Session** (on the PC, as the logged-in user): *Start > phnt > phnt session* opens a window with the user's name,
+   a pairing code (8 characters, 5 minutes, *New code*), the panel (state, request, Yes/No, STOP) and *End session*.
+   One HTTPS server on 8773, the network panel's (same certificate, one port, one firewall rule), serves the panel
+   and `/mcp` (MCP over Streamable HTTP, the user-mode tools). One session on the PC at a time; another account's
+   start is refused while a session or a request is active.
+3. **Pairing:** "connect to the Phenom, code K7QM3XRA" in the chat; the bridge calls `pair(code)`, gets a session
+   token (bearer on every call), keeps it until the session ends. Before pairing only `pair` and `study_format`.
+   Ending the session, or the admin ending it, revokes the token.
+4. **Unsupervised runs:** a request keeps running after the user walks away (the runner is detached already). The
+   user locks the screen; logging off or switching user would end their processes (the session window says so).
+   The first beam-on still needs the Yes; the watchdog still stops on the door, a mode change, STOP. Per user in the
+   policy: unsupervised allowed, the longest request, the longest session. The session window shows who has the XL
+   and until when, for the next person. The user can follow from their own computer while the token is valid and
+   they can reach the PC (MIT network or VPN).
+5. **The bridge:** a Claude Desktop extension (`.mcpb`, one click; Node, to be checked that the app's own runtime
+   serves it, so no Python on the user's computer). It forwards the tools the PC offers, so it rarely changes. The
+   PC's address and certificate fingerprint are built in by the admin page's download, or asked at install and
+   pinned on first use.
+6. **The admin page:** `phnt admin` on the PC (Administrators only; writes the policy), from the admin's computer
+   through SSH as the panel (`phnt admin --ssh`). Sections: limits (the profile: kV, spot, image time, frames; later
+   moves and EDS), users (accounts seen; per user allowed or not, study kinds, unsupervised, request and session
+   hours, lower caps), sessions (now; end one), usage (who, when, beam time; CSV), the bridge download.
+7. **What the limits are:** guardrails on what Claude does through phnt. Not a boundary against a person with a
+   Windows login at the PC, who can use the Phenom UI anyway.
+8. **User mode sees only that user's requests and files.**
+
+### Order (after H7 and H8)
+
+1. Policy file and the admin page (local, then `--ssh`). 2. The session server: `/mcp` and pairing on the network
+panel's server; the session window. 3. The bridge and its `.mcpb`. 4. The per-machine installer with the two modes.
+5. TESTING rows U0–U*. Then 2b (moves, focus) inside the session framework.
+
 ## Architecture
 
 ```
@@ -455,6 +508,8 @@ entries at its end).
    (events), `image`, `navcam`, `move`, `focus` on tiers 1–2; the fake XL's images (a sample with particles and a
    grid, defocus vs WD, drift, stage error with and without backlash); `ppisim.py`; `render.py`, `get_image`,
    `get_file`; first benchmarks; test mode (`hardware_test`) and TESTING.md phase 2.
+4c. **Phase 2c, user mode for the facility** (decided 2026-12-01; design above): sessions paired with a code shown
+   on the PC, a Claude Desktop extension as the bridge, the admin page for limits and permissions; after H7 and H8.
 5. Phase 3: `montage`, `series`, `calibration`, `particles`.
 6. Phase 4: `eds_point` (case 1: PyPhenom's line energies, phnt's peak fits), `eds_grid`; particles with EDS.
 7. Phase 5: installer, `connect`, first release.
