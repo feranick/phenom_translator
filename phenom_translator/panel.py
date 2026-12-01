@@ -8,12 +8,23 @@
 
 Optional: without it, the runner asks in the chat and STOP is the `cancel` tool or `phnt stop`. With it, the
 runner says the question can also be answered here, and the first answer counts (chat or panel). It writes
-PHNT_HOME/panel/alive every second so the runner knows it runs. Seen over remote desktop when phnt is used from
-another computer. The window's logic (rows, colours, the request line) is in plain functions, tested without a
-screen; the window itself is thin.
+PHNT_HOME/panel/alive every second so the runner knows it runs.
+
+Two ways to run it:
+  phnt panel                      on the instrument PC (seen over remote desktop from another computer);
+  phnt panel --ssh USER@PC        on another computer (a Mac): the same window, fed over one SSH connection by
+                                  `phnt panel-feed` on the PC, which reads the instrument there and sends what the
+                                  window shows once a second (JSON lines); STOP and Yes/No go back the same way. That
+                                  computer needs phnt (pip) and a Python with tkinter, not PyPhenom.
+
+The window's logic (rows, colours, the request line) is in plain functions, tested without a screen; the window
+itself is thin.
 """
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -150,17 +161,181 @@ class Reader(threading.Thread):
             self.done.wait(max(0.0, self.every_s - (time.monotonic() - t0)))
 
 
-def main(every_s: float = 1.0, close_after_s: float | None = None) -> int:
+# --------------------------------------------------------------------------------------------- what the window shows
+
+def view(reader: "Reader") -> dict:
+    """Everything the window shows, ready to draw: what the PC sends to a panel on another computer, too."""
+    s = merge(reader.full, reader.quick)
+    errs = s.get("read_errors")
+    when = ((f"read {reader.when}" + (f" in {reader.read_s:.2f} s" if reader.read_s else "")) if reader.when
+            else "reading…") + (f"   could not read: {reader.error}" if reader.error else "") \
+        + (f"   read errors: {errs}" if errs else "")
+    return {"rows": rows(s), "warnings": s.get("warnings") or [], "when": when,
+            "request": request_view(current_request()), "mode": config.mode(), "version": __version__}
+
+
+class Local:
+    """The panel on the instrument PC: reads here."""
+
+    def __init__(self, every_s: float):
+        self.reader = Reader(every_s)
+        self.reader.start()
+        self.where = "this PC"
+
+    def view(self) -> dict:
+        try:
+            touch_alive()
+        except OSError:
+            pass
+        return view(self.reader)
+
+    def stop(self, request):
+        stop(request)
+
+    def answer(self, request, yes: bool):
+        answer(request, yes)
+
+    def close(self):
+        self.reader.done.set()
+        try:
+            (runner.panel_dir() / "alive").unlink()
+        except OSError:
+            pass
+
+
+def feed(every_s: float = 1.0, out=None, inp=None) -> int:
+    """`phnt panel-feed`, on the PC for a panel on another computer: one JSON line per second (view()), and
+    commands read from stdin ({"cmd": "stop", "request": ID} or {"cmd": "answer", "request": ID, "yes": true});
+    ends when stdin closes (the SSH connection ends)."""
+    out = out or sys.stdout
+    inp = inp or sys.stdin
+    reader = Reader(every_s)
+    reader.start()
+    done = threading.Event()
+
+    def commands():
+        for line in inp:
+            try:
+                c = json.loads(line)
+                if c.get("cmd") == "stop":
+                    stop(c.get("request"))
+                elif c.get("cmd") == "answer" and c.get("request"):
+                    answer(c["request"], bool(c.get("yes")))
+            except Exception as e:  # noqa: BLE001 - a bad line must not end the feed
+                print(json.dumps({"error": f"{type(e).__name__}: {e}"}), file=out, flush=True)
+        done.set()
+    threading.Thread(target=commands, name="feed-commands", daemon=True).start()
+    try:
+        while not done.is_set():
+            try:
+                touch_alive()
+            except OSError:
+                pass
+            print(json.dumps(view(reader), default=str), file=out, flush=True)
+            done.wait(every_s)
+    except (BrokenPipeError, OSError):
+        pass
+    finally:
+        reader.done.set()
+    return 0
+
+
+def default_remote_python(user_at_host: str) -> str:
+    """The installer's Python on the PC, for the user in USER@PC."""
+    user = user_at_host.split("@", 1)[0] if "@" in user_at_host else "%USERNAME%"
+    return f"C:\\Users\\{user}\\AppData\\Local\\Programs\\phnt\\python\\python.exe"
+
+
+def ssh_command(target: str, python: str | None = None) -> list:
+    """The SSH command that starts the feed on the PC (as the Claude app's entry: -T, -x, BatchMode)."""
+    py = python or default_remote_python(target)
+    return ["ssh", "-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", target,
+            f'"{py}" -m phenom_translator.cli panel-feed']
+
+
+class Remote:
+    """The panel on another computer: fed by `phnt panel-feed` on the PC over one connection (SSH, or any command
+    that runs it: tests run it locally)."""
+
+    def __init__(self, cmd: list, label: str):
+        self.cmd, self.where = cmd, label
+        self.latest, self.error, self.proc = None, None, None
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, name="panel-remote", daemon=True).start()
+
+    def _run(self):
+        while not self.done.is_set():
+            try:
+                self.proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+                for line in self.proc.stdout:
+                    line = line.strip()
+                    if not line.startswith("{"):
+                        continue
+                    d = json.loads(line)
+                    if "rows" in d:
+                        self.latest, self.error = d, None
+                    elif d.get("error"):
+                        self.error = d["error"]
+                err = (self.proc.stderr.read() or "").strip().splitlines()
+                self.error = "the connection ended" + (f": {err[-1]}" if err else "")
+            except Exception as e:  # noqa: BLE001
+                self.error = f"{type(e).__name__}: {e}"
+            self.latest = None
+            self.done.wait(5.0)                        # then connect again
+
+    def _send(self, cmd: dict):
+        p = self.proc
+        if p and p.poll() is None and p.stdin:
+            with self.lock:
+                p.stdin.write(json.dumps(cmd) + "\n")
+                p.stdin.flush()
+
+    def view(self) -> dict:
+        if self.latest:
+            v = dict(self.latest)
+            if self.error:
+                v["when"] = f"{v.get('when', '')}   {self.error}"
+            return v
+        return {"rows": rows({}), "warnings": [], "request": request_view({}),
+                "when": f"connecting to {self.where}…" + (f"   {self.error}" if self.error else "")}
+
+    def stop(self, request):
+        self._send({"cmd": "stop", "request": request})
+
+    def answer(self, request, yes: bool):
+        self._send({"cmd": "answer", "request": request, "yes": bool(yes)})
+
+    def close(self):
+        self.done.set()
+        p = self.proc
+        if p and p.poll() is None:
+            try:
+                p.stdin.close()
+                p.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                p.kill()
+
+
+# --------------------------------------------------------------------------------------------- the window
+
+def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | None = None,
+         python: str | None = None, command: list | None = None) -> int:
     try:
         import tkinter as tk
         from tkinter import font as tkfont
     except ImportError as e:
-        print(f"phnt panel needs tkinter ({e}): the installer includes it; with another Python, install its tkinter")
+        print(f"phnt panel needs tkinter ({e}): the installer includes it; on a Mac, a Python with tkinter "
+              "(python.org's installer, or Homebrew: brew install python-tk)")
         return 1
-    reader = Reader(every_s)
-    reader.start()
+    if command or ssh:
+        src = Remote(command or ssh_command(ssh, python), ssh or "the feed")
+    else:
+        src = Local(every_s)
     root = tk.Tk()
-    root.title(f"phnt {__version__}: Phenom XL" + (f" ({config.mode()})" if config.mode() != "phenom" else ""))
+    root.title(f"phnt {__version__}: Phenom XL" + (f" via {src.where}" if src.where != "this PC" else "")
+               + (f" ({config.mode()})" if config.mode() != "phenom" and src.where == "this PC" else ""))
     root.attributes("-topmost", True)
     base = tkfont.nametofont("TkDefaultFont")
     big = base.copy()
@@ -183,7 +358,7 @@ def main(every_s: float = 1.0, close_after_s: float | None = None) -> int:
         labels[name] = v
     warn = tk.Label(root, text="", fg=COLORS[WARN], justify="left", anchor="w", wraplength=460)
     warn.pack(fill="x", **pad)
-    when = tk.Label(root, text="", fg=COLORS[NONE], anchor="w")
+    when = tk.Label(root, text="", fg=COLORS[NONE], anchor="w", justify="left", wraplength=460)
     when.pack(fill="x", **pad)
 
     tk.Label(root, text="Request", font=big, anchor="w").pack(fill="x", padx=8, pady=(10, 2))
@@ -194,32 +369,24 @@ def main(every_s: float = 1.0, close_after_s: float | None = None) -> int:
     buttons = tk.Frame(root)
     buttons.pack(fill="x", padx=8, pady=8)
     state = {"request": None}
-    yes = tk.Button(buttons, text="Yes, go ahead", width=14, command=lambda: answer(state["request"], True))
-    no = tk.Button(buttons, text="No", width=8, command=lambda: answer(state["request"], False))
+    yes = tk.Button(buttons, text="Yes, go ahead", width=14, command=lambda: src.answer(state["request"], True))
+    no = tk.Button(buttons, text="No", width=8, command=lambda: src.answer(state["request"], False))
     stp = tk.Button(buttons, text="STOP", width=12, bg="#b3261e", fg="white", activebackground="#8c1d18",
-                    font=big, command=lambda: stop(state["request"]))
+                    font=big, command=lambda: src.stop(state["request"]))
     yes.pack(side="left")
     no.pack(side="left", padx=6)
     stp.pack(side="right")
 
     def refresh():
-        try:
-            touch_alive()
-        except OSError:
-            pass
-        s = merge(reader.full, reader.quick)
-        for name, text, level in rows(s):
+        v = src.view()
+        for name, text, level in v["rows"]:
             if name in labels:
-                labels[name].configure(text=text, fg=COLORS[level])
-        warn.configure(text="\n".join("• " + w for w in (s.get("warnings") or [])))
-        errs = s.get("read_errors")
-        when.configure(text=(f"read {reader.when}" + (f" in {reader.read_s:.2f} s" if reader.read_s else "")
-                             if reader.when else "reading…")
-                       + (f"   could not read: {reader.error}" if reader.error else "")
-                       + (f"   read errors: {errs}" if errs else ""))
-        rv = request_view(current_request())
-        state["request"] = rv["request"]
-        req.configure(text=rv["line"], fg=COLORS[rv["level"]])
+                labels[name].configure(text=text, fg=COLORS.get(level, COLORS[NONE]))
+        warn.configure(text="\n".join("• " + w for w in v.get("warnings") or []))
+        when.configure(text=v.get("when", ""))
+        rv = v["request"]
+        state["request"] = rv.get("request")
+        req.configure(text=rv["line"], fg=COLORS.get(rv["level"], COLORS[NONE]))
         q.configure(text=rv["question"])
         yes.configure(state="normal" if rv["can_answer"] else "disabled")
         no.configure(state="normal" if rv["can_answer"] else "disabled")
@@ -227,11 +394,7 @@ def main(every_s: float = 1.0, close_after_s: float | None = None) -> int:
         root.after(500, refresh)
 
     def close():
-        reader.done.set()
-        try:
-            (runner.panel_dir() / "alive").unlink()
-        except OSError:
-            pass
+        src.close()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)

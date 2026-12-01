@@ -91,6 +91,12 @@ phnt's MCP server runs here, on {info['host']}, as {info['user']}, with
 
    Then quit the app completely and open it again. In a new chat: "What is the state of the Phenom?"
 
+4. The operator panel on the other computer (optional; the SEM's state live, the request, STOP, Yes/No): with phnt
+   and a Python with tkinter there (pip install git+https://github.com/feranick/phenom_translator; on a Mac,
+   python.org's Python, or Homebrew's with brew install python-tk):
+
+   phnt panel --ssh {info['user']}@{info['host']}
+
 If a newer phnt is installed in the same folder, nothing changes here. If the PC's name or your user name is
 different from the one above, run: phnt connect --host NAME --user NAME
 """

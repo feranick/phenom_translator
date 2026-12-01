@@ -97,6 +97,29 @@ Each chat that uses phnt starts its own server on the instrument PC; it ends whe
 with that Python's path, e.g. `C:\Program Files\Python312\python.exe`. Not `py -3.12`: on the XL's PC the launcher
 pointed to a per-user Python that was no longer there.
 
+## The operator panel on another computer
+
+The panel (the SEM's state live, the request, STOP, Yes/No) runs on the instrument PC (*Start > phnt > phnt panel*),
+seen over remote desktop, or as a window of its own on the other computer, fed by the PC over SSH (the same keys as
+the Claude app). On a Mac:
+
+1. A Python with tkinter: python.org's installer has it; with Homebrew, `brew install python-tk` (for
+   `brew install python`). Check: `python3 -c "import tkinter; print(tkinter.TkVersion)"`.
+2. phnt in a venv (no PyPhenom needed there):
+   ```bash
+   cd ~/Software/phenom_translator          # or: git clone https://github.com/feranick/phenom_translator
+   python3 -m venv .venv && . .venv/bin/activate
+   pip install -e .
+   ```
+3. The panel, with the user and PC from `connect.txt`:
+   ```bash
+   phnt panel --ssh <user>@<instrument-pc>
+   ```
+   It runs `phnt panel-feed` on the PC with the installer's Python (`--python PATH` for another one), which reads
+   the instrument there and sends what the window shows once a second; STOP and Yes/No go back over the same
+   connection. If the connection drops, the window says so and connects again every 5 s. The PC needs phnt
+   2026.12.01.6 or later (`panel-feed`).
+
 ## Building the installer
 
 `installer/build_installer.py` stages python.org's embeddable Python 3.12 for 64-bit Windows, installs the package

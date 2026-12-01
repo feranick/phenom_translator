@@ -96,3 +96,5 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
   questions Q24 (does AbortAcquisition end a running SemAcquireImage; the GIL) and Q25 (numpy from PyPhenom's
   Image). 108 tests on the fake XL; the Windows workflow also opens the panel and runs a fake request through the
   detached runner. The installer's finish page texts shortened (they overlapped on the PC).
+- 2026-12-01, 2026.12.01.6: the panel also on the Mac, as Nicola asked: `phnt panel --ssh USER@PC`, fed by
+  `phnt panel-feed` on the PC (JSON lines over one SSH connection; STOP and Yes/No back the same way).

@@ -28,6 +28,9 @@
   phnt jobs                          the latest requests, who holds the instrument, whether the panel runs
   phnt stop                          STOP whatever request runs (as the panel's STOP)
   phnt panel                         the operator panel (tkinter): the SEM's state live, the request, STOP, Yes/No
+  phnt panel --ssh USER@PC [--python PATH]
+                                     the same window on another computer (a Mac), fed over SSH by the PC
+  phnt panel-feed                    (on the PC, started by panel --ssh) what the panel shows, as JSON lines
   phnt connect [--user U] [--host H] [--json]
                                      how the Claude app on another computer starts phnt's MCP server here over SSH:
                                      the check command and the app's config entry, with this installation's paths
@@ -82,6 +85,10 @@ def main(argv=None) -> int:
     pn = sub.add_parser("panel")
     pn.add_argument("--every", type=float, default=1.0, metavar="S")
     pn.add_argument("--close-after", type=float, default=None, metavar="S", help=argparse.SUPPRESS)
+    pn.add_argument("--ssh", metavar="USER@PC", help="run the panel here, fed by the instrument PC over SSH")
+    pn.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: the installer's)")
+    pf = sub.add_parser("panel-feed")
+    pf.add_argument("--every", type=float, default=1.0, metavar="S")
     rr = sub.add_parser("run-request")
     rr.add_argument("folder")
     c = sub.add_parser("connect")
@@ -133,7 +140,10 @@ def main(argv=None) -> int:
         out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
     elif a.cmd == "panel":
         from . import panel
-        return panel.main(every_s=a.every, close_after_s=a.close_after)
+        return panel.main(every_s=a.every, close_after_s=a.close_after, ssh=a.ssh, python=a.python)
+    elif a.cmd == "panel-feed":
+        from . import panel
+        return panel.feed(every_s=a.every)
     elif a.cmd == "run-request":
         from . import runner
         return runner.main(a.folder)

@@ -64,6 +64,10 @@ SEM in focus, in live imaging, unless a step says otherwise. Each step from the 
 state as the Phenom UI does (modes, kV, spot, WD, field, vacuum, SED, stage, EDS) and follows a change made in the
 Phenom UI (the field width) within a few seconds; no read errors. Note how it looks and what is missing.
 
+**H0b The panel on the Mac.** As INSTALL.md, "The operator panel on another computer": `phnt panel --ssh
+<user>@<pc>` on the Mac. Pass: the window shows the same as the panel on the PC, within a second or two; in H6, the
+Yes/No and in H3 the STOP also work from this window.
+
 **H1 The first image.** "Take a 1024×1024 image at the current spot, 2 frames, field as it is". Pass: the app
 validates, runs, shows the question (the stage does not move); answer yes in the chat; `done` in a few seconds;
 `get_image` shows the image; on the PC, `%USERPROFILE%\phnt_runs\run_...\` has the TIFF (it opens in the Phenom

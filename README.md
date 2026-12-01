@@ -72,6 +72,7 @@ PC's screen (planning.md, Q23).
 | `phnt request status / confirm ID yes\|no / cancel [ID]` | A request's state and results; the operator's answer; STOP |
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
 | `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live, the request, STOP, Yes/No |
+| `phnt panel --ssh USER@PC` | The same window on another computer (a Mac), fed over SSH by `phnt panel-feed` on the PC (INSTALL.md) |
 | `phnt connect [check]` | The Claude app's SSH entry for another computer; starts the MCP server here to check it |
 | `phnt fake state / set KEY=JSON / reset` | The fake XL's state (`PHNT_MODE=fake`) |
 
@@ -195,6 +196,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.6 | 2a | the operator panel on another computer: `phnt panel --ssh USER@PC` |
 | 2026.12.01.5 | 2a | requests, the operator's Yes (chat or panel), STOP, watchdog, settings put back; `image` and `navcam`; the operator panel (tkinter, in the installer) |
 | 2026.12.01.4 | 1 | placeholders for the sample user and PC name in the code and tests |
 | 2026.12.01.3 | 1 | T6 passed from the Mac over SSH: phase 1 complete |

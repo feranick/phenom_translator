@@ -244,3 +244,61 @@ def test_runner_log_and_state_are_json(never):
     t.join(20)
     for name in ("state.json", "results.json", "a.json"):
         json.loads((f / name).read_text(encoding="utf-8"))
+
+
+def _wait(fn, timeout=20.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def test_the_panel_on_another_computer_through_the_feed(monkeypatch):
+    # the feed runs as on the PC (a process of its own); here without SSH: the command runs it locally
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("PYTHONPATH", str(root))
+    src = panel.Remote([sys.executable, "-m", "phenom_translator.cli", "panel-feed", "--every", "0.2"], "test")
+    try:
+        assert "connecting" in src.view()["when"]
+        v = _wait(lambda: src.latest if src.latest and src.latest["rows"][0][1] != "not read yet" else None)
+        rows = {n: (t, lv) for n, t, lv in v["rows"]}
+        assert rows["Instrument"] == ("Operational / LiveSem", "ok") and rows["Door"] == ("Closed", "ok")
+        assert v["request"]["line"] == "No request" and v["mode"] == "fake"
+        f, t, box = _start({"a": IMG})
+        _wait(lambda: src.view()["request"].get("can_answer"))
+        assert store.read_json(f / "state.json")["answer_where"] == "in the chat or in the panel on the PC"
+        src.answer(f.name, True)                                     # Yes, from the Mac's window
+        t.join(20)
+        res = store.read_json(f / "results.json")
+        assert res["state"] == "done" and res["confirmations"][0]["by"] == "panel"
+    finally:
+        src.close()
+
+
+def test_the_feed_stops_a_request_from_the_other_computer(monkeypatch, never):
+    import io
+    fake.set_state(acq_time_s=5.0)
+    f, t, box = _start({"a": IMG})
+    _wait_state(f, ("running",))
+    inp = io.StringIO(json.dumps({"cmd": "stop", "request": f.name}) + "\n" + "not json\n")
+    out = io.StringIO()
+    assert panel.feed(every_s=0.05, out=out, inp=inp) == 0         # ends when its input ends (SSH closed)
+    t.join(20)
+    assert store.read_json(f / "results.json")["state"] == "stopped"
+    lines = [json.loads(x) for x in out.getvalue().splitlines() if x]
+    assert any("error" in x for x in lines)                           # the bad line is said, the feed goes on
+
+
+def test_ssh_command_for_the_panel():
+    cmd = panel.ssh_command("operator@sem-pc.example.edu")
+    assert cmd[:7] == ["ssh", "-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
+    assert cmd[7] == "operator@sem-pc.example.edu"
+    assert cmd[8] == ('"C:\\Users\\operator\\AppData\\Local\\Programs\\phnt\\python\\python.exe" -m '
+                      'phenom_translator.cli panel-feed')
+    assert panel.ssh_command("u@h", python=r"C:\Program Files\Python312\python.exe")[8].startswith(
+        '"C:\\Program Files\\Python312\\python.exe" -m')
