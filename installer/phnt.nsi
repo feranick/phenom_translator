@@ -56,7 +56,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs phnt, which lets an LLM app (the Claude desktop app) read and, in later versions, drive a Thermo Scientific Phenom XL through PyPhenom, with checked limits.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python and the phnt commands. PyPhenom is not part of it: phnt uses the one the Phenom software installed (C:\Program Files\Python312\DLLs).$\r$\n$\r$\nInstall it with the Windows account that the Claude app on your other computer will log in as over SSH.$\r$\n$\r$\nBefore continuing: quit the Claude app on the other computer if it uses phnt (a running phnt cannot be replaced). The Phenom software can stay open."
+!define MUI_WELCOMEPAGE_TEXT "This installs phnt, which lets an LLM app (the Claude desktop app) read and, in later versions, drive a Thermo Scientific Phenom XL through PyPhenom, with checked limits.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python and the phnt commands. PyPhenom is not part of it: phnt uses the one the Phenom software installed (C:\Program Files\Python312\DLLs).$\r$\n$\r$\nInstall it with the Windows account that the Claude app on your other computer will log in as over SSH.$\r$\n$\r$\nphnt's running processes are ended for the update (the Claude app's phnt connection, panels; a running request is stopped cleanly first): open the Claude app and the panel again afterwards. The Phenom software can stay open."
 !define MUI_FINISHPAGE_TITLE "phnt is installed"
 !define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md):$\r$\n$\r$\n1. Start > phnt > phnt PowerShell, then: phnt instrument status.$\r$\n2. From the Claude app on another computer: connect.txt (below) has its entry."
 !define MUI_FINISHPAGE_RUN
@@ -96,8 +96,20 @@ Function OpenConnect
   ${EndIf}
 FunctionEnd
 
-; phnt still running from this folder (an MCP server started over SSH by the Claude app on another computer, a phnt
-; window): its files cannot be replaced
+; phnt's own processes end first (phnt-end.ps1: a running request gets STOP and 30 s to stop cleanly; then the MCP
+; servers the Claude app started over SSH, panel feeds and panels from this folder end): nobody has to find which app
+; keeps phnt running (2026-12-01)
+!macro EndPhnt
+  ${If} ${FileExists} "$INSTDIR\python\python.exe"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\phnt-end.ps1" "phnt-end.ps1"
+    DetailPrint "Ending phnt's running processes (a running request is stopped cleanly first)"
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\phnt-end.ps1" -InstDir "$INSTDIR"'
+    Pop $0
+  ${EndIf}
+!macroend
+
+; phnt still running from this folder after that (it could not be ended): its files cannot be replaced
 !macro WaitUnlocked
   ${Do}
     ${IfNot} ${FileExists} "$INSTDIR\python\python.exe"
@@ -109,7 +121,7 @@ FunctionEnd
       FileClose $0
       ${ExitDo}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "phnt is running from $INSTDIR: the Claude app on another computer using it over SSH, or a phnt window.$\r$\n$\r$\nQuit that app (on a Mac: Claude > Quit), close phnt windows, then press Retry." /SD IDCANCEL IDRETRY +2
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "phnt is still running from $INSTDIR and could not be ended.$\r$\n$\r$\nClose phnt windows and quit the Claude app on the other computer (Claude > Quit), then press Retry." /SD IDCANCEL IDRETRY +2
     Abort "phnt is still running: nothing was changed."
   ${Loop}
 !macroend
@@ -118,6 +130,7 @@ FunctionEnd
 
 Section "phnt (required)" SecCore
   SectionIn RO
+  !insertmacro EndPhnt
   !insertmacro WaitUnlocked
   SetOutPath "$INSTDIR"
   DetailPrint "Removing the previous version's program files (your profile and results are kept)"
@@ -204,6 +217,7 @@ FunctionEnd
 ; ------------------------------------------------------------------------------------------------ uninstall
 
 Section "Uninstall"
+  !insertmacro EndPhnt
   !insertmacro WaitUnlocked
   ${If} ${FileExists} "${PY}"
     DetailPrint "Removing the PATH entry"

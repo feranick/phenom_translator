@@ -104,3 +104,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-01: H2 pass on the XL (10 kV and spot 3.3 set, read back, put back to 15 kV and 5.1; ~40 s for the two kV changes). Q2 answered: the high tension is set negative. PyPhenom's simulator starts Off and cannot be used for it.
 - 2026-12-01: H3 pass (STOP from the chat): a 20 s image stopped ~1–2 s after the STOP. Q24 answered: AbortAcquisition ends a running SemAcquireImage; threads run while PyPhenom acquires.
 - 2026-12-01, 2026.12.01.9: H4 pass: the Phenom UI shows phnt's exclusive-access message and stays usable (Q3); reads from other connections go on. Default dwell measured 0.21 µs/px (2048x2048x16 in 14.3 s).
+- 2026-12-01, 2026.12.01.10: updating stopped at "phnt is running" (the Mac's Claude app and panel over SSH, maybe an old server): the installer now ends phnt's own processes itself (a running request: STOP and 30 s first).

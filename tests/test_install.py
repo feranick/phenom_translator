@@ -85,6 +85,10 @@ def test_build_script_matches_the_package_and_the_nsis_script():
     for launcher in re.findall(r"\$INSTDIR\\bin\\([\w-]+\.(?:ps1|cmd))", nsi):
         assert (ROOT / "installer" / "bin" / launcher).exists(), launcher
     assert "phenom_translator.winsetup install" in nsi and "phenom_translator.winsetup uninstall" in nsi
+    # phnt's own processes are ended before files are replaced, in the installer and the uninstaller (2026-12-01)
+    assert nsi.count("!insertmacro EndPhnt") == 2 and (ROOT / "installer" / "phnt-end.ps1").exists()
+    ps1 = (ROOT / "installer" / "phnt-end.ps1").read_text(encoding="utf-8")
+    assert "instrument.lock" in ps1 and '"installer"' in ps1 and "Stop-Process" in ps1
     for cmd in (ROOT / "installer" / "bin").glob("*.cmd"):
         assert "%~dp0..\\python\\python.exe" in cmd.read_text() and "phenom_translator." in cmd.read_text()
     wf = (ROOT / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")

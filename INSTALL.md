@@ -37,8 +37,11 @@ Python loads it from there.
 | `%USERPROFILE%\phnt` | your data, kept by updates and by uninstalling: profile, discoveries, `connect.txt` |
 | `%USERPROFILE%\phnt_runs` | the results |
 
-**Updating:** quit the Claude app on the other computer, then run the new setup over the old one. The profile and
-the results stay, and the path of phnt's Python does not change: nothing to change in the app.
+**Updating:** run the new setup over the old one. It ends phnt's running processes itself first: a request that holds
+the instrument gets STOP and up to 30 s to stop cleanly (settings put back), then the MCP servers the Claude app
+started over SSH, panel feeds and panels end (`installer/phnt-end.ps1`; nothing else is touched). Afterwards quit
+and reopen the Claude app and the panel, which lost their connection. The profile and the results stay, and the path
+of phnt's Python does not change: nothing to change in the app's config.
 
 **Uninstalling:** *Settings > Apps > Installed apps > phenom-translator (phnt) > Uninstall*, or *Start > phnt >
 Uninstall phnt*. It removes the program and the PATH entry; your data stays. Remove the `phnt` entry from the Claude

@@ -113,6 +113,15 @@ jobs:
           if ($st.state -ne "done" -or -not $st.results.a.ok -or -not $st.results.b.ok) {
             Get-Content "$env:USERPROFILE\phnt_runs\$($r.request)\runner.log"; throw "the request on the fake XL did not finish"
           }
+          # an update over a phnt still running (as the Claude app's server over SSH): the installer ends it itself
+          $hold = Start-Process "$dir\python\python.exe" -ArgumentList "-c", "import time; time.sleep(600)" -PassThru
+          Start-Sleep -Seconds 2
+          $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 5 }
+          if ($p2.ExitCode -ne 0 -and $p2.ExitCode -ne 2) { throw "the update over a running phnt failed ($($p2.ExitCode))" }
+          $hold.Refresh()
+          if (-not $hold.HasExited) { throw "the installer did not end phnt's running process" }
+          & "$dir\bin\phnt.cmd" --version
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           Start-Sleep -Seconds 15
           if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
