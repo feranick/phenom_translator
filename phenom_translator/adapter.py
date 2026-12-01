@@ -268,7 +268,9 @@ def summarise(s: dict) -> tuple[dict, list]:
     if s.get("stage", {}) and (s.get("stage") or {}).get("mode") == "NotHomed":
         warnings.append("the stage is not homed")
     cr = s.get("charge_reduction") or {}
-    if cr and cr.get("stable") is False:
+    operational = imode in (None, "Operational")
+    # in Standby the chamber reads ~0 Pa, not stable (2026-12-01): the Standby warning says it all
+    if cr and cr.get("stable") is False and operational:
         p = cr.get("pressure_pa")
         warnings.append(f"the vacuum is still changing (charge reduction target {cr.get('target')}, now "
                         + (f"~{p:.1f} Pa" if isinstance(p, (int, float)) else "pressure unknown")
@@ -278,14 +280,16 @@ def summarise(s: dict) -> tuple[dict, list]:
     # 'not under the SEM' warning covers it there
     if sed.get("present") and sed.get("state") == "NotAllowed" and live_sem:
         warnings.append("the SED is not allowed now (it needs high vacuum): BSD only until the vacuum settles")
-    summary = {"can_image": bool(imode == "Operational" and live_sem and s.get("door") != "Open"),
+    can_image = bool(imode == "Operational" and live_sem and s.get("door") != "Open")
+    summary = {"can_image": can_image,
                "vacuum_stable": cr.get("stable"), "pressure_pa": cr.get("pressure_pa"),
                "sed": sed.get("state") if sed.get("present") else "absent",
                "kv": (s.get("high_tension") or {}).get("kv"), "hfw_um": _um((s.get("hfw") or {}).get("hfw_m")),
                "wd_mm": _mm((s.get("wd") or {}).get("wd_m")),
                "stage_mm": [_mm((s.get("stage") or {}).get("x_m")), _mm((s.get("stage") or {}).get("y_m"))],
                "holder": (s.get("holder") or {}).get("type_name"),
-               "eds_ready": bool(t is not None and t <= 245 and not eds_elsewhere),
+               # a cold, free detector and a beam on the sample (2026-12-01: true in Standby before)
+               "eds_ready": bool(t is not None and t <= 245 and not eds_elsewhere and can_image),
                "eds": "busy elsewhere" if eds_elsewhere else None if "spectrometer" not in s or s["spectrometer"] is None
                else "acquiring" if sp.get("acquiring") else "idle"}
     return summary, warnings

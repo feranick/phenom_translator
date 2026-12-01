@@ -57,6 +57,34 @@ by hand (Settings > Developer > Edit config, `mcpServers`):
 `"phnt": {"command": "C:\\Program Files\\Python312\\python.exe", "args": ["-m", "phenom_translator.mcp_server"]}`,
 then restart the app.
 
+### From another computer, over SSH
+
+The Claude app does not run on the instrument PC (Windows 10), so it runs on another computer and starts phnt's MCP
+server on the instrument PC through SSH, as with ls6t: the server talks MCP over the SSH connection's stdin and
+stdout. No port to open, no token: SSH keys are the authentication.
+
+1. On the instrument PC, install phnt into Python 3.12 (from the unzipped release: `python -m pip install .`), so
+   it starts from any folder; check with `cd ~; python -m phenom_translator.cli --version`.
+2. On the instrument PC, in PowerShell as administrator, the OpenSSH server:
+   `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`, then `Start-Service sshd` and
+   `Set-Service sshd -StartupType Automatic` (the installer adds the firewall rule for port 22).
+3. The other computer's public key (`~/.ssh/id_ed25519.pub`) goes in `C:\Users\<user>\.ssh\authorized_keys`; for
+   a user in the Administrators group Windows reads `C:\ProgramData\ssh\administrators_authorized_keys` instead,
+   which must be readable only by Administrators and SYSTEM:
+   `icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"`.
+4. From the other computer, check that PyPhenom works in an SSH session (the PPI license must be found there too),
+   with Python by its full path (on the XL's PC, `py -3.12` pointed to a per-user Python that was no longer there;
+   the quotes are for Windows, the path has a space):
+   `ssh -x <user>@<instrument-pc> '"C:\Program Files\Python312\python.exe" -m phenom_translator.cli instrument status'`.
+5. In the Claude app on the other computer (Settings > Developer > Edit config, `mcpServers`):
+   `"phnt": {"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "<user>@<instrument-pc>", "\"C:\\Program Files\\Python312\\python.exe\" -m phenom_translator.mcp_server"]}`,
+   then quit and reopen the app. (`-x`: no X11 forwarding, which an SSH config may ask for and Windows refuses.
+   Windows 10's OpenSSH server has no post-quantum key exchange; newer SSH clients print a warning about it.)
+
+Each chat that uses phnt starts its own server on the instrument PC; it ends when the chat's connection closes. The
+operator panel of phase 2 (STOP, Yes/No) must then reach the person at the other computer, not only the instrument
+PC's screen (planning.md, Q23).
+
 ## Use
 
 | Command | What it does |
@@ -174,6 +202,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 | Version | Phase | Notes |
 |---|---|---|
 | 2026.11.23.4 | 1 | `phnt report` shows its progress, nothing on stderr (PowerShell ISE) |
+| 2026.12.01.1 | 1 | remote use from another computer over SSH; no vacuum warning in Standby, `eds_ready` needs a beam |
 | 2026.11.23.7 | 1 | SED warning only under the SEM, largest field only in SEM; T1 (Standby) passed |
 | 2026.11.23.6 | 1 | the Phenom UI's EDS and mode-dependent HFW reported as states (`unavailable`), `eds` in the summary; watch without repeated lines |
 | 2026.11.23.5 | 1 | the watch reads every 0.5 s and logs changes of state only, with the pressure trace; largest field interpolated by WD |

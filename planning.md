@@ -420,6 +420,12 @@ other kV and spot settings (count rate and dead time against spot size), and cha
 Q22 **Answered** (2026-11-23): phnt reading `Spectrometer.GetStatus` every 0.5 s did not disturb the Phenom UI's
 EDS: its spot spectrum ran and finished normally, no message in the UI. (One spectrum: watch for it in later runs.)
 
+Q23 (2026-12-01): the Claude app runs on the Mac and starts `phnt-mcp` on the instrument PC over SSH (the PC is
+Windows 10, where the app does not run). An SSH session has no desktop: the phase-2 operator panel (STOP, Yes/No,
+prompts) cannot be a window on the instrument PC opened by that server. Options: a small panel process started in the
+desktop session (logon task) that the server talks to through files in PHNT_HOME, as ls6t's bridge does; or STOP and
+prompts in the chat itself plus a STOP file. To decide at the start of phase 2.
+
 ## State log
 
 The dated log of what was done, found at the instrument and decided: [planning_log.md](planning_log.md) (add new

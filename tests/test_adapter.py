@@ -165,3 +165,13 @@ def test_standby_is_a_warning_and_cannot_image():
     s = {"instrument_mode": "Standby", "operational_mode": "LiveNavCam", "door": "Closed"}
     sm, warnings = adapter.summarise(s)
     assert sm["can_image"] is False and any("Standby" in w for w in warnings)
+
+
+def test_standby_over_ssh_no_vacuum_noise_and_eds_not_ready():
+    # 2026-12-01 over SSH: Standby, charge reduction target Off, 0.0 Pa, not stable; detector cold
+    s = {"instrument_mode": "Standby", "operational_mode": "Unavailable", "door": "Closed",
+         "charge_reduction": {"target": "Off", "stable": False, "pressure_pa": 0.0},
+         "sed": {"present": True, "state": "NotAllowed"}, "spectrometer": {"temperature_k": 234.7, "acquiring": False}}
+    sm, warnings = adapter.summarise(s)
+    assert sm["eds_ready"] is False and sm["can_image"] is False
+    assert len(warnings) == 1 and "Standby" in warnings[0]

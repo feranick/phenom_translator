@@ -49,6 +49,10 @@ Pass: `reviewed` true; `phnt format` shows the profile's values.
 **T6 The MCP server in the Claude desktop app.** Add `phnt` to the app's configuration (README), restart it, ask
 "what is the state of the Phenom?" and "validate a 32×18 EDS grid at 0.5 s per point". Pass: the app calls
 `instrument` and `validate_studies` and reports `can_image`, the warnings and an estimate of about 7 minutes.
+The Claude app does not run on the instrument PC (Windows 10): T6 is done from the Mac over SSH (README, "From another
+computer, over SSH"). First, from the Mac's terminal, `ssh -x <user>@<instrument-pc> '"C:\Program Files\Python312\python.exe" -m
+phenom_translator.cli instrument status'` must give the same status as at the PC (PyPhenom and its license work in an
+SSH session); then the two questions in the app.
 
 ## Results
 
@@ -62,6 +66,8 @@ Pass: `reviewed` true; `phnt format` shows the profile's values.
 | T3 | 2026-11-23 | 2026.11.23.5 | pass | quick reads 0.17 s mean / 0.99 s max, full 0.40 s; two images (`AcquireSemImage` 53.6 s, then 0.5 s), an EDS spot spectrum (scan `Spot`, ~7 s): every read went on, except `Spectrometer.GetStatus`, refused while the UI's EDS held the detector (15 reads: `Access denied … is another application using it?`; a state from .6). A sample exchange: `Unloading` 33 s, `Loadpos` door open ~8 s, `SelectingNavCam` 3 s, `LiveNavCam`, `SelectingSem` > 40 s (0.65 Pa); the HFW range is refused outside NavCam/SEM (a state from .6). Largest field 1003.2 µm at WD 8.7 mm |
 | T1 | 2026-11-23 | 2026.11.23.5 | pass | Standby set from Settings > Status at 5.5 s: instrument mode `Standby`, the operational mode still `LiveNavCam` for 20 s, then `Unavailable`; no read errors in Standby, `can_image` false. The reported pressure jumped to ~60 Pa and fell to 1.85 Pa by 92.6 s; `Operational` at 99.6 s after waking, `LiveNavCam` at 122 s, stable 0.1 Pa at 131 s. Quick reads 0.21 s mean, **6.0 s max** (during the transitions); full 0.55 s mean |
 | T1 | 2026-11-23 | 2026.11.23.5 | not observed | no Standby in this watch (a sample exchange instead) |
+| T6 | 2026-12-01 | 2026.11.23.7 | SSH pass | from the Mac: `instrument status` over SSH works (PyPhenom and its license found; XL in Standby, no read errors). `py -3.12` pointed to a missing per-user Python: use the full path. The app: to do |
+| T4 | 2026-11-23 | 2026.11.23.7 | pass | proposal reviewed and imported by NF (limits as proposed); `profile show` reports `reviewed` true |
 | T4 | 2026-11-23 | 2026.11.23.2 | discover pass | rerun with .2: no warnings, no changes in the proposal, vacuum stable 0.1 Pa, SED Disabled. Import after reviewing the limits |
 | T4 | 2026-11-23 | 2026.11.23.1 | partial | discover ok, properties identical to the probe; the proposal narrowed `ranges.hfw_um` to 755 µm (the max at WD 3.9 mm): fixed in .2; discover again with .2 before importing |
 | T5 | 2026-11-23 | 2026.11.23.3 | pass | the simulator connects; it reports holder `XL1 Motorized Height`, 42 Pa, 5.3 kV, `can_image` false; it refuses the spectrometer (`Missing license: Spectroscopy`) and the features (`500 resolve: No such host is known`) |

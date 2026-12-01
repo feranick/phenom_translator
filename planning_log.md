@@ -74,3 +74,11 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
   the transition (the watchdog must allow it). The SED is NotAllowed in NavCam at any vacuum: warned only under the
   SEM now. The largest field shown only in SEM. Phase 1 at the instrument: all of T0–T5 done; the profile import is
   left (T4), and T6 (the MCP server in the Claude app).
+- 2026-11-23, after .7: profile imported by NF (T4 pass). Phase 1 left: T6 (the MCP server in the Claude app).
+- 2026-12-01: the instrument PC runs Windows 10, where the Claude app does not run; Nicola works from his Mac over
+  remote desktop. The Claude app on the Mac will start phnt's MCP server on the PC over SSH (key-based, stdio over the
+  connection), as ls6t does; README section and TESTING T6 updated. Q23: the phase-2 operator panel with no desktop
+  session under SSH.
+- 2026-12-01: OpenSSH server on the XL's PC; `instrument status` over SSH from the Mac works (PyPhenom finds its
+  license in an SSH session). `py -3.12` there points to a per-user Python that is gone: the full path to
+  C:\Program Files\Python312\python.exe is used. In Standby: no vacuum warning, `eds_ready` false (needs a beam).
