@@ -82,3 +82,9 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-01: OpenSSH server on the XL's PC; `instrument status` over SSH from the Mac works (PyPhenom finds its
   license in an SSH session). `py -3.12` there points to a per-user Python that is gone: the full path to
   C:\Program Files\Python312\python.exe is used. In Standby: no vacuum warning, `eds_ready` false (needs a beam).
+- 2026-12-01, 2026.12.01.2: the Windows installer, as ls6t's (embeddable Python 3.12.10 + wheels, NSIS, a setup
+  step in Python, built and tested on GitHub for every tag), without app connections on the PC: `phnt connect`
+  writes the Claude app's SSH entry for the other computer (connect.txt). PyPhenom loaded from its file alone so the
+  PC's Python's DLLs folder does not shadow the private Python's modules. The Mac's app first failed with "hostname
+  contains invalid characters": it had loaded the entry with the placeholder host before it was edited (quit and
+  reopen the app after editing its config).

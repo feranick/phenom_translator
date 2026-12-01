@@ -101,6 +101,42 @@ def pyphenom_places() -> list:
     return out
 
 
+def _pyphenom_file(folder):
+    for name in ("PyPhenom.pyd", "PyPhenom.py"):
+        if (folder / name).exists():
+            return folder / name
+    found = sorted(folder.glob("PyPhenom*.pyd"))
+    return found[0] if found else None
+
+
+def _load_file(path):
+    """PyPhenom from its file alone. The folder is not put on sys.path: it is another Python's DLLs folder (the
+    installer's Python is 3.12.10, the PC's 3.12.2), whose own extension modules (_ssl, _ctypes, ...) must not
+    shadow this Python's (2026-12-01). Its DLL dependencies are looked for next to it (os.add_dll_directory)."""
+    import importlib.util
+    import os
+    import sys
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        try:
+            _DLL_DIRS.append(os.add_dll_directory(str(path.parent)))
+        except OSError:
+            pass
+    spec = importlib.util.spec_from_file_location("PyPhenom", str(path))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["PyPhenom"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("PyPhenom", None)
+        raise
+    return mod
+
+
+_DLL_DIRS: list = []     # kept: a DLL directory is removed when its handle is collected
+
+
 def find_pyphenom():
     """(module or None, info). info is {version, path, found_by} when found, {error, searched} when not: the shape
     llm-translators reads for a backend. Importing PyPhenom does not connect to the microscope."""
@@ -113,17 +149,18 @@ def find_pyphenom():
         + [("folder", p) for p in pyphenom_places()]
     mod, info, last_error = None, None, None
     for how, folder in candidates:
-        if folder is not None:
-            tried.append(str(folder))
-            if not (folder / "PyPhenom.pyd").exists() and not (folder / "PyPhenom.py").exists() \
-                    and not any(folder.glob("PyPhenom*.pyd")):
-                continue
-            if str(folder) not in sys.path:
-                sys.path.insert(0, str(folder))
         try:
-            mod = importlib.import_module("PyPhenom")
+            if folder is None:
+                mod = importlib.import_module("PyPhenom")
+            else:
+                tried.append(str(folder))
+                f = _pyphenom_file(folder)
+                if f is None:
+                    continue
+                mod = _load_file(f)
         except ImportError as e:
             last_error = str(e)
+            mod = None
             continue
         info = {"version": getattr(mod, "__version__", None), "path": getattr(mod, "__file__", None),
                 "found_by": how}

@@ -54,6 +54,21 @@ computer, over SSH"). First, from the Mac's terminal, `ssh -x <user>@<instrument
 phenom_translator.cli instrument status'` must give the same status as at the PC (PyPhenom and its license work in an
 SSH session); then the two questions in the app.
 
+## The installer
+
+**I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
+anyway*), defaults. Pass: it finishes without an error; `install.log` (and the details page) says
+`PyPhenom 2.1.0: C:\Program Files\Python312\DLLs\PyPhenom.pyd (found by folder)`; `connect.txt` opens with this
+PC's name and your user. Then *Start > phnt > phnt PowerShell*: `phnt status` (`pyphenom` found, `python` 3.12.10)
+and `phnt instrument status` as before.
+
+**I2 From the Mac.** The check command from `connect.txt` in the Mac's terminal, then the entry from `connect.txt` in
+the Claude app's config in place of the old one (it now runs the installer's Python), quit and reopen the app; T6.
+
+**I3 Update and uninstall.** The next version's setup over this one: the profile stays (`phnt profile show`),
+`connect.txt` is the same. Uninstall from *Settings > Apps*: the program and the PATH entry go, `%USERPROFILE%\phnt`
+stays.
+
 ## Results
 
 | Test | Date | Version | Result | Notes |

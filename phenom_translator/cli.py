@@ -20,6 +20,10 @@
                                      while someone uses the Phenom UI and
                                      lists every change and read error (read only); changes are printed as
                                      they happen, the text at the end. Nothing on stderr (PowerShell ISE).
+  phnt connect [--user U] [--host H] [--json]
+                                     how the Claude app on another computer starts phnt's MCP server here over SSH:
+                                     the check command and the app's config entry, with this installation's paths
+  phnt connect check                 starts this installation's MCP server as an app would and lists its tools
   phnt fake state | set KEY=JSON ... | reset
                                      the fake XL's state (PHNT_MODE=fake), for practice and tests
 
@@ -60,6 +64,11 @@ def main(argv=None) -> int:
     r.add_argument("--every", type=float, default=0.5, metavar="S")
     r.add_argument("--no-ppisim", action="store_true")
     r.add_argument("--out", default=None, metavar="FILE")
+    c = sub.add_parser("connect")
+    c.add_argument("action", nargs="?", choices=["check"])
+    c.add_argument("--user")
+    c.add_argument("--host")
+    c.add_argument("--json", action="store_true")
     f = sub.add_parser("fake")
     f.add_argument("action", choices=["state", "set", "reset"])
     f.add_argument("pairs", nargs="*")
@@ -83,6 +92,14 @@ def main(argv=None) -> int:
         out = api.report(a.watch, a.every, not a.no_ppisim, a.out, progress=say if a.watch > 0 else None)
         say("\n" + out["text"])
         return 0
+    elif a.cmd == "connect":
+        from . import connect
+        if a.action == "check":
+            out = connect.check()
+        else:
+            info = connect.instructions(a.user, a.host)
+            print(api.dumps(info) if a.json else connect.text(info), flush=True)
+            return 0
     elif a.cmd == "profile":
         out = _profile(a)
     else:

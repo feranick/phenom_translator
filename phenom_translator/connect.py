@@ -1,0 +1,127 @@
+"""connect.py — how an LLM app reaches phnt's MCP server.
+
+The Claude app does not run on the XL's PC (Windows 10): it runs on another computer and starts phnt's MCP server
+on the instrument PC over SSH, the MCP messages going over the SSH connection's stdin and stdout (README, "From
+another computer, over SSH"; INSTALL.md). This module writes the entry for that app with this installation's Python,
+this PC's name and this Windows user, and checks that the server starts here.
+
+  phnt connect                   the SSH check command and the Claude app entry, for the other computer
+  phnt connect --user U --host H the same with another user or host name
+  phnt connect check             starts this installation's MCP server as an app would and lists its tools
+"""
+from __future__ import annotations
+
+import asyncio
+import getpass
+import json
+import os
+import socket
+import sys
+
+SERVER_ARGS = ["-m", "phenom_translator.mcp_server"]
+TOOLS = ["instrument", "study_format", "validate_studies"]
+
+
+def this_user() -> str:
+    return os.environ.get("USERNAME") or getpass.getuser()
+
+
+def this_host() -> str:
+    """The PC's full name (brkrspc-sem1.mit.edu), or its short name when it has no domain."""
+    try:
+        name = socket.getfqdn()
+    except OSError:
+        name = ""
+    return name if name and name not in ("localhost", "localhost.localdomain") else socket.gethostname()
+
+
+def remote_command(python: str) -> str:
+    """The command line the SSH server runs (Windows OpenSSH runs it with cmd.exe): the path quoted, it may hold a
+    space (C:\\Program Files\\...)."""
+    return f'"{python}" ' + " ".join(SERVER_ARGS)
+
+
+def remote_entry(user: str, host: str, python: str) -> dict:
+    """The Claude app's mcpServers entry on the other computer. -T: no terminal; -x: no X11 forwarding (an SSH config
+    may ask for it and Windows refuses, 2026-12-01); BatchMode: fail at once instead of asking for a password (the
+    app cannot answer); ServerAliveInterval: notice a dropped connection."""
+    return {"command": "ssh",
+            "args": ["-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", f"{user}@{host}",
+                     remote_command(python)]}
+
+
+def local_entry(python: str) -> dict:
+    """An app on this PC (Windows 11, or a later Claude app that runs on Windows 10)."""
+    return {"command": python, "args": list(SERVER_ARGS)}
+
+
+def instructions(user: str | None = None, host: str | None = None, python: str | None = None) -> dict:
+    user, host, python = user or this_user(), host or this_host(), python or sys.executable
+    check = f"ssh -x {user}@{host} '\"{python}\" -m phenom_translator.cli instrument status'"
+    return {"user": user, "host": host, "python": python, "check": check,
+            "remote": {"mcpServers": {"phnt": remote_entry(user, host, python)}},
+            "local": {"mcpServers": {"phnt": local_entry(python)}}}
+
+
+def text(info: dict) -> str:
+    entry = json.dumps({"phnt": info["remote"]["mcpServers"]["phnt"]}, indent=2)[1:-1].strip("\n")
+    return f"""Using phnt from another computer (the Claude app on your Mac), over SSH
+==========================================================================
+phnt's MCP server runs here, on {info['host']}, as {info['user']}, with
+  {info['python']}
+
+1. This PC needs the OpenSSH server, and your other computer's public key here (INSTALL.md, "From another
+   computer, over SSH").
+
+2. On the other computer, in a terminal, check that phnt reads the instrument over SSH:
+
+   {info['check']}
+
+   It prints the instrument's status ("ok": true). The first time, answer "yes" to the host key question.
+
+3. In the Claude app on the other computer: Settings > Developer > Edit config. Inside "mcpServers": {{ ... }},
+   add this entry (with a comma between it and any other entry):
+
+{entry}
+
+   If the file has no servers yet, its whole content is:
+
+{json.dumps(info['remote'], indent=2)}
+
+   Then quit the app completely and open it again. In a new chat: "What is the state of the Phenom?"
+
+If a newer phnt is installed in the same folder, nothing changes here. If the PC's name or your user name is
+different from the one above, run: phnt connect --host NAME --user NAME
+"""
+
+
+def check(python: str | None = None, timeout_s: float = 60.0) -> dict:
+    """Starts the MCP server with this Python as an app would (stdio), and lists its tools."""
+    try:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+    except ImportError as e:
+        return {"ok": False, "error": f"the mcp package is missing ({e})"}
+    params = StdioServerParameters(command=python or sys.executable, args=list(SERVER_ARGS), env=dict(os.environ))
+
+    async def go():
+        import anyio      # the MCP client's task groups: asyncio.wait_for around them fails (2026-12-01)
+        with anyio.fail_after(timeout_s):
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as s:
+                    init = await s.initialize()
+                    tools = sorted(t.name for t in (await s.list_tools()).tools)
+                    info = getattr(init, "serverInfo", None) or getattr(init, "server_info", None)
+                    return getattr(info, "name", None), tools
+
+    try:
+        name, tools = asyncio.run(go())
+    except BaseException as e:  # noqa: BLE001 - an ExceptionGroup: say what is inside
+        inner = getattr(e, "exceptions", None)
+        e = inner[0] if inner else e
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    missing = [t for t in TOOLS if t not in tools]
+    return {"ok": not missing, "server": name, "tools": tools,
+            **({"error": f"tools missing: {missing}"} if missing else {})}

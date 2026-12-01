@@ -1,0 +1,118 @@
+# Builds the Windows installer (dist/phnt-setup-<version>.exe) for every version tag, tests it by installing it
+# silently on a clean Windows runner and running it on the fake XL (no PyPhenom there), and attaches it to the tag's
+# GitHub release. Also runs by hand (Actions > installer > Run workflow): the installer is then kept as an artifact.
+# Modelled on ls6t's (labspec_translator/.github/workflows/installer.yml).
+name: installer
+
+on:
+  push:
+    tags: ["20*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: NSIS
+        shell: pwsh
+        run: |
+          function Find-MakeNsis {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) {
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "Installing NSIS via winget..."
+            winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "winget did not provide makensis; downloading NSIS 3.10 portable zip..."
+            $zip = "$env:TEMP\nsis-3.10.zip"
+            for ($i = 1; $i -le 3; $i++) {
+              try {
+                Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip" -OutFile $zip -TimeoutSec 60
+                if ((Get-Item $zip).Length -gt 1000000) { break }
+              } catch {
+                Write-Host "Download attempt $i failed: $_"
+                Start-Sleep -Seconds 5
+              }
+            }
+            if (Test-Path $zip) {
+              Expand-Archive -Path $zip -DestinationPath "C:\nsis" -Force
+              "C:\nsis\nsis-3.10" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "Falling back to Chocolatey..."
+            choco install nsis -y --no-progress
+          }
+          $mk = Find-MakeNsis
+          if (-not $mk) { throw "makensis.exe not found after winget, direct zip, and choco" }
+          Write-Host "Using makensis: $mk"
+          & $mk /VERSION
+
+      - name: Build the installer
+        run: python installer/build_installer.py
+
+      - name: Install silently and test
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist\phnt-setup-*.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          $dir = "$env:LOCALAPPDATA\Programs\phnt"
+          if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" }
+          # 2: installed with warnings (here: PyPhenom is not on a GitHub runner); anything else but 0 fails
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { throw "installer exit code $($p.ExitCode)" }
+          if (-not (Select-String -Path "$dir\install.log" -Pattern "the MCP server loads" -Quiet)) { throw "the MCP server did not load" }
+          & "$dir\bin\phnt.cmd" --version
+          if ($LASTEXITCODE -ne 0) { throw "phnt --version failed" }
+          & "$dir\python\python.exe" -m phenom_translator.winsetup check
+          if ($LASTEXITCODE -ne 0) { throw "winsetup check failed" }
+          if (-not (Test-Path "$dir\docs\INSTALL.html")) { throw "docs\INSTALL.html missing" }
+          if (-not (Test-Path "$env:USERPROFILE\phnt\connect.txt")) { throw "connect.txt was not written" }
+          Get-Content "$env:USERPROFILE\phnt\connect.txt"
+          $env:PHNT_MODE = "fake"
+          & "$dir\bin\phnt.cmd" instrument status | Out-File -Encoding utf8 status.json
+          $s = Get-Content status.json -Raw | ConvertFrom-Json
+          if (-not $s.ok -or -not $s.summary.can_image) { Get-Content status.json; throw "instrument status on the fake XL failed" }
+          & "$dir\bin\phnt.cmd" validate "$dir\examples\studies.json" | Out-File -Encoding utf8 validate.json
+          if ($LASTEXITCODE -ne 0) { Get-Content validate.json; throw "the examples do not validate" }
+          & "$dir\bin\phnt.cmd" connect check
+          if ($LASTEXITCODE -ne 0) { throw "the MCP server does not start as an app would" }
+          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
+          Start-Sleep -Seconds 15
+          if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
+          if (-not (Test-Path "$env:USERPROFILE\phnt\connect.txt")) { throw "the uninstaller removed the user's data" }
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: phnt-setup
+          path: dist/phnt-setup-*
+          if-no-files-found: ignore
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --notes "Windows installer: phnt-setup-$tag.exe (INSTALL.md, 'The installer')."
+          }
+          gh release upload $tag (Get-ChildItem dist\phnt-setup-*).FullName --clobber

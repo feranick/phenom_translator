@@ -1,0 +1,210 @@
+; phnt.nsi - the Windows installer of phenom-translator (phnt). Built by installer/build_installer.py:
+;   makensis /DVERSION=<version> /DSTAGE=<staged files> /DOUTFILE=<setup exe> phnt.nsi
+; STAGE holds python\ (the embeddable Python 3.12 with every package in Lib\site-packages), bin\ (launchers), docs\,
+; examples\. Per-user install (no administrator rights): %LOCALAPPDATA%\Programs\phnt.
+; Python does the rest (phenom_translator.winsetup): checks, PyPhenom, PATH, connect.txt.
+; Modelled on ls6t's installer; no LLM app is connected on this PC (the Claude app does not run on Windows 10):
+; the app on another computer starts phnt here over SSH (connect.txt, INSTALL.md).
+
+Unicode true
+SetCompressor /SOLID lzma
+ManifestDPIAware true
+
+!ifndef VERSION
+  !error "VERSION is not defined: build with installer/build_installer.py"
+!endif
+!ifndef STAGE
+  !error "STAGE is not defined: build with installer/build_installer.py"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "phnt-setup-${VERSION}.exe"
+!endif
+!ifdef NSIS_WIN32_MAKENSIS
+  !define STAGEFILES "${STAGE}\*"
+!else
+  !define STAGEFILES "${STAGE}/*"
+!endif
+
+!define APP "phnt"
+!define APPNAME "phenom-translator (phnt)"
+!define PUBLISHER "Nicola Ferralis"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\phnt"
+!define PY "$INSTDIR\python\python.exe"
+
+Name "${APPNAME} ${VERSION}"
+OutFile "${OUTFILE}"
+InstallDir "$LOCALAPPDATA\Programs\phnt"
+InstallDirRegKey HKCU "Software\phnt" "InstallDir"
+RequestExecutionLevel user
+BrandingText "${APPNAME} ${VERSION}"
+ShowInstDetails show
+ShowUninstDetails show
+
+VIProductVersion "${VERSION}"
+VIAddVersionKey "ProductName" "${APPNAME}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "${APPNAME} installer"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+VIAddVersionKey "LegalCopyright" "MIT license"
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+!include "Sections.nsh"
+
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "This installs phnt, which lets an LLM app (the Claude desktop app) read and, in later versions, drive a Thermo Scientific Phenom XL through PyPhenom, with checked limits.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python and the phnt commands. PyPhenom is not part of it: phnt uses the one the Phenom software installed (C:\Program Files\Python312\DLLs).$\r$\n$\r$\nInstall it with the Windows account that the Claude app on your other computer will log in as over SSH.$\r$\n$\r$\nBefore continuing: quit the Claude app on the other computer if it uses phnt (a running phnt cannot be replaced). The Phenom software can stay open."
+!define MUI_FINISHPAGE_TITLE "phnt is installed"
+!define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md):$\r$\n$\r$\n1. Start > phnt > phnt PowerShell, then: phnt instrument status (the Phenom now; read only).$\r$\n2. To use phnt from the Claude app on another computer (your Mac): this PC needs the OpenSSH server and your key; connect.txt (opened below) has the check command and the app's entry, with this installation's paths.$\r$\n3. On an update: nothing to change in the app."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Show how to connect from another computer (connect.txt)"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenConnect
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Show the installation guide"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenGuide
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+; ------------------------------------------------------------------------------------------------ helpers
+
+; Opens a file through Explorer, a process of its own (ls6t, 2026-11-23: ExecShell from the installer, which exits
+; right after, showed nothing)
+!macro OpenWithExplorer path
+  ${If} ${FileExists} "${path}"
+    Exec '"$WINDIR\explorer.exe" "${path}"'
+  ${EndIf}
+!macroend
+
+Function OpenGuide
+  !insertmacro OpenWithExplorer "$INSTDIR\docs\INSTALL.html"
+FunctionEnd
+
+Function OpenConnect
+  ${If} ${FileExists} "$PROFILE\phnt\connect.txt"
+    Exec '"$WINDIR\notepad.exe" "$PROFILE\phnt\connect.txt"'
+  ${EndIf}
+FunctionEnd
+
+; phnt still running from this folder (an MCP server started over SSH by the Claude app on another computer, a phnt
+; window): its files cannot be replaced
+!macro WaitUnlocked
+  ${Do}
+    ${IfNot} ${FileExists} "$INSTDIR\python\python.exe"
+      ${ExitDo}
+    ${EndIf}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\python\python.exe" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      ${ExitDo}
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "phnt is running from $INSTDIR: the Claude app on another computer using it over SSH, or a phnt window.$\r$\n$\r$\nQuit that app (on a Mac: Claude > Quit), close phnt windows, then press Retry." /SD IDCANCEL IDRETRY +2
+    Abort "phnt is still running: nothing was changed."
+  ${Loop}
+!macroend
+
+; ------------------------------------------------------------------------------------------------ sections
+
+Section "phnt (required)" SecCore
+  SectionIn RO
+  !insertmacro WaitUnlocked
+  SetOutPath "$INSTDIR"
+  DetailPrint "Removing the previous version's program files (your profile and results are kept)"
+  RMDir /r "$INSTDIR\python"
+  RMDir /r "$INSTDIR\bin"
+  RMDir /r "$INSTDIR\docs"
+  RMDir /r "$INSTDIR\examples"
+  File /r "${STAGEFILES}"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKCU "Software\phnt" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\phnt" "Version" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegStr HKCU "${UNINSTKEY}" "URLInfoAbout" "https://github.com/feranick/phenom_translator"
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  IntFmt $0 "0x%08X" $0
+  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+SectionEnd
+
+Section "Add phnt to PATH" SecPath
+SectionEnd
+
+Section "Start menu shortcuts" SecMenu
+  CreateDirectory "$SMPROGRAMS\phnt"
+  CreateShortcut "$SMPROGRAMS\phnt\phnt PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\phnt-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
+  CreateShortcut "$SMPROGRAMS\phnt\Connect from another computer.lnk" "$PROFILE\phnt\connect.txt"
+  CreateShortcut "$SMPROGRAMS\phnt\phnt guides.lnk" "$INSTDIR\docs"
+  CreateShortcut "$SMPROGRAMS\phnt\Uninstall phnt.lnk" "$INSTDIR\uninstall.exe"
+SectionEnd
+
+Section "-setup" SecSetup
+  StrCpy $1 "--compile"
+  ${If} ${SectionIsSelected} ${SecPath}
+    StrCpy $1 "$1 --path"
+  ${EndIf}
+  DetailPrint "Setting up (checks, PyPhenom, precompiling, PATH): this takes a minute"
+  nsExec::ExecToLog '"${PY}" -m phenom_translator.winsetup install $1'
+  Pop $0
+  ${If} $0 == "1"
+    MessageBox MB_OK|MB_ICONSTOP "The setup check failed: see the details above and $INSTDIR\install.log." /SD IDOK
+    Abort "Setup check failed"
+  ${ElseIf} $0 == "2"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "phnt is installed, with warnings: see the details above (also in $INSTDIR\install.log)." /SD IDOK
+  ${ElseIf} $0 != "0"
+    MessageBox MB_OK|MB_ICONSTOP "The setup step could not run ($0): see $INSTDIR\install.log." /SD IDOK
+    Abort "Setup step failed"
+  ${EndIf}
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run phnt and phnt-mcp."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: phnt PowerShell, Connect from another computer, the guides, Uninstall."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "phnt needs 64-bit Windows (10 or 11)." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; ------------------------------------------------------------------------------------------------ uninstall
+
+Section "Uninstall"
+  !insertmacro WaitUnlocked
+  ${If} ${FileExists} "${PY}"
+    DetailPrint "Removing the PATH entry"
+    nsExec::ExecToLog '"${PY}" -m phenom_translator.winsetup uninstall'
+    Pop $0
+  ${EndIf}
+  RMDir /r "$SMPROGRAMS\phnt"
+  RMDir /r "$INSTDIR\python"
+  RMDir /r "$INSTDIR\bin"
+  RMDir /r "$INSTDIR\docs"
+  RMDir /r "$INSTDIR\examples"
+  Delete "$INSTDIR\install.log"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${UNINSTKEY}"
+  DeleteRegKey HKCU "Software\phnt"
+  DetailPrint "Kept: $PROFILE\phnt (profile, discoveries, connect.txt) and $PROFILE\phnt_runs (results)."
+SectionEnd

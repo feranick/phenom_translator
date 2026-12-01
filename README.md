@@ -23,25 +23,25 @@ does not have), anything that changes the instrument's calibration, alignment, p
 | 2 | `image`, `navcam`, `move`, `focus`; request folders and the runner, the instrument lock, the operator panel (STOP, Yes/No), the watchdog | next |
 | 3 | `montage` (phnt's own stitching), `series`, `calibration`, `particles` | |
 | 4 | `eds_point`, `eds_grid`, particles with EDS | |
-| 5 | Windows installer, `phnt connect` for the LLM apps, first release | |
+| 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
 
 Phase 1 never moves the stage, switches the beam or acquires anything: the adapter uses only read-only PyPhenom
 calls, and the tests check its source against the list of allowed and forbidden PyPhenom names.
 
 ## Install
 
-PyPhenom is not on PyPI: it comes from Thermo Fisher with the PPI license and is a compiled module for one Python
-version. On this XL's PC: PyPhenom 2.1.0, `C:\Program Files\Python312\DLLs\PyPhenom.pyd`, so phnt runs there on
-**Python 3.12**. phnt finds it with a plain import, then `PHNT_PYPHENOM` (the folder holding the `.pyd`), then the
-DLLs folder of the Python a venv was made from, then the usual Windows installs of that Python version.
+On the instrument PC: **`phnt-setup-<version>.exe`** from the repository's *Releases* page (built for every version
+tag). It installs for your Windows account, with no administrator rights, a private Python 3.12 with every package
+and the `phnt` commands; then `phnt instrument status`. The Claude app does not run on the XL's PC (Windows 10): it
+runs on another computer and starts phnt here over SSH; the installer writes the app's entry for that
+(`connect.txt`, `phnt connect`). Everything in [INSTALL.md](INSTALL.md): the installer, the SSH setup, building
+the installer, installing from source.
 
-On the instrument PC, in this repository:
-
-```
-py -3.12 -m pip install -e ".[mcp]"
-py -3.12 -m phenom_translator.cli status            # "pyphenom": {"version": "2.1.0", ...}
-py -3.12 -m phenom_translator.cli instrument status
-```
+PyPhenom is not on PyPI and not in the installer: it comes from Thermo Fisher with the PPI license and is a
+compiled module for one Python version. On this XL's PC: PyPhenom 2.1.0, `C:\Program Files\Python312\DLLs\
+PyPhenom.pyd`, so phnt runs on **Python 3.12**. phnt finds it with a plain import, then `PHNT_PYPHENOM` (the folder
+holding the `.pyd`), then the DLLs folder of the Python a venv was made from, then the usual Windows installs of
+that Python version (`C:\Program Files\Python312\DLLs` first): the installer's Python loads it from there.
 
 On any other machine (development, CI), with the fake XL:
 
@@ -51,35 +51,6 @@ pip install -e ".[mcp,test]"
 PHNT_MODE=fake phnt instrument status
 pytest
 ```
-
-The Windows installer and `phnt connect` come with phase 5. Until then, add the MCP server to the Claude desktop app
-by hand (Settings > Developer > Edit config, `mcpServers`):
-`"phnt": {"command": "C:\\Program Files\\Python312\\python.exe", "args": ["-m", "phenom_translator.mcp_server"]}`,
-then restart the app.
-
-### From another computer, over SSH
-
-The Claude app does not run on the instrument PC (Windows 10), so it runs on another computer and starts phnt's MCP
-server on the instrument PC through SSH, as with ls6t: the server talks MCP over the SSH connection's stdin and
-stdout. No port to open, no token: SSH keys are the authentication.
-
-1. On the instrument PC, install phnt into Python 3.12 (from the unzipped release: `python -m pip install .`), so
-   it starts from any folder; check with `cd ~; python -m phenom_translator.cli --version`.
-2. On the instrument PC, in PowerShell as administrator, the OpenSSH server:
-   `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`, then `Start-Service sshd` and
-   `Set-Service sshd -StartupType Automatic` (the installer adds the firewall rule for port 22).
-3. The other computer's public key (`~/.ssh/id_ed25519.pub`) goes in `C:\Users\<user>\.ssh\authorized_keys`; for
-   a user in the Administrators group Windows reads `C:\ProgramData\ssh\administrators_authorized_keys` instead,
-   which must be readable only by Administrators and SYSTEM:
-   `icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"`.
-4. From the other computer, check that PyPhenom works in an SSH session (the PPI license must be found there too),
-   with Python by its full path (on the XL's PC, `py -3.12` pointed to a per-user Python that was no longer there;
-   the quotes are for Windows, the path has a space):
-   `ssh -x <user>@<instrument-pc> '"C:\Program Files\Python312\python.exe" -m phenom_translator.cli instrument status'`.
-5. In the Claude app on the other computer (Settings > Developer > Edit config, `mcpServers`):
-   `"phnt": {"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "<user>@<instrument-pc>", "\"C:\\Program Files\\Python312\\python.exe\" -m phenom_translator.mcp_server"]}`,
-   then quit and reopen the app. (`-x`: no X11 forwarding, which an SSH config may ask for and Windows refuses.
-   Windows 10's OpenSSH server has no post-quantum key exchange; newer SSH clients print a warning about it.)
 
 Each chat that uses phnt starts its own server on the instrument PC; it ends when the chat's connection closes. The
 operator panel of phase 2 (STOP, Yes/No) must then reach the person at the other computer, not only the instrument
@@ -201,11 +172,12 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
-| 2026.11.23.4 | 1 | `phnt report` shows its progress, nothing on stderr (PowerShell ISE) |
+| 2026.12.01.2 | 1 | Windows installer (`phnt-setup-<version>.exe`, built on GitHub for every tag), `phnt connect`, INSTALL.md |
 | 2026.12.01.1 | 1 | remote use from another computer over SSH; no vacuum warning in Standby, `eds_ready` needs a beam |
 | 2026.11.23.7 | 1 | SED warning only under the SEM, largest field only in SEM; T1 (Standby) passed |
 | 2026.11.23.6 | 1 | the Phenom UI's EDS and mode-dependent HFW reported as states (`unavailable`), `eds` in the summary; watch without repeated lines |
 | 2026.11.23.5 | 1 | the watch reads every 0.5 s and logs changes of state only, with the pressure trace; largest field interpolated by WD |
+| 2026.11.23.4 | 1 | `phnt report` shows its progress, nothing on stderr (PowerShell ISE) |
 | 2026.11.23.3 | 1 | `phnt report` (one command, two files) for test sessions at the instrument |
 | 2026.11.23.2 | 1 | first run on the XL: field range by WD, vacuum and SED warnings, the holder's real name |
 | 2026.11.23.1 | 1 | read-only adapter (with the PyPhenom finder), fake XL, profile, study format, validation and estimates in the llm-translators contract's shapes, CLI, MCP server |
