@@ -11,7 +11,7 @@ import pytest
 from phenom_translator import __version__, cli, connect, winsetup
 
 ROOT = Path(__file__).resolve().parents[1]
-PY = r"C:\Users\ferralis\AppData\Local\Programs\phnt\python\python.exe"
+PY = r"C:\Users\operator\AppData\Local\Programs\phnt\python\python.exe"
 
 
 def _build():
@@ -30,17 +30,17 @@ def test_path_add_and_remove():
 
 
 def test_remote_entry_is_the_one_that_worked_on_the_xl():
-    # 2026-12-01: the app on the Mac, ssh -T -x, BatchMode; the path quoted for cmd.exe on the PC
-    e = connect.remote_entry("ferralis", "brkrspc-sem1.mit.edu", r"C:\Program Files\Python312\python.exe")
+    # as it worked on the XL on 2026-12-01: the app on the Mac, ssh -T -x, BatchMode; the path quoted for cmd.exe on the PC
+    e = connect.remote_entry("operator", "sem-pc.example.edu", r"C:\Program Files\Python312\python.exe")
     assert e == {"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30",
-                                            "ferralis@brkrspc-sem1.mit.edu",
+                                            "operator@sem-pc.example.edu",
                                             '"C:\\Program Files\\Python312\\python.exe" -m phenom_translator.mcp_server']}
 
 
 def test_connect_text_has_a_check_and_entries_that_parse():
-    info = connect.instructions("ferralis", "brkrspc-sem1.mit.edu", PY)
+    info = connect.instructions("operator", "sem-pc.example.edu", PY)
     t = connect.text(info)
-    assert info["check"] == f"ssh -x ferralis@brkrspc-sem1.mit.edu '\"{PY}\" -m phenom_translator.cli instrument status'"
+    assert info["check"] == f"ssh -x operator@sem-pc.example.edu '\"{PY}\" -m phenom_translator.cli instrument status'"
     assert info["check"] in t
     # the entry to paste inside "mcpServers": { ... } and the whole file both parse, and give the same entry
     snippet = re.search(r'\n\s*"phnt": \{.*?\n  \}\n', t, re.S).group(0)

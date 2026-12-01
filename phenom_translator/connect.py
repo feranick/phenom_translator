@@ -27,7 +27,7 @@ def this_user() -> str:
 
 
 def this_host() -> str:
-    """The PC's full name (brkrspc-sem1.mit.edu), or its short name when it has no domain."""
+    """The PC's full name (e.g. sem-pc.example.edu), or its short name when it has no domain."""
     try:
         name = socket.getfqdn()
     except OSError:
