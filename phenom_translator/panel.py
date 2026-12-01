@@ -374,12 +374,15 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     buttons = tk.Frame(root)
     buttons.pack(fill="x", padx=8, pady=8)
     state = {"request": None}
-    yes = tk.Button(buttons, text="Yes, go ahead", width=14, command=lambda: src.answer(state["request"], True))
-    no = tk.Button(buttons, text="No", width=8, command=lambda: src.answer(state["request"], False))
+    # No first and apart from Yes, each with its own colour and words: they were easy to mix up (2026-12-01, H6)
+    no = tk.Button(buttons, text="No, do not run", width=14, bg="#e8e8e8",
+                   command=lambda: src.answer(state["request"], False))
+    yes = tk.Button(buttons, text="Yes, go ahead", width=14, bg="#d8f0dc", fg="#1b5e20",
+                    command=lambda: src.answer(state["request"], True))
     stp = tk.Button(buttons, text="STOP", width=12, bg="#b3261e", fg="white", activebackground="#8c1d18",
                     font=big, command=lambda: src.stop(state["request"]))
-    yes.pack(side="left")
-    no.pack(side="left", padx=6)
+    no.pack(side="left")
+    yes.pack(side="left", padx=(40, 0))
     stp.pack(side="right")
 
     def refresh():
