@@ -148,7 +148,7 @@ on this instrument; benchmarks with known answers come with each phase.
 `phnt-mcp` (stdio; `--http 8772` for HTTP). It answers the handshake at once and reads the instrument only when a
 tool asks. Tools: `study_format`, `validate_studies`, `instrument` (status, discover); from 2a `run_studies` (returns
 at once with the request id), `study_status` (the state; `awaiting_confirmation` with the question the person
-answers), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG).
+answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG).
 Later: `get_file`, `run_benchmarks`.
 
 **A request**: the runner takes phnt's lock (one request at a time), checks the instrument (Operational, door
@@ -196,6 +196,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.8 | 2a | `study_status` waits for the end (a panel answer reaches the chat); H1 passed: the first image |
 | 2026.12.01.7 | 2a | the Mac panel with the main Python (docs); image estimates without a focus; H0, H0b passed |
 | 2026.12.01.6 | 2a | the operator panel on another computer: `phnt panel --ssh USER@PC` |
 | 2026.12.01.5 | 2a | requests, the operator's Yes (chat or panel), STOP, watchdog, settings put back; `image` and `navcam`; the operator panel (tkinter, in the installer) |

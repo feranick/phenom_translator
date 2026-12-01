@@ -98,3 +98,6 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
   detached runner. The installer's finish page texts shortened (they overlapped on the PC).
 - 2026-12-01, 2026.12.01.6: the panel also on the Mac, as Nicola asked: `phnt panel --ssh USER@PC`, fed by
   `phnt panel-feed` on the PC (JSON lines over one SSH connection; STOP and Yes/No back the same way).
+- 2026-12-01: TESTING I1–I3 pass on the XL's PC: the installer's own Python 3.12.10 loads the instrument's PyPhenom 2.1.0 from its file in C:\Program Files\Python312\DLLs; the Mac's Claude app runs the installer's Python over SSH; update and uninstall as designed.
+- 2026-12-01: **H1 pass, the first image phnt took on the XL** (from the Mac's Claude app, the Yes from the Mac panel; 0.66 s; settings put back). Q25 answered: numpy reads PyPhenom's Image. The Mac's config had still pointed to an old pip copy of phnt in the PC's Python 3.12: now the installer's.
+- 2026-12-01, 2026.12.01.8: an answer in the panel started the run but the chat did not know (an MCP app learns only when it calls a tool): `study_status` waits (wait_s, up to 50 s) for the end or a new question; the instructions say to wait that way after showing the question.

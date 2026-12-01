@@ -302,3 +302,18 @@ def test_ssh_command_for_the_panel():
                       'phenom_translator.cli panel-feed')
     assert panel.ssh_command("u@h", python=r"C:\Program Files\Python312\python.exe")[8].startswith(
         '"C:\\Program Files\\Python312\\python.exe" -m')
+
+
+def test_status_waits_for_a_panel_answer_and_the_run():
+    # 2026-12-01: an answer in the panel started the run, but the chat learned of it only when told
+    f, t, box = _start({"a": IMG})
+    _wait_state(f, ("awaiting_confirmation",))
+    st = api.study_status(f.name, wait_s=0.3)                      # nobody answered yet: back after the wait
+    assert st["state"] == "awaiting_confirmation" and st["waited_s"] >= 0.25
+    threading.Timer(0.5, lambda: panel.answer(f.name, True)).start()
+    t0 = time.time()
+    st = api.study_status(f.name, wait_s=50)
+    assert st["state"] == "done" and time.time() - t0 < 10 and st["results"]["a"]["ok"]
+    assert st["confirmations"][0]["by"] == "panel"
+    t.join(20)
+    assert api.study_status(f.name, wait_s=99)["waited_s"] == 0.0    # final at once; at most 50 s anyway

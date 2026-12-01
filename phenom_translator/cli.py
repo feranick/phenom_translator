@@ -22,7 +22,9 @@
                                      they happen, the text at the end. Nothing on stderr (PowerShell ISE).
   phnt run studies.json              runs the studies (phase 2a: image, navcam): a request folder and a runner in the
                                      background; prints the request (then: phnt request status)
-  phnt request status [ID]           the request's state (the newest without ID), its question, its results
+  phnt request status [ID] [--wait S]
+                                     the request's state (the newest without ID), its question, its results;
+                                     --wait: until it ends or asks (at most 50 s)
   phnt request confirm ID yes|no     the operator's answer to the request's question
   phnt request cancel [ID]           STOP the request (the newest without ID)
   phnt jobs                          the latest requests, who holds the instrument, whether the panel runs
@@ -80,6 +82,7 @@ def main(argv=None) -> int:
     rq = sub.add_parser("request")
     rq.add_argument("action", choices=["status", "confirm", "cancel"])
     rq.add_argument("args", nargs="*")
+    rq.add_argument("--wait", type=float, default=0.0, metavar="S", help="status: wait up to S s (50) for the end")
     sub.add_parser("jobs")
     sub.add_parser("stop")
     pn = sub.add_parser("panel")
@@ -123,7 +126,7 @@ def main(argv=None) -> int:
         out = api.run_studies(_studies(a.file))
     elif a.cmd == "request":
         if a.action == "status":
-            out = api.study_status(a.args[0] if a.args else None)
+            out = api.study_status(a.args[0] if a.args else None, a.wait)
         elif a.action == "confirm":
             if len(a.args) != 2:
                 out = {"ok": False, "error": "usage: phnt request confirm ID yes|no"}

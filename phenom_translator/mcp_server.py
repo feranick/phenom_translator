@@ -37,7 +37,10 @@ Workflow: study_format once (kinds, blocks, units, ranges, presets, limits); ins
 warnings); write {name: study}; validate_studies and fix every error (each says the fix); run_studies; then
 study_status until the state is final (done, stopped, failed, refused, not_confirmed); get_image to look.
 Confirmation: when study_status says awaiting_confirmation, show its question to the person word for word and call
-confirm only with the person's own answer, never on your own. The person may answer in the panel instead.
+confirm only with the person's own answer, never on your own. The person may answer in the panel instead: if you
+can keep working while they read it, call study_status with wait_s 50 (again while it is not final), and report the
+result when it comes; otherwise end your turn with the question, and when they reply (an answer, or "done in the
+panel"), confirm with their answer or call study_status with wait_s.
 STOP: cancel, at any time; also when the person asks to stop.
 At the end the runner puts kV, spot, field width and WD back as it found them; report what study_status says.
 Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
@@ -106,11 +109,13 @@ def run_studies(studies: dict) -> dict:
 
 
 @server.tool()
-def study_status(request: str = "") -> dict:
+def study_status(request: str = "", wait_s: float = 0) -> dict:
     """A request's state (queued, starting, awaiting_confirmation with its question, running with the study,
     done, stopped, failed, refused, not_confirmed), its results per study (files, settings read back, seconds),
-    what was put back at the end. The newest request when none is given."""
-    return api.study_status(request or None)
+    what was put back at the end. The newest request when none is given. wait_s (up to 50): wait until the request
+    is final or asks a new question; use it after showing the question (the person may answer in the panel) and
+    while it runs, instead of calling again and again."""
+    return api.study_status(request or None, wait_s)
 
 
 @server.tool()

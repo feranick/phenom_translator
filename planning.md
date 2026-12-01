@@ -431,7 +431,7 @@ running `SemAcquireImage`, or does a STOP wait for the image? Does
 PyPhenom release Python's GIL while it acquires (otherwise no other thread runs until it returns)? TESTING H3.
 `limits.image_s_max` (120 s) bounds the wait until this is known.
 
-Q25 (phase 2a): `np.asarray(acquisition.image)`: does PyPhenom's Image give its pixels to numpy (the PNG preview,
+Q25 **Answered** (2026-12-01, H1): yes, numpy reads PyPhenom's Image. (Was: `np.asarray(acquisition.image)`: does PyPhenom's Image give its pixels to numpy (the PNG preview,
 later the analysis)? Otherwise read them another way (Save to a raw format and read back). TESTING H1.
 
 ## State log

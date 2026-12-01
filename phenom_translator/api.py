@@ -370,11 +370,31 @@ def _folder(request: str | None) -> Path | None:
     return runs[-1].parent if runs else None
 
 
-def study_status(request: str | None = None) -> dict:
+WAIT_MAX_S = 50.0      # an MCP call should come back well within the apps' tool timeouts
+
+
+def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
+    """The request's state. wait_s (at most 50): wait on the PC until the request is final or asks a (new) question,
+    so an answer given in the panel, and the run after it, come back without the person having to say so
+    (2026-12-01: the app learned of a panel answer only when Nicola told it)."""
     f = _folder(request)
     if f is None:
         return {"ok": False, "error": f"no request {request!r}" if request else "no request yet"}
     st = store.read_json(f / "state.json")
+    wait_s = max(0.0, min(float(wait_s or 0.0), WAIT_MAX_S))
+    if wait_s:
+        asked = st.get("question") if st.get("state") == "awaiting_confirmation" else None
+        end = time.time() + wait_s
+        while time.time() < end:
+            if st.get("state") in runner.FINAL:
+                break
+            if st.get("state") == "awaiting_confirmation" and st.get("question") != asked:
+                break                                  # a new question (PHNT_CONFIRM=study): the person is asked
+            if st.get("pid") and not runner.pid_alive(int(st["pid"])):
+                break
+            time.sleep(0.25)
+            st = store.read_json(f / "state.json")
+        st["waited_s"] = round(wait_s - max(0.0, end - time.time()), 1)
     out = {"ok": True, **st, "folder": str(f)}
     res = store.read_json(f / "results.json")
     if res:
