@@ -110,37 +110,58 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-; phnt still running from this folder after that (it could not be ended): its files cannot be replaced. First up to
-; 15 s of grace (Windows frees python.exe a moment after its last process ends), then the question
+; python.exe still in use after that: its files cannot be replaced. $2 = "1" while it is.
+!macro PhntLocked
+  StrCpy $2 "0"
+  ${If} ${FileExists} "$INSTDIR\python\python.exe"
+    ClearErrors
+    FileOpen $0 "$INSTDIR\python\python.exe" a
+    ${If} ${Errors}
+      StrCpy $2 "1"
+    ${Else}
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Up to 15 s of grace (Windows frees python.exe a moment after its last process ends). Still in use: processes this
+; account cannot end, such as those Windows' SSH server started elevated for an administrator account (2026-12-01:
+; the Claude app's server over SSH, from a phnt older than 2026.12.01.18 that does not read phnt-exit): the installer
+; offers to run phnt-end.ps1 again as an administrator (a UAC prompt; not in a silent install), then the Retry question.
 !macro WaitUnlocked
   StrCpy $1 0
   ${Do}
-    ${IfNot} ${FileExists} "$INSTDIR\python\python.exe"
-      ${ExitDo}
-    ${EndIf}
-    ClearErrors
-    FileOpen $0 "$INSTDIR\python\python.exe" a
-    ${IfNot} ${Errors}
-      FileClose $0
+    !insertmacro PhntLocked
+    ${If} $2 == "0"
+    ${OrIf} $1 > 30
       ${ExitDo}
     ${EndIf}
     IntOp $1 $1 + 1
-    ${If} $1 > 30
-      ${ExitDo}
-    ${EndIf}
     Sleep 500
   ${Loop}
+  ${If} $2 == "1"
+  ${AndIfNot} ${Silent}
+    MessageBox MB_YESNO|MB_ICONQUESTION "phnt is still running from $INSTDIR in processes this Windows account cannot end: most likely the Claude app's connection over SSH, which Windows runs with administrator rights.$\r$\n$\r$\nEnd them as an administrator now? (Windows asks for permission.)" IDNO phnt_no_elevate
+    DetailPrint "Ending phnt's processes as an administrator"
+    ExecShellWait "runas" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\phnt-end.ps1" -InstDir "$INSTDIR" -RunnerWaitS 10' SW_SHOWMINIMIZED
+    StrCpy $1 0
+    ${Do}
+      !insertmacro PhntLocked
+      ${If} $2 == "0"
+      ${OrIf} $1 > 20
+        ${ExitDo}
+      ${EndIf}
+      IntOp $1 $1 + 1
+      Sleep 500
+    ${Loop}
+    phnt_no_elevate:
+  ${EndIf}
   ${Do}
-    ${IfNot} ${FileExists} "$INSTDIR\python\python.exe"
+    !insertmacro PhntLocked
+    ${If} $2 == "0"
       ${ExitDo}
     ${EndIf}
-    ClearErrors
-    FileOpen $0 "$INSTDIR\python\python.exe" a
-    ${IfNot} ${Errors}
-      FileClose $0
-      ${ExitDo}
-    ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A phnt process from $INSTDIR could not be ended by the installer (another Windows user's, or an elevated one).$\r$\n$\r$\nEnd it (Task Manager, Details: python.exe from $INSTDIR\python), then press Retry." /SD IDCANCEL IDRETRY +2
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A phnt process from $INSTDIR could not be ended (another Windows user's, or one with administrator rights).$\r$\n$\r$\nEnd it (Task Manager, Details: python.exe from $INSTDIR\python; turn on the Elevated column to see which), then press Retry." /SD IDCANCEL IDRETRY +2
     Abort "phnt is still running: nothing was changed."
   ${Loop}
 !macroend

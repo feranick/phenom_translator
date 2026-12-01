@@ -161,6 +161,8 @@ def main() -> None:
     ap.add_argument("--http", type=int, help="serve MCP over streamable HTTP on this port (default: stdio)")
     ap.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args()
+    from . import lifecycle
+    lifecycle.watch_exit()                      # the setup's request to end (it may not see this process)
     if a.http is None:
         server.run()
     elif _V2:

@@ -209,6 +209,8 @@ def feed(every_s: float = 1.0, out=None, inp=None) -> int:
     ends when stdin closes (the SSH connection ends)."""
     out = out or sys.stdout
     inp = inp or sys.stdin
+    from . import lifecycle
+    lifecycle.watch_exit()
     reader = Reader(every_s)
     reader.start()
     done = threading.Event()
@@ -338,6 +340,8 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
         src = Remote(command or ssh_command(ssh, python), ssh or "the feed")
     else:
         src = Local(every_s)
+    from . import lifecycle
+    lifecycle.watch_exit()
     root = tk.Tk()
     root.title(f"phnt {__version__}: Phenom XL" + (f" via {src.where}" if src.where != "this PC" else "")
                + (f" ({config.mode()})" if config.mode() != "phenom" and src.where == "this PC" else ""))

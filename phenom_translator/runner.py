@@ -206,6 +206,9 @@ class Run:
         if (self.folder / "stop").exists():
             d = store.read_json(self.folder / "stop")
             return f"STOP ({d.get('by', 'cancel')})"
+        from . import lifecycle
+        if lifecycle.exit_requested(self.started):
+            return "STOP (the setup is updating phnt)"
         p = panel_dir() / "stop"
         d = store.read_json(p) if p.exists() else {}
         if d and d.get("request") in (self.id, "*") and float(d.get("time", 0)) >= self.started - 1:

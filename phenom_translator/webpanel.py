@@ -162,6 +162,8 @@ def make_server(src, port: int = 0) -> ThreadingHTTPServer:
 
 def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | None = None,
          network: bool = False, network_port: int | None = None) -> int:
+    from . import lifecycle
+    lifecycle.watch_exit()
     httpd = make_server(src, port)
     print(f"phnt panel in the browser: {httpd.url}\n(this window keeps it running: close it, or Ctrl+C, to stop)",
           flush=True)

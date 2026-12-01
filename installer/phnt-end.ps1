@@ -4,6 +4,11 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File phnt-end.ps1 -InstDir <install folder> [-RunnerWaitS 30]
 #
+# 0. The request to end, which needs no access to the processes: `python\phnt-exit` (lifecycle.py). Every phnt
+#    process started before it (from 2026.12.01.18 on) ends by itself within a second or two, the MCP server and the
+#    panels too, also when this account cannot see or end them: processes Windows' SSH server started elevated, as it
+#    does for an administrator account (2026-12-01: "no phnt process is running", yet python.exe stayed in use).
+#    A runner treats it as STOP.
 # 1. A request not finished gets STOP (its folder's 'stop' file, as the cancel tool and the panel's STOP) and up to
 #    RunnerWaitS s to stop cleanly: the runner puts kV, spot, field width and WD back and releases the instrument.
 #    A runner is never ended before it was asked to stop.
@@ -12,7 +17,9 @@
 #    logon sessions too, such as those started over SSH; Get-Process could not, so they were missed and the setup
 #    stopped at "phnt is still running" (fixed 2026.12.01.17, as ls6t-end.ps1). Up to 10 s for them to exit.
 #    Nothing else is touched: not the Phenom software, not other Pythons.
-# 3. Exit code 0: none left; 2: some could not be ended (another Windows user's, or an elevated one).
+# 3. Exit code 0: none left and python.exe free; 2: some could not be ended, or python.exe is still in use (elevated
+#    processes from an older phnt, or another Windows user's): the installer then offers to end them as an
+#    administrator (this script again, elevated), or shows its Retry message.
 
 param(
     [Parameter(Mandatory = $true)][string]$InstDir,
@@ -48,9 +55,34 @@ function Get-RunnerPid([string]$folder) {
     return $null
 }
 
+function Test-Free {
+    # python.exe can be replaced: no process has it open (the installer's own check, FileOpen for append)
+    $exe = Join-Path $InstDir 'python\python.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { return $true }
+    try { $f = [IO.File]::Open($exe, 'Open', 'ReadWrite', 'None'); $f.Close(); return $true } catch { return $false }
+}
+
+function Wait-Free([int]$seconds) {
+    $t0 = Get-Date
+    do {
+        if (Test-Free) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while (((Get-Date) - $t0).TotalSeconds -lt $seconds)
+    return (Test-Free)
+}
+
 function Test-Running([string]$folder) {
     $rp = Get-RunnerPid $folder
     return ($FINAL -notcontains (Get-State $folder)) -and $rp -and (Get-Process -Id $rp -ErrorAction SilentlyContinue)
+}
+
+# ---- 0. the request to end, read by phnt's processes themselves
+$exitFile = Join-Path $InstDir 'python\phnt-exit'
+if (Test-Path -LiteralPath (Join-Path $InstDir 'python')) {
+    try {
+        Set-Content -LiteralPath $exitFile -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Encoding ascii
+        Say "asked phnt's processes to end ($exitFile)"
+    } catch { Say "could not write $exitFile : $_" }
 }
 
 # ---- 1. requests not finished: asked to stop first
@@ -107,11 +139,16 @@ if ($folders.Count -gt 0) {
     }
 }
 
-# ---- 2. every process of this installation's Python
+# ---- 2. every process of this installation's Python that this account can see
+Start-Sleep -Seconds 3                     # step 0's processes end by themselves within ~2 s
 $procs = @(Get-PhntProcesses)
 if ($procs.Count -eq 0) {
-    Say "no phnt process is running from $InstDir"
-    exit 0
+    Say "no phnt process this account can see is running from $InstDir"
+    if (Wait-Free 10) { Say "python.exe is free"; exit 0 }
+    $hidden = @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.ExecutablePath })
+    Say "python.exe is still in use: $($hidden.Count) Python process(es) this account cannot inspect (elevated, e.g. started over SSH as an administrator, or another user's): $(($hidden | ForEach-Object { $_.ProcessId }) -join ', ')"
+    exit 2
 }
 foreach ($p in $procs) {
     $what = ([string]$p.CommandLine) -replace '^.*?python(w)?\.exe"?\s*', ''
@@ -131,4 +168,6 @@ if ($left.Count -gt 0) {
     exit 2
 }
 Say "ended $($procs.Count) phnt process(es)"
-exit 0
+if (Wait-Free 10) { exit 0 }
+Say "python.exe is still in use by a process this account cannot see (elevated, or another user's)"
+exit 2
