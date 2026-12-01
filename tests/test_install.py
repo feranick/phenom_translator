@@ -88,7 +88,11 @@ def test_build_script_matches_the_package_and_the_nsis_script():
     # phnt's own processes are ended before files are replaced, in the installer and the uninstaller (2026-12-01)
     assert nsi.count("!insertmacro EndPhnt") == 2 and (ROOT / "installer" / "phnt-end.ps1").exists()
     ps1 = (ROOT / "installer" / "phnt-end.ps1").read_text(encoding="utf-8")
-    assert "instrument.lock" in ps1 and '"installer"' in ps1 and "Stop-Process" in ps1
+    assert "instrument.lock" in ps1 and "'installer'" in ps1 and "Stop-Process" in ps1
+    # found through CIM, which reads the path of processes started over SSH (Get-Process could not: they were missed)
+    assert "Win32_Process" in ps1 and "ExecutablePath" in ps1 and "Get-Process python" not in ps1
+    assert "exit 2" in ps1 and "run-request" in ps1
+    assert "Sleep 500" in nsi and "exit code $0" in nsi                    # a grace before the question; the log
     for cmd in (ROOT / "installer" / "bin").glob("*.cmd"):
         assert "%~dp0..\\python\\python.exe" in cmd.read_text() and "phenom_translator." in cmd.read_text()
     wf = (ROOT / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")

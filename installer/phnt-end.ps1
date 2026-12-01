@@ -1,41 +1,134 @@
 # phnt-end.ps1 - run by phnt-setup (and the uninstaller) before it replaces phnt's files: ends phnt's own processes,
 # so nobody has to find which app keeps phnt running (2026-12-01: the Claude app on another computer over SSH, the
 # panel on the Mac, an old server left by a dropped connection).
-#   1. a request holding the instrument gets STOP (as `phnt stop`) and up to 30 s to stop cleanly: the runner puts
-#      kV, spot, field width and WD back and releases the instrument;
-#   2. every other process running phnt's Python from this installation ends (MCP servers, panel feeds, panels):
-#      they hold nothing on the instrument. Nothing else is touched (not the Phenom software, not other Pythons).
-param([Parameter(Mandatory = $true)][string]$InstDir)
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File phnt-end.ps1 -InstDir <install folder> [-RunnerWaitS 30]
+#
+# 1. A request not finished gets STOP (its folder's 'stop' file, as the cancel tool and the panel's STOP) and up to
+#    RunnerWaitS s to stop cleanly: the runner puts kV, spot, field width and WD back and releases the instrument.
+#    A runner is never ended before it was asked to stop.
+# 2. Then every process whose executable is THIS installation's Python (python.exe or pythonw.exe) ends: MCP servers,
+#    panel feeds, panels, leftovers. Found through Win32_Process (CIM), which reads the path of processes in other
+#    logon sessions too, such as those started over SSH; Get-Process could not, so they were missed and the setup
+#    stopped at "phnt is still running" (fixed 2026.12.01.17, as ls6t-end.ps1). Up to 10 s for them to exit.
+#    Nothing else is touched: not the Phenom software, not other Pythons.
+# 3. Exit code 0: none left; 2: some could not be ended (another Windows user's, or an elevated one).
 
-$ErrorActionPreference = "SilentlyContinue"
-$py = (Join-Path $InstDir "python") + "\"
-$home_ = if ($env:PHNT_HOME) { $env:PHNT_HOME } else { Join-Path $env:USERPROFILE "phnt" }
-$lock = Join-Path $home_ "instrument.lock"
+param(
+    [Parameter(Mandatory = $true)][string]$InstDir,
+    [int]$RunnerWaitS = 30
+)
 
-function PhntProcs { Get-Process python, pythonw | Where-Object { $_.Path -and $_.Path.StartsWith($py, "OrdinalIgnoreCase") } }
+$ErrorActionPreference = 'Continue'
+function Say([string]$m) { Write-Output "phnt: $m" }
 
-if (Test-Path $lock) {
-    $l = Get-Content $lock -Raw | ConvertFrom-Json
-    $runner = if ($l.pid) { Get-Process -Id $l.pid } else { $null }
-    if ($runner) {
-        Write-Output "a request holds the instrument ($($l.request)): STOP, then up to 30 s for it to stop cleanly"
-        $panel = Join-Path $home_ "panel"
-        New-Item -ItemType Directory -Force -Path $panel | Out-Null
-        $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
-        @{ request = $l.request; by = "installer"; time = $now } | ConvertTo-Json -Compress |
-            Set-Content -Encoding ascii (Join-Path $panel "stop")
-        for ($i = 0; $i -lt 60 -and -not $runner.HasExited; $i++) { Start-Sleep -Milliseconds 500; $runner.Refresh() }
-        if ($runner.HasExited) { Write-Output "the request stopped" } else { Write-Output "the request did not stop in 30 s: ending it" }
+$FINAL = @('done', 'failed', 'stopped', 'refused', 'not_confirmed', 'interrupted')
+$pyExes = @('python\python.exe', 'python\pythonw.exe') | ForEach-Object {
+    try { [IO.Path]::GetFullPath((Join-Path $InstDir $_)).ToLowerInvariant() } catch { $null }
+} | Where-Object { $_ }
+
+function Get-PhntProcesses {
+    Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and ($pyExes -contains $_.ExecutablePath.ToLowerInvariant()) }
+}
+
+function Read-Json([string]$path) {
+    try { if (Test-Path -LiteralPath $path) { return (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } } catch { }
+    return $null
+}
+
+function Get-State([string]$folder) {
+    $s = Read-Json (Join-Path $folder 'state.json')
+    if ($s) { return [string]$s.state } else { return '' }
+}
+
+function Get-RunnerPid([string]$folder) {
+    $s = Read-Json (Join-Path $folder 'state.json')
+    if ($s -and $s.pid) { return [int]$s.pid }
+    return $null
+}
+
+function Test-Running([string]$folder) {
+    $rp = Get-RunnerPid $folder
+    return ($FINAL -notcontains (Get-State $folder)) -and $rp -and (Get-Process -Id $rp -ErrorAction SilentlyContinue)
+}
+
+# ---- 1. requests not finished: asked to stop first
+$homeDir = if ($env:PHNT_HOME) { $env:PHNT_HOME } else { Join-Path $env:USERPROFILE 'phnt' }
+$outDir = if ($env:PHNT_OUT) { $env:PHNT_OUT } else { Join-Path $env:USERPROFILE 'phnt_runs' }
+$folders = New-Object System.Collections.Generic.List[string]
+
+function Add-Folder([string]$f) {
+    if ($f -and (Test-Path -LiteralPath (Join-Path $f 'request.json'))) { $folders.Add($f) }
+}
+
+# the lock's holder (the XL's, and the simulators')
+foreach ($lock in @((Join-Path $homeDir 'instrument.lock'), (Join-Path $outDir 'sim_instrument.lock'))) {
+    $l = Read-Json $lock
+    if ($l -and $l.request) {
+        $r = [string]$l.request
+        if (Test-Path -LiteralPath (Join-Path $r 'request.json')) { Add-Folder $r } else { Add-Folder (Join-Path $outDir $r) }
+    }
+}
+# runners of this installation, wherever their PHNT_HOME / PHNT_OUT point (an app's MCP settings)
+foreach ($p in Get-PhntProcesses) {
+    $cl = [string]$p.CommandLine
+    if ($cl -match 'run-request\s+"?([^"]+?)"?\s*$') { Add-Folder $Matches[1].Trim() }
+}
+# and the latest requests not finished (queued ones too)
+if (Test-Path -LiteralPath $outDir) {
+    Get-ChildItem -LiteralPath $outDir -Directory -Filter 'run_*' -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 30 | ForEach-Object {
+            $st = Get-State $_.FullName
+            if ($st -and ($FINAL -notcontains $st)) { Add-Folder $_.FullName }
+        }
+}
+$folders = @($folders | Select-Object -Unique | Where-Object { Test-Running $_ })
+
+if ($folders.Count -gt 0) {
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+    foreach ($f in $folders) {
+        Say "STOP for the request $(Split-Path $f -Leaf) (state $(Get-State $f)), as the cancel tool does"
+        try {
+            @{ by = 'installer'; time = $now } | ConvertTo-Json -Compress |
+                Set-Content -Encoding ascii -LiteralPath (Join-Path $f 'stop')
+        } catch { Say "could not ask it to stop: $_" }
+    }
+    $t0 = Get-Date
+    do {
+        $left = @($folders | Where-Object { Test-Running $_ })
+        if ($left.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 500
+    } while (((Get-Date) - $t0).TotalSeconds -lt $RunnerWaitS)
+    foreach ($f in $folders) {
+        $st = Get-State $f
+        if ($FINAL -contains $st) { Say "request $(Split-Path $f -Leaf) ended ($st)" }
+        else { Say "request $(Split-Path $f -Leaf) did not stop within $RunnerWaitS s (state $st): its runner is ended next" }
     }
 }
 
-$procs = @(PhntProcs)
-if ($procs.Count -gt 0) {
-    Write-Output "ending $($procs.Count) phnt process(es): $(($procs | ForEach-Object { $_.Id }) -join ', ')"
-    $procs | Stop-Process -Force
-    Start-Sleep -Milliseconds 500
+# ---- 2. every process of this installation's Python
+$procs = @(Get-PhntProcesses)
+if ($procs.Count -eq 0) {
+    Say "no phnt process is running from $InstDir"
+    exit 0
 }
-$left = @(PhntProcs)
-if ($left.Count -gt 0) { Write-Output "still running: $(($left | ForEach-Object { $_.Id }) -join ', ')"; exit 1 }
-Write-Output "no phnt process running"
+foreach ($p in $procs) {
+    $what = ([string]$p.CommandLine) -replace '^.*?python(w)?\.exe"?\s*', ''
+    if ($what.Length -gt 90) { $what = $what.Substring(0, 90) + '...' }
+    Say "ending phnt process $($p.ProcessId) ($what)"
+    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+}
+$t0 = Get-Date
+do {
+    $left = @(Get-PhntProcesses)
+    if ($left.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 300
+} while (((Get-Date) - $t0).TotalSeconds -lt 10)
+
+if ($left.Count -gt 0) {
+    foreach ($p in $left) { Say "could not end process $($p.ProcessId) (another Windows user's, or an elevated one?)" }
+    exit 2
+}
+Say "ended $($procs.Count) phnt process(es)"
 exit 0

@@ -104,13 +104,16 @@ FunctionEnd
     InitPluginsDir
     File "/oname=$PLUGINSDIR\phnt-end.ps1" "phnt-end.ps1"
     DetailPrint "Ending phnt's running processes (a running request is stopped cleanly first)"
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\phnt-end.ps1" -InstDir "$INSTDIR"'
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\phnt-end.ps1" -InstDir "$INSTDIR"'
     Pop $0
+    DetailPrint "phnt-end.ps1: exit code $0 (0: none left)"
   ${EndIf}
 !macroend
 
-; phnt still running from this folder after that (it could not be ended): its files cannot be replaced
+; phnt still running from this folder after that (it could not be ended): its files cannot be replaced. First up to
+; 15 s of grace (Windows frees python.exe a moment after its last process ends), then the question
 !macro WaitUnlocked
+  StrCpy $1 0
   ${Do}
     ${IfNot} ${FileExists} "$INSTDIR\python\python.exe"
       ${ExitDo}
@@ -121,7 +124,23 @@ FunctionEnd
       FileClose $0
       ${ExitDo}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "phnt is still running from $INSTDIR and could not be ended.$\r$\n$\r$\nClose phnt windows and quit the Claude app on the other computer (Claude > Quit), then press Retry." /SD IDCANCEL IDRETRY +2
+    IntOp $1 $1 + 1
+    ${If} $1 > 30
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+  ${Do}
+    ${IfNot} ${FileExists} "$INSTDIR\python\python.exe"
+      ${ExitDo}
+    ${EndIf}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\python\python.exe" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      ${ExitDo}
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A phnt process from $INSTDIR could not be ended by the installer (another Windows user's, or an elevated one).$\r$\n$\r$\nEnd it (Task Manager, Details: python.exe from $INSTDIR\python), then press Retry." /SD IDCANCEL IDRETRY +2
     Abort "phnt is still running: nothing was changed."
   ${Loop}
 !macroend
