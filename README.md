@@ -172,6 +172,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.3 | 1 | T6 passed from the Mac over SSH: phase 1 complete |
 | 2026.12.01.2 | 1 | Windows installer (`phnt-setup-<version>.exe`, built on GitHub for every tag), `phnt connect`, INSTALL.md |
 | 2026.12.01.1 | 1 | remote use from another computer over SSH; no vacuum warning in Standby, `eds_ready` needs a beam |
 | 2026.11.23.7 | 1 | SED warning only under the SEM, largest field only in SEM; T1 (Standby) passed |

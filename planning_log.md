@@ -88,3 +88,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
   PC's Python's DLLs folder does not shadow the private Python's modules. The Mac's app first failed with "hostname
   contains invalid characters": it had loaded the entry with the placeholder host before it was edited (quit and
   reopen the app after editing its config).
+- 2026-12-01: T6 pass from the Mac's Claude app over SSH (status in Standby; a 32×18 EDS grid at 0.5 s validated, 6.8 min). **Phase 1 complete.**
