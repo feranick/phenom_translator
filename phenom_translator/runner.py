@@ -1815,7 +1815,9 @@ class Run:
         return out
 
     def particles_eds(self, name: str, s: dict, parts: list, fw_um: float, acq: dict) -> dict:
-        """A spot spectrum at each particle's centre (the largest first, up to eds.max_spots): its elements."""
+        """A spot spectrum on each particle, at the point deepest inside it (`spot_dx_um`; the centroid if none),
+        the largest first, until eds.max_spots spectra: particles outside the live scan frame are skipped and do not
+        count (L5 at the XL, 2026-12-02: 4 of the 10 largest outside it, 6 spectra)."""
         e = self._eds_settings(s)
         cap = int((s.get("eds") or {}).get("max_spots", 50))
         kv = self.a.high_tension()["kv"]
@@ -1824,10 +1826,15 @@ class Run:
         done = []
         frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
         half_h = 0.5 * frame[1] / frame[0]
+        seen = []
         try:
-            for n, q in enumerate(parts[:cap], 1):
-                x, y = q["dx_um"] / fw_um, q["dy_um"] / fw_um
-                if abs(y) > half_h:
+            for n, q in enumerate(parts, 1):
+                if len(done) >= cap:
+                    break
+                seen.append(q)
+                x = q.get("spot_dx_um", q["dx_um"]) / fw_um
+                y = q.get("spot_dy_um", q["dy_um"]) / fw_um
+                if abs(y) > half_h or abs(x) > 0.5:
                     # outside the live scan frame (16:9): the beam cannot be parked there
                     q["eds"] = {"skipped": f"outside the scan frame (|y| {abs(y):.3f} > {half_h:.3f})"}
                     continue
@@ -1837,20 +1844,22 @@ class Run:
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
                 o.pop("_result")
-                q["eds"] = {"elements": o["elements"], "net_cps": o["net_cps"], "files": o["files"], "beam": beam}
+                q["eds"] = {"elements": o["elements"], "net_cps": o["net_cps"], "files": o["files"], "beam": beam,
+                            "at": [round(x, 4), round(y, 4)],
+                            "where": "deepest inside" if "spot_dx_um" in q else "centroid"}
                 done.append(n)
-                self.state(point=n, points=min(cap, len(parts)))
+                self.state(point=len(done), points=min(cap, len(parts)))
         finally:
             try:
                 self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
         groups = {}
-        for q in parts[:cap]:
+        for q in seen:
             if (q.get("eds") or {}).get("elements") is not None:
                 key = "+".join(q["eds"]["elements"][:3]) or "none"
                 groups[key] = groups.get(key, 0) + 1
-        skipped = sum(1 for q in parts[:cap] if (q.get("eds") or {}).get("skipped"))
+        skipped = sum(1 for q in seen if (q.get("eds") or {}).get("skipped"))
         return {"spectra": len(done), "of": len(parts), "outside_frame": skipped,
                 "by_main_elements": dict(sorted(groups.items(),
                                                                                        key=lambda kv_: -kv_[1]))}

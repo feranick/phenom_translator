@@ -183,11 +183,14 @@ def test_particles_get_a_spectrum_each():
                                                                      "hfw_um": 100},
                            "eds": {"live_s": 1, "max_spots": 6}}})
     p = res["studies"]["pa"]
-    assert p["ok"] and p["eds"]["spectra"] + p["eds"]["outside_frame"] == min(6, p["stats"]["count"])
-    assert p["eds"]["spectra"] >= 1
-    for q in p["largest"][:6]:
-        if not q["eds"].get("skipped"):
+    # max_spots spectra from the particles inside the live frame, the largest first (L5 at the XL: the ones outside
+    # it counted, 6 spectra for 10 asked)
+    inside = p["stats"]["count"] - p["eds"]["outside_frame"]
+    assert p["ok"] and p["eds"]["spectra"] == min(6, inside) and p["eds"]["spectra"] >= 1
+    for q in p["largest"]:
+        if (q.get("eds") or {}).get("elements"):
             assert q["eds"]["elements"][0] in ("Fe", "Ni"), q["eds"]
+            assert q["eds"]["where"] == "deepest inside"
     csv = (f / p["files"]["csv"]).read_text().splitlines()
     assert csv[0].endswith(",elements") and (" Ni" in csv[1] or "Fe" in csv[1] or "Ni" in csv[1])
 
@@ -533,3 +536,22 @@ def test_no_peak_is_sought_near_the_beam_energy():
     # L4 at the XL (2026-12-02): 'unidentified 14.0 keV' at 15 kV, a bump of the background's fit
     sp = fake.eds_spectrum({"W": 0.6, "C": 0.35, "O": 0.05}, 15, 30.0, seed=2, rate_cps=19000.0)
     assert all(p["energy_ev"] <= 13500 for p in eds.peaks(sp))
+
+
+def test_a_cluster_is_aimed_at_its_material_not_its_centroid():
+    # L5 at the XL (2026-12-02): a W cluster of aspect 1.8 gave C and O at its centroid
+    from phenom_translator import analysis as A
+    m = np.zeros((60, 60), bool)
+    m[5:55, 5:15] = True          # an L: its centroid lies outside it
+    m[45:55, 5:55] = True
+    ys, xs = np.nonzero(m)
+    cx, cy = xs.mean(), ys.mean()
+    assert not m[int(round(cy)), int(round(cx))]
+    x, y = A._inside_point(m, cx, cy)
+    assert m[y, x] and 4 <= min(x - 5, 14 - x, y - 5, 54 - y) or (m[y, x] and 45 <= y <= 54)
+    img = np.where(m, 200.0, 40.0)
+    big = np.full((200, 200), 40.0)
+    big[70:130, 70:130] = img
+    r = A.particles(big, 0.1, min_diameter_um=1.0)
+    q = r["particles"][0]
+    assert big[int(q["spot_y_px"]), int(q["spot_x_px"])] > 100

@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.25 | 4 | Particle spectra at the point deepest inside each particle; max_spots filled from the particles inside the live frame |
 | 2026.12.02.24 | 4 | Particle labelling in one pass (minutes before on a dense powder); short spectra not re-read for long; STOP's record in the status; faster grids |
 | 2026.12.02.23 | 4 | Spectra read only once their live time is in; STOP watched on its own and its timing recorded; a busy detector refused before the question; La2 and crowded lines in the calibration; W M not taken for Sr, W Mz not for Se |
 | 2026.12.02.22 | 4 | Energy calibration with every resolved line of a family; PyPhenom's line names for the line table |

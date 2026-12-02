@@ -552,7 +552,8 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
         t = level + 0.5 * (t_o - level)
     else:
         t = lo + float(threshold) * (hi - lo)
-    mask = _fill_holes(s > t)
+    raw = s > t
+    mask = _fill_holes(raw)
     lab, n = label(mask)
     regs = regions(lab, n)
     h, w = a.shape
@@ -575,6 +576,17 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
                     "dy_um": round((r["cy"] - (h - 1) / 2) * pixel_um, 3), "label": r["label"]})
     out.sort(key=lambda p: -p["diameter_um"])
     kept = out[:max_particles]
+    byl = {r["label"]: r for r in regs}
+    for p in kept:
+        # where a spot spectrum should go: the point deepest inside the particle's own bright material, not the
+        # centroid, which for an irregular cluster can fall on the substrate between its crystals (L5 at the XL,
+        # 2026-12-02: a W cluster of aspect 1.8 gave C and O only at its centroid)
+        x0, y0, x1, y1 = byl[p["label"]]["bbox"]
+        m = raw[y0:y1 + 1, x0:x1 + 1] & (lab[y0:y1 + 1, x0:x1 + 1] == p["label"])
+        ix, iy = _inside_point(m, p["x_px"] - x0, p["y_px"] - y0)
+        p["spot_x_px"], p["spot_y_px"] = float(ix + x0), float(iy + y0)
+        p["spot_dx_um"] = round((ix + x0 - (w - 1) / 2) * pixel_um, 3)
+        p["spot_dy_um"] = round((iy + y0 - (h - 1) / 2) * pixel_um, 3)
     ds = np.array([p["diameter_um"] for p in kept]) if kept else np.array([])
     stats = ({"count": len(kept), "mean_um": round(float(ds.mean()), 3), "median_um": round(float(np.median(ds)), 3),
               "d10_um": round(float(np.percentile(ds, 10)), 3), "d90_um": round(float(np.percentile(ds, 90)), 3),
@@ -583,6 +595,28 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
              if kept else {"count": 0})
     return {"particles": kept, "stats": stats, "threshold": round(t, 4), "found": n, "edge_dropped": edge,
             "small_dropped": small, "more_than_max": max(0, len(out) - max_particles), "labels": lab}
+
+
+def _inside_point(m: np.ndarray, cx: float, cy: float) -> tuple[int, int]:
+    """The pixel of mask m furthest from its edge (4-neighbour erosion; of the deepest, the one nearest (cx, cy)).
+    The centroid when m is empty."""
+    if not m.any():
+        return int(round(cx)), int(round(cy))
+    cur = m.copy()
+    last = cur
+    while cur.any():
+        last = cur
+        e = cur.copy()
+        e[1:, :] &= cur[:-1, :]
+        e[:-1, :] &= cur[1:, :]
+        e[:, 1:] &= cur[:, :-1]
+        e[:, :-1] &= cur[:, 1:]
+        e[0, :] = e[-1, :] = False
+        e[:, 0] = e[:, -1] = False
+        cur = e
+    ys, xs = np.nonzero(last)
+    k = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
+    return int(xs[k]), int(ys[k])
 
 
 def outline(img, lab: np.ndarray, keep: set) -> np.ndarray:
