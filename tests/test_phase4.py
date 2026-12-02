@@ -301,3 +301,32 @@ def test_a_beam_that_does_not_park_is_refused():
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
     s = res["studies"]["pt"]
     assert not s["ok"] and "the beam is not parked: the scan mode reads Imaging" in s["error"]
+
+
+def test_the_live_view_says_whether_the_beam_is_parked():
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
+    b = res["studies"]["pt"]["spectra"][0]["beam"]
+    assert b["live_view"]["parked"] is True and b["after"]["scan_mode"] == "Spot" and "warning" not in b
+
+
+def test_a_yes_read_while_still_being_written_is_not_a_no(monkeypatch):
+    # L2 at the XL: answer.json read empty for a moment (Windows) ended the request as 'answered No (None)'
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    real = store.read_json
+    calls = {"n": 0}
+
+    def flaky(p):
+        if str(p).endswith("answer.json"):
+            calls["n"] += 1
+            if calls["n"] <= 3:
+                return {}
+        return real(p)
+    monkeypatch.setattr(store, "read_json", flaky)
+    f, t, r = _run({"pt": {**IMG, "kind": "image"}})
+    end = time.time() + 10
+    while real(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    api.confirm(f.name, "yes")
+    t.join(30)
+    res = real(f / "results.json")
+    assert calls["n"] > 3 and res["confirmations"][-1]["answer"] == "yes" and res["studies"]["pt"]["ok"]

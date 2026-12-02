@@ -42,7 +42,7 @@ PPI_ALLOWED = {
     "GetExclusiveAccessStatus": 0, "Spectrometer": 0, "GetStatus": 0, "GetInstrumentHealth": 0,
     "GetActivatedFeatures": 0, "GetPropertyNames": 0, "GetPropertyDouble": 0, "GetPropertyInt": 0,
     "GetPropertyBool": 0, "GetPropertyString": 0, "GetSemViewingMode": 0, "SemGetBlankBeamState": 0,
-    "IsAcquiringSpectrum": 0, "Connected": 0, "RequiresLogin": 0, "GetCurrentUser": 0,
+    "IsAcquiringSpectrum": 0, "Connected": 0, "RequiresLogin": 0, "GetCurrentUser": 0, "SemGetLiveImageCopy": 0,
     # tier 1: imaging and EDS (phase 2 and 4)
     "GetExclusiveAccess": 1, "ReleaseExclusiveAccess": 1, "SetHFW": 1, "SetSemWD": 1, "SemAutoFocus": 1,
     "SemAbortAutoFocus": 1, "SemAutoContrastBrightness": 1, "SemAutoStigmate": 1, "SemAbortAutoStigmate": 1,
@@ -79,6 +79,21 @@ LICENSE_FEATURES = ("Spectroscopy", "Stitching", "ParticleMetric", "RoughnessRec
                     "LiveVideo", "FastSpectrum", "EdsMap", "ResolutionMeasurement")
 HEALTH_FLAGS = ("DoorOpen", "ElectronicsOK", "ImageEngineOK", "NavCamOK", "OpticsOK", "SampleOK", "SourceOK",
                 "StageOK", "SystemOK", "VacuumOK")
+
+
+def structure(img) -> dict:
+    """The spread of an image's 16 x 16 px block means over their mean (noise averages out in the blocks)."""
+    import numpy as np
+    a = np.asarray(img, dtype=float)
+    if a.ndim == 3:
+        a = a.mean(axis=2)
+    h, w = (a.shape[0] // 16) * 16, (a.shape[1] // 16) * 16
+    if h == 0 or w == 0:
+        return {"structure": None, "mean": float(a.mean()) if a.size else None, "size_px": list(a.shape[::-1])}
+    b = a[:h, :w].reshape(h // 16, 16, w // 16, 16).mean(axis=(1, 3))
+    m = float(b.mean())
+    return {"structure": round(float(b.std()) / m, 4) if m > 0 else None, "mean": round(m, 2),
+            "size_px": [int(a.shape[1]), int(a.shape[0])]}
 
 
 class AdapterError(RuntimeError):
@@ -317,6 +332,11 @@ class Adapter:
     def line_energy(self, element: str, line: str) -> float | None:
         """PyPhenom's energy (eV) of a line (free: Spectroscopy.LineEnergy), or None."""
         return None
+    def live_view_structure(self) -> dict:
+        """What the live view shows now (a copy of its image): {structure, mean, size_px}. structure: the spread of
+        its 16 x 16 px block means over their mean; a parked beam shows one point everywhere (near 0), a scan the
+        sample (L2: spot spectra alike on W and carbon)."""
+        raise NotImplementedError
 
     def status(self) -> dict:
         """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status."""
@@ -733,6 +753,11 @@ class PhenomAdapter(Adapter):
                 "ev_per_ch": float(sp.dispersion), "live_s": float(md.liveTime), "real_s": float(md.realTime),
                 "kv": abs(float(md.highTension)) / 1000.0, "mn_fwhm_ev": _num(getattr(md, "resolution", None)),
                 "meta": meta}
+
+    def live_view_structure(self):
+        import numpy as np
+        a = self._p.SemGetLiveImageCopy()
+        return structure(np.asarray(a.image, dtype=float))
 
     def line_energy(self, element, line):
         try:

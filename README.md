@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.14 | 4 | EDS spots: the live view's structure tells whether the beam is parked; a Yes read while Windows held the file is no longer a No |
 | 2026.12.02.13 | 4 | EDS spots: the beam's parking read back and required, 0.5 s settle (L2: spots alike on W and on carbon) |
 | 2026.12.02.12 | 4 | EDS: a residual on a known element's line is not another element (W M-zeta as Se) |
 | 2026.12.02.11 | 4 | the version in step with the tags again (.10 carried `__version__` .9); no change to phnt |

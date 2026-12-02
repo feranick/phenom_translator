@@ -143,3 +143,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-02, 2026.12.02.10-.11: .10 added the workflow's marker check (Nicola) with `__version__` still .9; .11 sets the version again.
 - 2026-12-02, 2026.12.02.12: L0 again: the peaks right; Se still listed from W M-zeta's residual: residuals on known lines are not new elements.
 - 2026-12-02, 2026.12.02.13: L2 failed: spot spectra alike on W and carbon (the beam not parked, or not yet). The parking read back and required, 0.5 s settle; each spot records the readback. The November spot tests had only checked the readback and the counts, not the composition.
+- 2026-12-02, 2026.12.02.14: L2 again: the scan mode reads Spot, the spectra still the field's. The live view's structure as the test of a parked beam; a Yes read while the file was held no longer counts as No.

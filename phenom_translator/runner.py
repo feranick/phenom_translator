@@ -471,6 +471,22 @@ class Run:
                 raise Stop(f"{why} while waiting for the confirmation")
             if ans.exists():
                 d = store.read_json(ans)
+                if str(d.get("answer", "")).lower() not in ("yes", "no", "y", "n", "true", "false", "1", "0"):
+                    # not readable yet (Windows: the writer or a scanner has it open for a moment; read_json then
+                    # gives {}): read again, never taken as a No (L2, 2026-12-02: a Yes from the chat ended the
+                    # request as 'the operator answered No (None)')
+                    bad = getattr(self, "_unreadable_since", None) or time.time()
+                    self._unreadable_since = bad
+                    if time.time() - bad > 10.0:
+                        self.log(f"answer.json unreadable for 10 s: {d!r}; set aside")
+                        try:
+                            ans.replace(ans.with_name("answer.unreadable.json"))
+                        except OSError:
+                            pass
+                        self._unreadable_since = None
+                    time.sleep(0.2)
+                    continue
+                self._unreadable_since = None
                 try:
                     ans.unlink()
                 except OSError:
@@ -1387,12 +1403,25 @@ class Run:
             sem = None
         beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
                 "size_px": seen.get("size_px"), "sem_mode": sem, "waited_s": round(time.time() - t0, 2)}
+        beam["live_view"] = self._live_view()
         if seen.get("outside"):
             raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame")
         if seen.get("scan_mode") != "Spot":
             raise RuntimeError(f"the beam is not parked: the scan mode reads {seen.get('scan_mode')} after "
                                f"{beam['waited_s']} s (asked: Spot at [{x}, {y}])")
         return beam
+
+    PARKED_MAX = 0.03       # the live view's structure under a parked beam (one point everywhere): at most this
+
+    def _live_view(self) -> dict | None:
+        """The live view's structure now, with a verdict: parked (near uniform) or scanning (the sample shows)."""
+        try:
+            v = self.a.live_view_structure()
+        except Exception as e:  # noqa: BLE001 - a diagnostic: its failure must not stop the study
+            return {"error": f"{type(e).__name__}: {e}"}
+        st = v.get("structure")
+        v["parked"] = None if st is None else bool(st <= self.PARKED_MAX)
+        return v
 
     def _eds_view(self):
         """The live view as found, kept once (put back at the end: the scan mode, its centre and size)."""
@@ -1523,6 +1552,13 @@ class Run:
                 for n, (x, y) in enumerate(spots, 1):
                     beam = self._park(x, y, acq["size_px"])
                     sp = self.eds_count(e["live_s"], e["repeats"])
+                    beam["after"] = {"scan_mode": self.a.viewing_mode().get("scan_mode"), "live_view": self._live_view()}
+                    if (beam.get("live_view") or {}).get("parked") is False or \
+                            (beam["after"].get("live_view") or {}).get("parked") is False:
+                        beam["warning"] = ("the live view still shows the sample (structure "
+                                           f"{(beam.get('live_view') or {}).get('structure')}): the beam may not "
+                                           "have been parked; this spectrum may be the field's")
+                        self.log(f"{name} spot {n}: {beam['warning']}")
                     tag = f"{name}_s{n:02d}"
                     o = self._spectrum_out(tag, sp, kv, e, f"{name} spot {n} [{x:+.3f}, {y:+.3f}] {kv:g} kV",
                                            {"spot": [x, y]})
