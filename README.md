@@ -204,6 +204,8 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.20 | 4 | The version in step with the tags (the .19 tag read .18); as .19 |
+| 2026.12.02.19 | 4 | Spot plot titles show their brackets; each spectrum's real time in the results |
 | 2026.12.02.18 | 4 | Fix: EDS spots park the beam as the Phenom UI does (scale 0, 128 x 128, 1 frame); the scan put back as it was |
 | 2026.12.02.17 | 4 | EDS: `eds.method` (phenom, sync, detector) to compare at the XL why spots give the field's spectrum |
 | 2026.12.02.16 | 4 | fix: EDS spots could hang the runner (the live-image check removed); the beam unparked after each spot; spots validated against the live frame |
