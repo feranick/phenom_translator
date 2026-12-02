@@ -416,6 +416,13 @@ class Run:
                 known = (store.read(self.MEMORY).get(self._holder_id()) or {}).get("wd_m")
                 tail.append(f"under the SEM the WD is set to {known * 1e3:.2f} mm (last in focus on this holder)"
                             if known else "under the SEM phnt searches for focus (small fast images, ~40 s)")
+                from . import plan
+                narrow = [n for n in names if "focus" not in self.studies[n] and
+                          self.studies[n].get("kind") in self.PREPARED and
+                          plan.hfw_um(self.studies[n].get("acquire") or {}, self.prof) < self.COARSE_WD_UM]
+                if narrow:
+                    tail.append("then the Phenom's autofocus for " + ", ".join(narrow) +
+                                f" (a field under {self.COARSE_WD_UM:.0f} µm)")
         seds = [n for n in names if ((self.studies[n].get("setup") or {}).get("detector") in ("Sed", "Mix"))]
         if seds:
             try:
@@ -603,6 +610,7 @@ class Run:
                 # PyPhenom does not set the WD as the UI does. So: the WD last seen in focus for this holder, or a
                 # focus search; then the signal check
                 self.results.setdefault("sem_focus", []).append(self.sem_focus_after_switch())
+                self._wd_coarse = True      # good to ~0.1 mm: enough over 200 µm, not for a narrower field
                 self.results.setdefault("signal_wait", []).append(self.wait_signal())
         finally:
             if held:
@@ -870,6 +878,7 @@ class Run:
         mode = f.get("mode", "auto")
         if mode == "none":
             return {"mode": "none"}
+        self._wd_coarse = False
         self.changed.add("wd_m")
         t0 = time.time()
         if mode == "fixed_wd":
@@ -961,13 +970,7 @@ class Run:
         return res, round(time.time() - t0, 2)
 
     def run_image(self, name: str, s: dict) -> dict:
-        self.need_device("Sem")
-        set_ = self.setup(s)
-        acq = self._field(s, set_)
-        self.sed_for(acq["detector"])
-        cb = self.cb_for(acq["detector"], s)
-        if cb:
-            set_["auto_contrast"] = cb
+        set_, acq = self._prepare(s)
         f = s.get("focus") if "focus" in s else None
         pts = s.get("points") or []
         if not pts:
@@ -1031,7 +1034,17 @@ class Run:
         cb = self.cb_for(acq["detector"], s)
         if cb:
             set_["auto_contrast"] = cb
+        # K2 (2026-12-02): after a switch the WD (remembered, or searched over wide fields) is good to ~0.1 mm: a
+        # field narrower than COARSE_WD_UM came out soft. A study with no focus block of its own gets the Phenom's
+        # autofocus once there (the question says so)
+        if "focus" not in s and getattr(self, "_wd_coarse", False) and \
+                self.a.hfw()["hfw_m"] * 1e6 < self.COARSE_WD_UM:
+            set_["focus"] = {"why": f"field under {self.COARSE_WD_UM:.0f} µm after the switch",
+                             **self.focus({"mode": "auto"}, s)}
         return set_, acq
+
+    COARSE_WD_UM = 200.0
+    PREPARED = ("image", "montage", "series", "calibration", "particles", "eds_point", "eds_grid")
 
     def _field_um(self, acq: dict) -> tuple[float, float]:
         fw = self.a.hfw()["hfw_m"] * 1e6
@@ -1152,10 +1165,12 @@ class Run:
                     first = g
                     rec["drift_um"] = [0.0, 0.0]
                 else:
-                    pc = analysis.phase_corr(first, g)
+                    # noisy, soft frames at high magnification: binned and low-passed (K2: phase_corr failed)
+                    pc = analysis.drift_shift(first, g)
                     # the image content moved by (dx, dy) px: the sample drifted the other way in the view
                     rec["drift_um"] = [round(-pc["dx"] * px, 4), round(pc["dy"] * px, 4)]
                     rec["match"] = round(pc["strength"], 1)
+                    rec["spread_um"] = round(pc["spread_px"] * px, 4)
             rec["files"] = self._save(sn, res, {"setup": set_, "acquire": acq, **rec})
             shots.append(rec)
             self.state(point=k + 1, points=count)

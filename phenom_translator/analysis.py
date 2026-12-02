@@ -56,6 +56,80 @@ def phase_corr(a, b) -> dict:
     return {"dx": float(dx), "dy": float(dy), "strength": strength}
 
 
+def _bin(a, f):
+    h, w = a.shape
+    hh, ww = h // f, w // f
+    return a[:hh * f, :ww * f].reshape(hh, f, ww, f).mean(axis=(1, 3))
+
+
+def _corr_surface(a, b, p, sigma):
+    """The cross-correlation of a and b with each frequency's magnitude raised to (1 - p) (p = 1: phase
+    correlation, 0: plain correlation) and a Gaussian blur of sigma pixels."""
+    hh, ww = a.shape
+    win = _window(hh, ww)
+    A = np.fft.fft2((a - a.mean()) * win)
+    B = np.fft.fft2((b - b.mean()) * win)
+    R = B * np.conj(A)
+    R /= (np.abs(R) + 1e-12) ** p
+    fy = np.fft.fftfreq(hh)[:, None]
+    fx = np.fft.fftfreq(ww)[None, :]
+    R *= np.exp(-2 * (math.pi * sigma) ** 2 * (fx ** 2 + fy ** 2))
+    return np.real(np.fft.ifft2(R))
+
+
+def _peak(r, iy, ix, half=2):
+    """Sub-pixel position of the peak at (iy, ix): the centroid of the (2 half + 1)^2 neighbourhood above its
+    minimum; and the peak's curvature along y and x (negative for a peak)."""
+    hh, ww = r.shape
+    ys = (np.arange(-half, half + 1) + iy) % hh
+    xs = (np.arange(-half, half + 1) + ix) % ww
+    m = r[np.ix_(ys, xs)]
+    m = m - m.min()
+    k = np.arange(-half, half + 1)
+    oy = float((m.sum(axis=1) * k).sum() / m.sum()) if m.sum() > 0 else 0.0
+    ox = float((m.sum(axis=0) * k).sum() / m.sum()) if m.sum() > 0 else 0.0
+    c = r[iy, ix]
+    cy = r[(iy - 1) % hh, ix] - 2 * c + r[(iy + 1) % hh, ix]
+    cx = r[iy, (ix - 1) % ww] - 2 * c + r[iy, (ix + 1) % ww]
+    return iy + oy, ix + ox, float(cy), float(cx)
+
+
+def drift_shift(a, b, max_px: int = 256) -> dict:
+    """The shift that moves image a onto image b (as phase_corr), for noisy and soft images: a series at high
+    magnification (K2, 2026-12-02: phase_corr gave matches ~7 and drifts of several µm between nearly identical,
+    slightly defocused frames: equal weight on every frequency lets the noise bury the sample). Both are binned to
+    at most max_px on the long side; the correlation weights each frequency by the square root of its magnitude and
+    is blurred 4 binned pixels (found over the whole field), then refined with a 1.5 pixel blur within 3 pixels of
+    that. Returns {dx, dy, strength, bin}: shifts in the original pixels; strength: the peak's height over the
+    surface away from it (unrelated images ~4-11; a match higher)."""
+    a, b = gray(a), gray(b)
+    f = max(1, int(math.ceil(max(a.shape) / max_px)))
+    a, b = _bin(a, f), _bin(b, f)
+    hh, ww = a.shape
+    r = _corr_surface(a, b, 0.5, 4.0)
+    iy, ix = np.unravel_index(int(np.argmax(r)), r.shape)
+    yy, xx = np.mgrid[:hh, :ww]
+    ddy = np.minimum(np.abs(yy - iy), hh - np.abs(yy - iy))
+    ddx = np.minimum(np.abs(xx - ix), ww - np.abs(xx - ix))
+    away = r[(ddy ** 2 + ddx ** 2) > 16 ** 2]
+    strength = float((r[iy, ix] - away.mean()) / (away.std() + 1e-12))
+    dy, dx, _, _ = _peak(r, iy, ix)
+    rf = _corr_surface(a, b, 0.5, 1.5)
+    near = (ddy <= 3) & (ddx <= 3)
+    jy, jx = np.unravel_index(int(np.argmax(np.where(near, rf, -np.inf))), rf.shape)
+    fy_, fx_, cy, cx = _peak(rf, jy, jx)
+    spread = math.hypot(fy_ - dy, fx_ - dx)
+    if cy < 0 and cx < 0 and spread < 1.0:
+        dy, dx = fy_, fx_                          # the finer surface agrees: its sharper peak
+    if dy > hh / 2:
+        dy -= hh
+    if dx > ww / 2:
+        dx -= ww
+    # how far the two surfaces' peaks are apart: a rough uncertainty (in original pixels)
+    return {"dx": float(dx * f), "dy": float(dy * f), "strength": round(strength, 2), "bin": f,
+            "spread_px": round(spread * f, 2)}
+
+
 # ------------------------------------------------------------------------------------------------------ stitching
 
 def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.0,

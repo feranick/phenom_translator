@@ -268,3 +268,72 @@ def test_a_false_match_is_rejected_and_a_tilted_shading_flattened():
     for (i, j), t in truth.items():
         p = res["positions"][f"{i},{j}"]
         assert math.dist((p[0] - p0[0], p[1] - p0[1]), (t[0] - t0[0], t[1] - t0[1])) < 4.0
+
+
+def _soft_scene(n, shift, rng):
+    """K2's frames (2026-12-02): soft blobs and a dark groove under heavy noise, the content moved by shift px."""
+    yy, xx = np.mgrid[:n, :n].astype(float)
+    xx, yy = xx - shift[0], yy - shift[1]
+    img = np.full((n, n), 0.75)
+    r2 = np.random.default_rng(7)
+    for _ in range(14):
+        cx, cy, sg, a = r2.uniform(0, n), r2.uniform(0, n * 0.7), r2.uniform(15, 40), r2.uniform(-0.12, 0.08)
+        img += a * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sg * sg))
+    img -= 0.6 * np.exp(-((yy - 0.79 * n) ** 2) / (2 * (0.04 * n) ** 2))
+    return np.clip(img + rng.normal(0, 0.12, img.shape), 0, 1) * 255
+
+
+def test_drift_is_measured_on_noisy_soft_frames():
+    # phase_corr is lost there (K2: tens of px off, strength ~7); drift_shift finds the shift to a few pixels (the
+    # frames hold little but soft blobs: 0.1-0.2 µm at a 50 µm field)
+    rng = np.random.default_rng(10)
+    a = _soft_scene(1024, (0, 0), rng)
+    errs = []
+    for d in [(0, 0), (3.4, -1.7), (-12.2, 6.6), (25.5, 30.25), (5, 0)]:
+        q = analysis.drift_shift(a, _soft_scene(1024, d, rng))
+        errs.append(math.hypot(q["dx"] - d[0], q["dy"] - d[1]))
+    assert np.median(errs) < 3.5 and max(errs) < 6.0, errs
+    bad = analysis.phase_corr(a, _soft_scene(1024, (25.5, 30.25), rng))
+    assert math.hypot(bad["dx"] - 25.5, bad["dy"] - 30.25) > 10          # why drift_shift exists
+
+
+def test_drift_on_sharp_frames_to_a_pixel():
+    hfw, W = 50e-6, 1024
+    px = hfw / W
+    a = fake.sem_image(W, W, hfw, 1e-4, 2e-4, 0.0063, 0.0063, 2)
+    for d in [(3.4, -1.7), (-12.2, 6.6)]:
+        b = fake.sem_image(W, W, hfw, 1e-4 - d[0] * px, 2e-4 + d[1] * px, 0.0063, 0.0063, 2)
+        q = analysis.drift_shift(a, b)
+        assert math.hypot(q["dx"] - d[0], q["dy"] - d[1]) < 1.0 and q["strength"] > 20
+
+
+def test_a_narrow_field_after_a_switch_gets_one_autofocus(monkeypatch):
+    # K2: the WD from memory is good to ~0.1 mm; at 50 µm the images came out soft
+    import time
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    fake.set_state(operational_mode="LiveNavCam")
+    narrow = {"kind": "series", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 50},
+              "series": {"count": 2}}
+    wide = {"kind": "series", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 300},
+            "series": {"count": 2}}
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {"1_n": narrow, "2_w": wide}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "then the Phenom's autofocus for 1_n (a field under 200 µm)" in q and "2_w" not in q.split("autofocus")[1]
+    api.confirm(f.name, "yes")
+    t.join(60)
+    res = store.read_json(f / "results.json")
+    assert res["studies"]["1_n"]["setup"]["focus"]["mode"] == "auto"
+    assert "focus" not in res["studies"]["2_w"]["setup"]           # once: the WD is now right for the rest
+
+
+def test_a_narrow_field_without_a_switch_is_left_as_the_operator_focused():
+    res, f = _done({"s": {"kind": "series", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 50},
+                          "series": {"count": 2}}})
+    assert "focus" not in res["studies"]["s"]["setup"]
