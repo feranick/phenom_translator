@@ -58,6 +58,7 @@ DEFAULT_STATE = {
     "acq_time_s": 0.02, "sample_wd_m": 0.0063, "sample_tilt": [0.0, 0.0],
     "stage_s_per_mm": 0.002, "switch_s": 0.02, "stage_error_m": 5e-7, "moves": 0,
     "contrast": 0.5, "brightness": 0.5, "auto_contrast_runs": 0,
+    "signal_after_switch_s": 0.0, "signal_at": 0.0,
     "features": ["XL 100 x 100 mm stage"],
     "properties": {
         "HighTension.AllMaterials": -5300.0, "HighTension.HighResolution": -10000.0, "HighTension.Analysis": -15000.0,
@@ -234,9 +235,12 @@ class FakeAdapter(Adapter):
         det = acq.get("detector", "All")
         if det in ("Sed", "Mix") and s["sed"].get("state") != "Enabled":
             raise AdapterError(f"the SED is {s['sed'].get('state')}: enable it first")
-        img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
-                        s["stage"]["y_m"], s["wd_m"], sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]), frames,
-                        det, bool(acq.get("hdr")))
+        if time.time() < float(s.get("signal_at", 0.0)):
+            img = np.random.default_rng().normal(0.5, 0.15, (int(h), int(w)))       # noise only: no signal yet
+        else:
+            img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
+                            s["stage"]["y_m"], s["wd_m"], sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]),
+                            frames, det, bool(acq.get("hdr")))
         px = s["hfw_m"] * float(acq.get("scan_scale", 1.0)) / int(w)
         meta = {"pixel_m": [px, px], "stage_m": [s["stage"]["x_m"], s["stage"]["y_m"]],
                 "high_tension_v": s["high_tension_v"], "kv": abs(s["high_tension_v"]) / 1000.0, "wd_m": s["wd_m"],
@@ -309,6 +313,11 @@ class FakeAdapter(Adapter):
         set_state(operational_mode="SelectingSem" if device == "Sem" else "SelectingNavCam")
         time.sleep(float(self.s.get("switch_s", 0.02)))
         set_state(operational_mode="LiveSem" if device == "Sem" else "LiveNavCam")
+        if device == "Sem":   # the XL (J5, 2026-12-01): no image signal for a while after the sample arrives, and
+            # none at all while someone holds exclusive access (the UI cannot start the live scan)
+            held = (self.s.get("exclusive") or {}).get("held")
+            set_state(signal_at=float("inf") if held else
+                      time.time() + float(self.s.get("signal_after_switch_s", 0.0)))
         return self.operational_mode()
 
     def autofocus(self, algorithm="Auto"):

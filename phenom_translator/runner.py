@@ -204,6 +204,7 @@ class Run:
         self._cb_detector = None     # the detector the contrast and brightness are set for
         self._view_changed = False   # the sample went under the SEM, or the SED came on: contrast to be set again
         self._partial = None         # a points study's finished points, kept if it is stopped
+        self._exclusive = False      # PyPhenom's exclusive access held
 
     # ---- state -------------------------------------------------------------------------------------------------
     def state(self, **kw):
@@ -439,7 +440,8 @@ class Run:
         f = self.found
         if "device" in self.changed and f.get("device"):
             try:
-                done["device"] = self.a.select_device(f["device"])
+                done["device"] = self.switch(f["device"]) if not self.stop.is_set() else \
+                    self._switch_stopped(f["device"])
             except Exception as e:  # noqa: BLE001
                 errors["device"] = f"{type(e).__name__}: {e}"
         if "stage" in self.changed and self.home:
@@ -507,16 +509,94 @@ class Run:
         self.log(f"selecting the {device}")
         self.allowed_modes = ()                   # the mode passes through Selecting... meanwhile
         self.changed.add("device")
-        got = self.a.select_device(device)
-        self.check()
+        got = self.switch(device)
         if got not in modes:
             raise RuntimeError(f"selecting the {device} left the instrument in {got}")
         self.allowed_modes = modes
-        if device == "Sem":
-            # J5 (2026-12-01): the first image after the switch came out white: the detector's contrast and
-            # brightness are set again (cb_for) after a moment for the image to settle
-            self._view_changed = True
+        self._view_changed = device == "Sem" or self._view_changed
+
+    def switch(self, device: str) -> str:
+        """The sample under `device`, the way the Phenom UI does it. With exclusive access held, the UI cannot start
+        the live SEM scan after the switch ("SetSEMViewingMode: Access denied, system in use by phnt", J5
+        2026-12-01), and the SEM then shows no signal (a white image, or noise after the automatic contrast). So
+        exclusive access is let go for the switch, and taken again once the instrument is under the device and,
+        for the SEM, a test frame shows the sample (wait_signal). The watchdog still watches meanwhile."""
+        held = self._exclusive
+        if held:
+            self.a.exclusive_release()
+            self._exclusive = False
+            self.log(f"exclusive access let go for the switch to the {device}")
+        try:
+            got = self.a.select_device(device)
+            self.check()
+            if device == "Sem":
+                self.results.setdefault("signal_wait", []).append(self.wait_signal())
+        finally:
+            if held:
+                self.a.exclusive_get(f"phnt: {self.id}")
+                self._exclusive = True
+                self.log("exclusive access taken again")
+        return got
+
+    def wait_signal(self, timeout_s: float = 60.0, hfw_um: float = 500.0) -> dict:
+        """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
+        neighbouring pixels correlate in an image of something, not in noise. A saturated frame gets the automatic
+        contrast once. The field is put back after. No detail within timeout_s: a warning, and the study goes on."""
+        import numpy as np
+        t0, checks, corr, cb_done, beam = time.time(), 0, None, False, None
+        hfw0 = self.a.hfw()["hfw_m"]
+        lo, hi = self.a.hfw().get("range_m") or (0, hfw_um * 1e-6)
+        self.changed.add("hfw_m")
+        self.a.set_hfw(min(hi, max(lo, hfw_um * 1e-6)))
+        try:
+            return self._wait_signal(t0, timeout_s)
+        finally:
+            self.a.set_hfw(hfw0)
+
+    def _wait_signal(self, t0, timeout_s) -> dict:
+        import numpy as np
+        checks, corr, cb_done, beam = 0, None, False, None
+        while True:
+            self.check()
+            try:
+                beam = self.a.beam_blank()
+            except Exception:  # noqa: BLE001
+                pass
+            img = self.a.acquire_sem({"size_px": [256, 256], "frames": 2}).get("array")
+            checks += 1
+            if img is None:
+                return {"s": round(time.time() - t0, 1), "checks": checks, "note": "pixels not readable: not checked"}
+            a = np.asarray(img, dtype=float)
+            if a.ndim == 3:
+                a = a.mean(axis=-1)
+            if a.std() < 1e-6:
+                if not cb_done:
+                    self.changed.add("cb")
+                    self.a.auto_contrast()
+                    cb_done = True
+            else:
+                x, y = a[:, :-1].ravel(), a[:, 1:].ravel()
+                corr = float(np.corrcoef(x, y)[0, 1])
+                if corr > 0.3:
+                    return {"s": round(time.time() - t0, 1), "checks": checks, "corr": round(corr, 3), "beam": beam}
+            if time.time() - t0 > timeout_s:
+                return {"s": round(time.time() - t0, 1), "checks": checks, "corr": corr, "beam": beam,
+                        "warning": f"no detail in a 500 µm field {timeout_s:.0f} s after the sample went under the "
+                                   "SEM: a featureless sample, or no signal (check the images)"}
             time.sleep(1.0)
+
+    def _switch_stopped(self, device: str) -> str:
+        """The switch back after a STOP: no test frames (check() would raise); exclusive access let go as above."""
+        held = self._exclusive
+        if held:
+            self.a.exclusive_release()
+            self._exclusive = False
+        try:
+            return self.a.select_device(device)
+        finally:
+            if held:
+                self.a.exclusive_get(f"phnt: {self.id}")
+                self._exclusive = True
 
     def goto(self, x_um: float, y_um: float) -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
@@ -780,6 +860,7 @@ class Run:
             if exclusive_wanted():
                 self.a.exclusive_get(f"phnt: {self.id}")
                 exclusive = True
+                self._exclusive = True
             self.found = self.a.as_found()
             self.results["as_found"] = self.found
             self.home = list(self.found.get("stage_m") or [0.0, 0.0])
@@ -832,7 +913,7 @@ class Run:
                     self.restore()
                 except Exception as e:  # noqa: BLE001
                     self.results["restore_errors"] = {"all": f"{type(e).__name__}: {e}"}
-                if exclusive:
+                if self._exclusive:
                     try:
                         self.a.exclusive_release()
                     except Exception as e:  # noqa: BLE001

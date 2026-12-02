@@ -224,3 +224,35 @@ def test_a_points_study_stopped_part_way_keeps_its_points_and_what_the_stop_met(
     assert res["state"] == "stopped" and p["stopped"] and 2 <= p["points_done"] < 8 and p["of"] == 8
     assert len(p["files"]["png"]) == p["points_done"]
     assert res["stopped_during"] == "a stage move" and res["stop_calls"]["stage stop"] == "returned"
+
+
+def test_after_the_switch_it_waits_for_the_image_signal_before_the_contrast():
+    # J5 again (.20, 2026-12-01): no signal right after the switch; the automatic contrast on noise gave noise
+    fake.set_state(operational_mode="LiveNavCam", signal_after_switch_s=1.5, hfw_m=2e-5)
+    f, t, r = _run({"img": {**IMG, "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 300}}})
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    w = res["signal_wait"][0]
+    assert res["studies"]["img"]["ok"] and w["s"] >= 1.3 and w["checks"] >= 2 and w["corr"] > 0.3
+    assert fake.state()["hfw_m"] == pytest.approx(2e-5)                  # the field put back
+
+
+def test_no_detail_after_the_switch_is_a_warning_not_a_failure(monkeypatch):
+    import functools
+    monkeypatch.setattr(runner.Run, "wait_signal", functools.partialmethod(runner.Run.wait_signal, timeout_s=1.0))
+    fake.set_state(operational_mode="LiveNavCam", signal_after_switch_s=1000.0)
+    res, _ = _done({"img": dict(IMG)})
+    assert res["studies"]["img"]["ok"] and "warning" in res["signal_wait"][0]
+
+
+def test_exclusive_access_is_let_go_for_the_switch_and_taken_again(capsys):
+    # J5 (.20, 2026-12-01): "SetSEMViewingMode: Access denied, system in use by phnt": the UI could not start the
+    # live scan after the switch while phnt held exclusive access, so the SEM had no signal
+    fake.set_state(operational_mode="LiveNavCam", sed={"present": True, "state": "Disabled"})
+    f, t, r = _run({"img": dict(IMG)})
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    assert res["studies"]["img"]["ok"] and "warning" not in res["signal_wait"][0]
+    assert res["exclusive"] and not fake.state()["exclusive"]["held"]          # released at the end
+    log = capsys.readouterr().out
+    assert "exclusive access let go for the switch to the Sem" in log and "exclusive access taken again" in log
