@@ -128,7 +128,8 @@ def propose(discovery: dict) -> dict:
     if (st := d.get("stroke")) and st.get("x_m"):
         r["stage_x_mm"] = [round(x * 1e3, 3) for x in st["x_m"]]
         r["stage_y_mm"] = [round(x * 1e3, 3) for x in st["y_m"]]
-    if (vm := d.get("viewing_mode")) and vm.get("size_px"):
+    if (vm := d.get("viewing_mode")) and vm.get("size_px") and vm.get("scan_mode") == "Imaging":
+        # not a spot's 128 x 128 (the UI's or phnt's)
         r["live_view_px"] = list(vm["size_px"])
     if d.get("licenses"):
         p["licenses"].update(d["licenses"])

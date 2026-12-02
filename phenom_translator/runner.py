@@ -1400,6 +1400,14 @@ class Run:
         Spot (waited for up to 3 s), then EDS_SETTLE_S more. L2 at the XL (2026-12-02): spot spectra on a crystal
         and on bare carbon came out alike, as if the field were still scanned; the readback says what happened."""
         t0 = time.time()
+        frame = size_px
+        if not frame:                       # the live view's frame, as the spots were placed in it
+            try:
+                now = self.a.viewing_mode()
+            except Exception:  # noqa: BLE001 - the profile's then
+                now = {}
+            frame = now.get("size_px") if now.get("scan_mode") == "Imaging" else None
+            frame = frame or self.prof["ranges"].get("live_view_px") or [960, 540]
         seen = self.a.eds_spot([x, y], size_px)
         while seen.get("scan_mode") != "Spot" and time.time() - t0 < 3.0:
             time.sleep(0.1)
@@ -1410,16 +1418,21 @@ class Run:
         except Exception:  # noqa: BLE001 - a readback for the record only
             sem = None
         beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
-                "size_px": seen.get("size_px"), "supported": seen.get("supported"), "sem_mode": sem,
+                "size_px": seen.get("size_px"), "scale": seen.get("scale"), "frames": seen.get("frames"),
+                "frame_px": list(frame), "supported": seen.get("supported"), "sem_mode": sem,
                 "waited_s": round(time.time() - t0, 2)}
-        fw, fh = (seen.get("size_px") or [1, 1])[:2]
-        if seen.get("outside") or abs(y) > 0.5 * fh / fw + 1e-9 or abs(x) > 0.5 + 1e-9:
+        fw, fh = list(frame)[:2]
+        if abs(y) > 0.5 * fh / fw + 1e-9 or abs(x) > 0.5 + 1e-9:
             raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame ({fw} x {fh}: |y| up to "
                                f"{0.5 * fh / fw:.3f} of the width); keep spots inside it, or eds.spot_frame: "
                                "\"image\"")
         if seen.get("scan_mode") != "Spot":
             raise RuntimeError(f"the beam is not parked: the scan mode reads {seen.get('scan_mode')} after "
                                f"{beam['waited_s']} s (asked: Spot at [{x}, {y}])")
+        if (seen.get("scale") or 0.0) > 1e-6:
+            # Spot with the scan's scale still scans the field (L2, 2026-12-02): the UI's spot has scale 0
+            raise RuntimeError(f"the beam is not parked: Spot reads back with scale {seen.get('scale')} (a "
+                               "parked beam has 0)")
         return beam
 
     def _unpark(self, s: dict, acq: dict) -> dict:

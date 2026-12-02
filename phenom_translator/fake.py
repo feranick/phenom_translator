@@ -402,23 +402,29 @@ class FakeAdapter(Adapter):
 
     def eds_spot(self, center, size_px=None):
         s = self._sem("the spot mode")
-        vm = {**s["viewing_mode"], "scan_mode": "Imaging" if s.get("spot_ignored") else "Spot",
-              "center": [float(center[0]), float(center[1])]}        # spot_ignored: a Phenom that keeps scanning
-        if size_px:
-            vm["size_px"] = [int(size_px[0]), int(size_px[1])]
-        a = vm["size_px"][1] / vm["size_px"][0]
-        if abs(vm["center"][0]) > 0.5 or abs(vm["center"][1]) > 0.5 * a + 1e-9:
-            # Q6b: outside the scanned frame there is no signal (PyPhenom does not refuse it)
-            vm["outside"] = True
+        before = s["viewing_mode"]
+        if before.get("scan_mode") != "Spot" and not s.get("view_before"):
+            set_state(view_before=copy.deepcopy(before))
+        # as the Phenom UI parks it: a 128 x 128 frame, scale 0, 1 frame; spot_keeps_scale: phnt before
+        # 2026.12.02.18 (scale 1: the field is still scanned); spot_ignored: a Phenom that keeps scanning
+        vm = {**before, "scan_mode": "Imaging" if s.get("spot_ignored") else "Spot",
+              "center": [float(center[0]), float(center[1])], "size_px": [128, 128],
+              "scale": float(before.get("scale", 1.0)) if s.get("spot_keeps_scale") else 0.0, "frames": 1}
+        vm.pop("outside", None)
         set_state(viewing_mode=vm, spots=int(s.get("spots", 0)) + 1)
         return self.viewing_mode()
 
     def eds_scan(self, center=(0.0, 0.0), size_px=None):
+        b = self.s.get("view_before") or {}
         vm = {**self.s["viewing_mode"], "scan_mode": "Imaging", "center": [float(center[0]), float(center[1])]}
         vm.pop("outside", None)
+        for k in ("size_px", "frames"):
+            if b.get(k):
+                vm[k] = b[k]
+        vm["scale"] = b.get("scale") or 1.0
         if size_px:
             vm["size_px"] = [int(size_px[0]), int(size_px[1])]
-        set_state(viewing_mode=vm)
+        set_state(viewing_mode=vm, view_before=None)
         return self.viewing_mode()
 
     def _under_beam(self, s):
@@ -427,9 +433,12 @@ class FakeAdapter(Adapter):
         vm = s["viewing_mode"]
         cx, cy = vm.get("center") or [0.0, 0.0]
         x, y = st["x_m"] + cx * hfw, st["y_m"] - cy * hfw
-        if vm.get("scan_mode") == "Spot":
+        if vm.get("scan_mode") == "Spot" and not (vm.get("scale") or 0.0) > 0:
             return MATERIALS[material_at(x, y)]
-        w, h = vm.get("size_px") or [960, 540]
+        b = s.get("view_before") or {}
+        w, h = b.get("size_px") or vm.get("size_px") or [960, 540]
+        if vm.get("scan_mode") == "Spot":            # Spot with a scale: still the field, about its centre
+            x, y = st["x_m"], st["y_m"]
         return composition_of_field(x, y, hfw, hfw * h / w)
 
     def eds_start(self, live_s, method="phenom"):

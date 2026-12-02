@@ -292,12 +292,34 @@ def test_a_known_line_stronger_than_its_weight_is_not_another_element():
 def test_each_spot_records_the_beam_read_back():
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
     b = res["studies"]["pt"]["spectra"][0]["beam"]
-    # in the live view's frame (L2: the image's 1024 x 1024 one read back Spot, yet the beam scanned)
-    assert b["scan_mode"] == "Spot" and b["center"] == [0.1, -0.2] and b["size_px"] == [960, 540]
+    # parked as the Phenom UI parks it (2026-12-02: Spot, scale 0, 128 x 128, 1 frame), placed in the live frame
+    assert b["scan_mode"] == "Spot" and b["center"] == [0.1, -0.2] and b["size_px"] == [128, 128]
+    assert b["scale"] == 0.0 and b["frames"] == 1 and b["frame_px"] == [960, 540]
     assert b["waited_s"] >= runner.Run.EDS_SETTLE_S
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]],
                                                                "spot_frame": "image"}}})
-    assert res["studies"]["pt"]["spectra"][0]["beam"]["size_px"] == [512, 512]
+    b = res["studies"]["pt"]["spectra"][0]["beam"]
+    assert b["frame_px"] == [512, 512] and b["size_px"] == [128, 128]
+
+
+def test_a_spot_that_keeps_the_scan_scale_is_refused():
+    # L2 at the XL (2026-12-02, 2026.12.02.13-.17): Spot with scale 1.0 read back Spot, yet gave the field's
+    # spectrum on carbon and on tungsten alike
+    fake.set_state(spot_keeps_scale=True)
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
+    s = res["studies"]["pt"]
+    assert not s["ok"] and "Spot reads back with scale 1.0" in s["error"]
+
+
+def test_the_scan_comes_back_as_it_was_after_the_spots():
+    fake.set_state(viewing_mode={"scan_mode": "Imaging", "size_px": [1440, 810], "center": [0.0, 0.0],
+                                 "scale": 1.0, "frames": 16, "detector": "All"})
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2], [0.2, 0.1]]}}})
+    assert res["studies"]["pt"]["ok"]
+    assert all(sp["beam"]["frame_px"] == [1440, 810] for sp in res["studies"]["pt"]["spectra"])
+    vm = fake.FakeAdapter().viewing_mode()
+    assert vm["scan_mode"] == "Imaging" and vm["size_px"] == [1440, 810] and vm["scale"] == 1.0
+    assert vm["frames"] == 16
 
 
 def test_a_spot_outside_the_live_frame_is_refused_clearly():

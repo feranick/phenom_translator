@@ -698,12 +698,21 @@ class PhenomAdapter(Adapter):
         self._p.SemAutoContrastBrightness()
         return self.contrast_brightness()
 
-    def _viewing(self, scan_mode, center, size_px=None):
+    # The Phenom UI's own spot, read while it counted on carbon (2026-12-02, 27 k counts of C and O): Spot with
+    # scale 0.0, a 128 x 128 frame and 1 frame. phnt's spots kept the scan's scale 1.0 (and its frame and 16
+    # frames), read back Spot, and still gave the whole field's spectrum: the scale is the scan's extent.
+    SPOT_SCAN = {"size_px": (128, 128), "scale": 0.0, "frames": 1}
+
+    def _viewing(self, scan_mode, center, size_px=None, scale=None, frames=None):
         v = self._p.GetSemViewingMode()
         sp = v.scanParams                      # a copy: changed, then given back (as the round-1 tests did)
         if size_px:
             sp.size = self.ppi.Size(int(size_px[0]), int(size_px[1]))
         sp.center = self.ppi.Position(float(center[0]), float(center[1]))
+        if scale is not None:
+            sp.scale = float(scale)
+        if frames:
+            sp.nFrames = int(frames)
         v.scanParams = sp
         v.scanMode = getattr(self.ppi.ScanMode, scan_mode)
         try:
@@ -716,10 +725,24 @@ class PhenomAdapter(Adapter):
         return out
 
     def eds_spot(self, center, size_px=None):
-        return self._viewing("Spot", center, size_px)
+        """The beam parked as the Phenom UI parks it (SPOT_SCAN). center: fractions of the field width, +y down,
+        the same place whatever the frame; size_px is the frame the spots were placed in (checked by the runner),
+        not the beam's. The scan as it was is kept for eds_scan."""
+        if getattr(self, "_view_before", None) is None:
+            v = self.viewing_mode()
+            if v["scan_mode"] != "Spot":
+                self._view_before = v
+        sp = self.SPOT_SCAN
+        return self._viewing("Spot", center, sp["size_px"], sp["scale"], sp["frames"])
 
     def eds_scan(self, center=(0.0, 0.0), size_px=None):
-        return self._viewing("Imaging", center, size_px)
+        """The scan back, with the size, scale and frames it had before the first spot (a scale of 0 is a spot's,
+        never left behind: 1.0 then)."""
+        b = getattr(self, "_view_before", None) or {}
+        self._view_before = None
+        scale = b.get("scale") or 0.0
+        return self._viewing("Imaging", center, size_px or b.get("size_px"), scale if scale > 0 else 1.0,
+                             b.get("frames"))
 
     def eds_start(self, live_s, method: str = "phenom"):
         self._method = method
