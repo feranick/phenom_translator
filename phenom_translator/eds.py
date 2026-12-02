@@ -115,6 +115,12 @@ def lines_for(el: str) -> dict:
         ls = [("La", float(la), 1.0)] + ([("Lb", float(lb), 0.45 if z >= 40 else 0.55)] if lb and lb - la > 15
                                          else [])
         if z >= 40:
+            # L-alpha2 below L-alpha1 (Bearden: Mo 3.4, Ag 6.1, Sn 8.6, Ba 15.4, Gd 32, Ta 58, W 62.8, Pt 80.6,
+            # Au 85.3, Pb 102 eV), a tenth as strong: in the heavier elements it pulls the La peak's centre down
+            # (L1 at the XL, 2026-12-02: W La read 5 eV low against W Lb and Lg1)
+            d2 = _interp_ratio(z, [(42, 3.4), (47, 6.1), (50, 8.6), (56, 15.4), (64, 32.0), (73, 58.2), (74, 62.8),
+                                   (78, 80.6), (79, 85.3), (82, 102.0), (92, 140.0)])
+            ls.insert(1, ("La2", float(la) - d2, 0.11))
             ex = _EXTRA.get(el) or {
                 "Ll": la * _interp_ratio(z, [(42, 0.879), (50, 0.884), (74, 0.880), (82, 0.871)]),
                 "Lb2": la * _interp_ratio(z, [(42, 1.098), (50, 1.134), (74, 1.186), (82, 1.196)]),
@@ -316,7 +322,12 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
             fams = lines_for(el)
             for fam, d in fams.items():
                 main = d["lines"][0]
-                if abs(main[1] - e) > tol or _excited(d["edge_ev"], kv) < 1.05:
+                # where the main line's peak sits: blended with the family's lines within 1 FWHM, by weight (W Ma
+                # with Mb reads ~1.80 keV, nearer Sr La than W Ma: L6 at the XL, 2026-12-02, weak W M named Sr)
+                fm = float(fwhm(main[1], mn))
+                bl = [(x, w) for _, x, w in d["lines"] if abs(x - main[1]) <= fm]
+                ref = sum(x * w for x, w in bl) / sum(w for _, w in bl)
+                if min(abs(main[1] - e), abs(ref - e)) > tol or _excited(d["edge_ev"], kv) < 1.05:
                     continue
                 # a heavier family excited inside the spectrum must show its main line
                 why = _heavier_missing(el, fam, kv, e_top, mn, near)
@@ -325,9 +336,10 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
                     notes.append(f"{e / 1000:.3f} keV is not {el} {main[0]}: {why}")
                     continue
                 # another line of the family, resolved from the main one (Ka2 and Mb are not: they blend), seen
+                # (another peak than this one, outside the blend: Rb Lb 'confirmed' Rb on the Si peak itself)
                 confirm = sum(1 for nm, le, w in d["lines"][1:] if w >= 0.3 and le < e_top and
-                              abs(le - main[1]) > 0.5 * float(fwhm(main[1], mn)) and near(le, _tol(le, mn)))
-                score = -abs(main[1] - e) / tol + (0.3 if el in COMMON else 0.0) + 0.3 * confirm
+                              abs(le - main[1]) > fm and [j for j in near(le, _tol(le, mn)) if j != i])
+                score = -min(abs(main[1] - e), abs(ref - e)) / tol + (0.3 if el in COMMON else 0.0) + 0.3 * confirm
                 options.append((score, el, fam, main, confirm))
         if not options:
             continue
@@ -343,7 +355,10 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
                        "alternatives": alts})
         for fam2, d in lines_for(el).items():
             for nm, le, w in d["lines"]:
-                for j in near(le, _tol(le, mn)):
+                # a weak line (weight <= 0.1) out by up to half a FWHM is still that line: its weight and place are
+                # the least sure (L6: W Mz read as Se L)
+                tl = max(_tol(le, mn), 0.5 * float(fwhm(le, mn))) if w <= 0.1 else _tol(le, mn)
+                for j in near(le, tl):
                     if explained[j] is None:
                         explained[j] = f"{el} {nm}"
     # artefacts: sums of the large peaks, Si escape peaks
@@ -485,8 +500,8 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                     continue
                 # on a line of an element already there, a residual is that line's strength misjudged by the
                 # table's weights, not another element (L0 at the XL: W M-zeta stronger than its weight, named Se)
-                if any(abs(le - e_p) <= tol for el in names for d in lines_for(el).values()
-                       for _, le, _ in d["lines"]):
+                if any(abs(le - e_p) <= max(tol, 0.5 * float(fwhm(le, mn))) for el in names
+                       for d in lines_for(el).values() for _, le, _ in d["lines"]):
                     continue
                 # an artefact already recognised (a sum or escape peak) is not left in the fit's residual as an element
                 if any(q.get("is") in ("sum peak", "Si escape") and abs(q["energy_ev"] - e_p) <= tol for q in all_pk):
@@ -604,6 +619,12 @@ def calibrate(spec: dict, elements, min_z: float = 10.0) -> dict:
                 # only a line no other element's (or this one's other) line crowds: within 1.5 FWHM
                 crowd = [f"{o} {n2}" for o in elements for f2, d2 in lines_for(o).items() for n2, x2, w2 in d2["lines"]
                          if w2 >= 0.1 and 0.5 * f < abs(x2 - le) <= 1.5 * f and _excited(d2["edge_ev"], kv) >= 1.05]
+                if nm != d["lines"][0][0]:
+                    # a weaker line within 2 FWHM of a stronger one sits on its tail (L1: W Lb2, 1.8 FWHM from
+                    # W Lb, read 11.6 eV off)
+                    crowd += [f"{o} {n2}" for o in elements for f2, d2 in lines_for(o).items()
+                              for n2, x2, w2 in d2["lines"] if w2 > w0 and 0.5 * f < abs(x2 - le) <= 2.0 * f
+                              and _excited(d2["edge_ev"], kv) >= 1.05 and f"{o} {n2}" not in crowd]
                 if crowd:
                     skipped.append({"element": el, "line": nm, "overlaps": crowd[:3]})
                     continue

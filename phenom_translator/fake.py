@@ -455,20 +455,33 @@ class FakeAdapter(Adapter):
             sp = dict(sp, counts=sp["counts"] + prev["counts"], live_s=sp["live_s"] + prev["live_s"],
                       real_s=sp["real_s"] + prev["real_s"])
         self._eds = sp
-        self._eds_until = time.monotonic() + sp["real_s"] * float(s.get("eds_time_scale", 0.02))
+        self._eds_t0 = time.monotonic()
+        self._eds_until = self._eds_t0 + sp["real_s"] * float(s.get("eds_time_scale", 0.02))
+        # eds_early_done (a fraction): the XL's 'not acquiring' before the spectrum's end (L2, L6 at the XL,
+        # 2026-12-02: spectra read at 3.4 and 4.2 s live of 4 and 5 asked, their real time = their live time)
+        frac = s.get("eds_early_done")
+        self._eds_said_done = (self._eds_t0 + float(frac) * (self._eds_until - self._eds_t0)) if frac else None
         set_state(spectra=int(s.get("spectra", 0)) + 1)
 
     def spectrometer(self):
+        if self.s.get("eds_busy"):     # as the XL while the Phenom UI's EDS counts (L7, 2026-12-02)
+            raise AdapterError("Access denied trying to open Spectrometer device - is another application using it?")
         return {**self.s["spectrometer"], "acquiring": bool(self.s["spectrometer"].get("acquiring")) or
                 self.eds_acquiring()}
 
     def eds_acquiring(self):
-        return time.monotonic() < getattr(self, "_eds_until", 0.0)
+        said = getattr(self, "_eds_said_done", None)
+        return time.monotonic() < (said if said else getattr(self, "_eds_until", 0.0))
 
     def eds_get(self):
         sp = getattr(self, "_eds", None)
         if sp is None:
             raise AdapterError("no spectrum")
+        now, t0, t1 = time.monotonic(), getattr(self, "_eds_t0", 0.0), getattr(self, "_eds_until", 0.0)
+        if getattr(self, "_eds_said_done", None) and now < t1:      # still counting: what is in so far
+            k = max(0.0, (now - t0) / max(t1 - t0, 1e-9))
+            live = round(sp["live_s"] * k, 3)
+            return dict(sp, counts=np.floor(sp["counts"] * k), live_s=live, real_s=live)
         return dict(sp, counts=sp["counts"].copy())
 
     def line_energy(self, element, line):

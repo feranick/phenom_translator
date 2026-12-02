@@ -213,16 +213,37 @@ def test_a_spectrum_that_adds_to_the_last_is_refused():
     assert not s["ok"] and "added to an earlier one" in s["error"]
 
 
+def _refused(studies):
+    f, t, r = _run(studies)
+    t.join(60)
+    return store.read_json(f / "state.json")
+
+
 def test_a_busy_detector_is_refused_before_anything():
+    # refused before the question (L7 at the XL, 2026-12-02: asked first, then refused on the Yes)
     fake.set_state(spectrometer={"temperature_k": 234.7, "acquiring": True})
-    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
-    assert not res["studies"]["pt"]["ok"] and "counting for someone else" in res["studies"]["pt"]["error"]
+    st = _refused({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
+    assert st["state"] == "refused" and "counting for someone else" in st["message"] and not st.get("question")
+    # the Phenom UI's EDS holding the detector: PyPhenom's 'Access denied ...', said plainly
+    fake.set_state(eds_busy=True, spectrometer={"temperature_k": 234.7, "acquiring": False}, spectra=0)
+    st = _refused({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
+    assert st["state"] == "refused" and "in use by another application" in st["message"]
+    assert not fake.FakeAdapter().s.get("spectra")
 
 
 def test_a_warm_detector_is_refused():
     fake.set_state(spectrometer={"temperature_k": 290.0, "acquiring": False})
-    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
-    assert "not cold yet" in res["studies"]["pt"]["error"]
+    st = _refused({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
+    assert st["state"] == "refused" and "not cold yet" in st["message"]
+
+
+def test_a_spectrum_said_done_early_is_read_again_until_its_time_is_in():
+    # L2, L6 at the XL (2026-12-02): spectra read at 3.4 and 4.2 s live of 4 and 5 asked, real = live
+    fake.set_state(eds_early_done=0.7, eds_time_scale=0.2)
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2], [0.2, 0.1]]}}})
+    for sp in res["studies"]["pt"]["spectra"]:
+        assert sp["live_s"] >= 0.97 and sp["real_s"] > sp["live_s"] and sp.get("read_again", 0) >= 1, sp
+        assert not sp.get("short")
 
 
 def test_stop_during_a_spectrum_waits_for_it_and_keeps_the_spots_done():
@@ -427,3 +448,51 @@ def test_the_line_table_asks_pyphenom_by_its_own_line_names():
                             "eds": {"live_s": 2}}})
     names = {r["line"] for r in res["studies"]["cal"]["line_table"]}
     assert {"W La", "W Lb", "W Ma", "C Ka", "O Ka"} <= names and "W M2N4" not in names
+
+
+def test_stop_records_when_and_where_it_took_effect():
+    # L6 at the XL (2026-12-02): STOP sent during the third spectrum, a fourth taken, and nothing said when STOP came
+    fake.set_state(eds_time_scale=0.5)
+    f, t, r = _run({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2], [0.2, 0.1],
+                                                                                        [0.0, 0.0], [-0.1, 0.1]]}}})
+    end = time.time() + 30
+    while (store.read_json(f / "state.json").get("point") or 0) < 2 and time.time() < end:
+        time.sleep(0.05)
+    api.cancel(f.name)
+    t.join(60)
+    res = store.read_json(f / "results.json")
+    st = res["stop"]
+    assert st["point"] == 2 and st["after_sent_s"] < 1.0, st
+    assert res["studies"]["pt"]["points_done"] == 2
+
+
+def test_weak_w_m_on_carbon_is_w_not_sr():
+    # L6 at the XL (2026-12-02): spots with a little W (W M ~90 cps, no W L) were given Sr: W Ma with Mb reads
+    # ~1.80 keV, nearer Sr La (1.806) than W Ma (1.775)
+    for seed in (1, 2, 3, 4):
+        sp = fake.eds_spectrum({"C": 0.9, "O": 0.07, "W": 0.03}, 15, 4.0, seed=seed, rate_cps=3000.0)
+        r = eds.analyse(sp)
+        got = {c["element"] for c in r["elements"]}
+        assert "Sr" not in got and "Rb" not in got, (seed, got)
+
+
+def test_w_mz_off_its_table_place_is_not_se():
+    # L6 at the XL (2026-12-02, with an energy calibration in use): W Mz named Se L (65 cps)
+    sp = fake.eds_spectrum({"W": 0.6, "C": 0.35, "O": 0.05}, 15, 5.0, seed=1, rate_cps=20000.0)
+    e = eds.energies(sp)
+    s = float(eds.fwhm(1384, sp["mn_fwhm_ev"])) / 2.3548
+    sp["counts"] = sp["counts"] + np.random.default_rng(1).poisson(
+        500 * np.exp(-0.5 * ((e - (1350 - 12)) / s) ** 2) * sp["ev_per_ch"] / (s * math.sqrt(2 * math.pi)))
+    got = {c["element"] for c in eds.analyse(sp)["elements"]}
+    assert "Se" not in got and "W" in got, got
+
+
+def test_the_calibration_leaves_out_a_line_on_a_stronger_ones_tail():
+    # L1 at the XL (2026.12.02.22): W Lb2, 1.8 FWHM from W Lb, read 11.6 eV off (rms 5.67 eV)
+    sp = fake.eds_spectrum({"W": 0.6, "C": 0.35, "O": 0.05}, 15, 30.0, seed=2, rate_cps=19000.0)
+    cal = eds.calibrate(sp, ["W", "C", "O"])
+    used = {p["element"] + " " + p["line"] for p in cal["lines"] if p["used"]}
+    assert "W Lb2" not in used and {"W La", "W Lb", "W Lg1"} <= used, used
+    assert any(k["line"] == "Lb2" for k in cal["skipped"]) and cal["rms_ev"] < 5
+    la = {n: e for n, e, _ in eds.lines_for("W")["L"]["lines"]}
+    assert abs(la["La2"] - 8335.2) < 1

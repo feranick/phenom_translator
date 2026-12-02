@@ -45,6 +45,13 @@ NAVCAM_MODES = ("LiveNavCam", "AcquireNavCamImage")
 FINAL = ("done", "failed", "stopped", "refused", "not_confirmed")
 
 
+def _uses_eds(s: dict) -> bool:
+    """A study that counts EDS spectra."""
+    k = s.get("kind")
+    return k in ("eds_point", "eds_grid") or (k == "calibration" and (s.get("calibration") or {}).get("target")
+                                              == "eds_energy") or (k == "particles" and bool(s.get("eds")))
+
+
 def confirm_policy() -> str:
     c = os.environ.get("PHNT_CONFIRM", "request").strip().lower() or "request"
     return {"off": "never", "on": "request"}.get(c, c) if c in CONFIRM + ("off", "on") else "request"
@@ -263,6 +270,18 @@ class Run:
             "an EDS spectrum (it ends by itself: up to its live time)" if self._counting else None
         if during:
             self.results["stopped_during"] = during
+        # when and where STOP took effect, and how long after it was sent (L6: not known otherwise)
+        stop = {"at": time.strftime("%H:%M:%S"), "during": during or "between steps"}
+        try:
+            cur = store.read_json(self.folder / "state.json")
+            if cur.get("point"):
+                stop["point"] = cur.get("point")
+            sent = store.read_json(self.folder / "stop").get("time") if (self.folder / "stop").exists() else None
+            if sent:
+                stop["after_sent_s"] = round(time.time() - float(sent), 2)
+        except Exception:  # noqa: BLE001 - a record only
+            pass
+        self.results["stop"] = stop
         for what, on, fn in (("abort", True, lambda: self.a.abort()),
                              ("stage stop", self._moving, lambda: self.a.stage_stop()),
                              ("autofocus abort", self._focusing, lambda: self.a.autofocus_abort())):
@@ -306,15 +325,29 @@ class Run:
                     self._watch_info["last_error"] = f"{type(e).__name__}: {e}"
             self._watch_done.wait(every_s)
 
+    def _watch_files(self, every_s: float = 0.25):
+        """The STOP files alone, on a thread of their own: the instrument reads (a second PyPhenom connection) can
+        take long, and the STOP files were looked at only between them (L6 at the XL, 2026-12-02: STOP sent during
+        the third spectrum, the fourth was taken)."""
+        while not self._watch_done.is_set():
+            why = self._stop_requested()
+            if why:
+                self.trip(why)
+            self._watch_done.wait(every_s)
+
     def watch_start(self):
         self._watch_done = threading.Event()
         self._watch_thread = threading.Thread(target=self._watch, name="watchdog", daemon=True)
         self._watch_thread.start()
+        self._files_thread = threading.Thread(target=self._watch_files, name="stop-files", daemon=True)
+        self._files_thread.start()
 
     def watch_end(self):
         if self._watch_thread:
             self._watch_done.set()
             self._watch_thread.join(timeout=10)
+            if getattr(self, "_files_thread", None):
+                self._files_thread.join(timeout=2)
 
     # ---- confirmation ------------------------------------------------------------------------------------------
     def _offsets(self, s: dict) -> list:
@@ -1377,8 +1410,15 @@ class Run:
     # ---- phase 4: EDS ------------------------------------------------------------------------------------------
     CALIBRATION = "eds_calibration.json"     # the energy axis' correction per kV (an eds_energy calibration)
 
+    BUSY = "the EDS detector is in use by another application (the Phenom UI's EDS?): stop it there, then run again"
+
     def _eds_ready(self):
-        st = self.a.spectrometer() or {}
+        try:
+            st = self.a.spectrometer() or {}
+        except Exception as e:  # noqa: BLE001 - PyPhenom's 'Access denied trying to open Spectrometer device'
+            if "Access denied" in str(e) or "another application" in str(e) or "in use" in str(e):
+                raise RuntimeError(self.BUSY) from None
+            raise
         if st.get("acquiring"):
             raise RuntimeError("the EDS detector is counting for someone else (a spectrum started in the Phenom UI?)")
         t = st.get("temperature_k")
@@ -1475,12 +1515,25 @@ class Run:
             finally:
                 self._counting = False
             sp = self.a.eds_get()
+            rechecks = 0
+            if method == "phenom":
+                # the XL said 'not acquiring' before the end (L2, L6, 2026-12-02: 3.4 and 4.2 s live read of 4 and 5
+                # asked, their real time = their live time): read again until the live time asked is in
+                while sp["live_s"] < 0.97 * float(live_s) and time.time() < limit:
+                    time.sleep(0.2)
+                    rechecks += 1
+                    sp = self.a.eds_get()
             sp.setdefault("meta", {})["method"] = method
             if sp["real_s"] > 2.0 * float(live_s) + 1.0:
                 raise RuntimeError(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live: it added to an "
                                    "earlier one (not cleared); refused")
-            parts.append({"live_s": round(sp["live_s"], 3), "real_s": round(sp["real_s"], 3),
-                          "counts": int(np.sum(sp["counts"])), "wall_s": round(time.time() - t0, 2)})
+            part = {"live_s": round(sp["live_s"], 3), "real_s": round(sp["real_s"], 3),
+                    "counts": int(np.sum(sp["counts"])), "wall_s": round(time.time() - t0, 2)}
+            if rechecks:
+                part["read_again"] = rechecks
+            if sp["live_s"] < 0.97 * float(live_s):
+                part["short"] = True             # still short at the time limit: kept, and said
+            parts.append(part)
             if total is None:
                 total = dict(sp, counts=np.asarray(sp["counts"], dtype=float).copy())
             else:
@@ -1525,6 +1578,9 @@ class Run:
                "counts": r["counts"], "live_s": r["live_s"], "real_s": round(float(sp.get("real_s") or 0.0), 3),
                "dead_time": r["dead_time"],
                "unidentified_kev": [round(p["energy_ev"] / 1000, 3) for p in r["peaks"] if p.get("is") == "unidentified"],
+               **({"short": True} if any(p.get("short") for p in sp.get("parts") or []) else {}),
+               **({"read_again": sum(p.get("read_again", 0) for p in sp.get("parts") or [])}
+                  if any(p.get("read_again") for p in sp.get("parts") or []) else {}),
                "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json"}}
         amb = {c["element"]: c["alternatives"] for c in r["elements"] if c.get("alternatives")}
         if amb:
@@ -1820,6 +1876,12 @@ class Run:
                     problems.append("the stage is not homed")
             except Exception:  # noqa: BLE001
                 pass
+        if any(_uses_eds(s) for s in self.studies.values()):
+            # before the question, not after (L7 at the XL, 2026-12-02: asked, then refused on the Yes)
+            try:
+                self._eds_ready()
+            except RuntimeError as e:
+                problems.append(str(e))
         if problems:
             raise Refused("; ".join(problems))
 
