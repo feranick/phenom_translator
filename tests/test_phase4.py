@@ -386,3 +386,23 @@ def test_spot_titles_and_times_read_right():
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
     sp = res["studies"]["pt"]["spectra"][0]
     assert sp["real_s"] >= sp["live_s"] > 0
+
+
+def test_a_w_crystal_is_not_given_s_or_sb():
+    # L2 at the XL (2026.12.02.20): a spot on a W crystal (W M 32,900 cps, 28 % dead time) was given S (112 cps,
+    # W M2-N4 at 2.28 keV) and Sb (135 cps, the pile-up of W Ma + W Mb at 3.61 keV)
+    for seed in (1, 2, 3):
+        sp = fake.eds_spectrum({"W": 0.95, "O": 0.05}, 15, 4.0, seed=seed, rate_cps=230000.0)  # W M ~130 k counts, as at the XL
+        e = eds.energies(sp)
+        wm = float(sp["counts"][(e > 1650) & (e < 1900)].sum())
+        rng = np.random.default_rng(seed)
+        for at, share, width in ((2281, 0.008, 1.0), (3610, 0.01, 1.3)):
+            s = width * float(eds.fwhm(at, sp["mn_fwhm_ev"])) / 2.3548
+            sp["counts"] = sp["counts"] + rng.poisson(share * wm * np.exp(-0.5 * ((e - (at - 12)) / s) ** 2)
+                                                      * sp["ev_per_ch"] / (s * math.sqrt(2 * math.pi)))
+        r = eds.analyse(sp)
+        got = {c["element"] for c in r["elements"]}
+        # before 2026.12.02.21: Sb (the pile-up) and Tl or Mo (M2-N4) on this fake, S and Sb at the XL
+        assert got == {"W", "O"}, (seed, got)
+        # a peak found at 2.28 keV is W's own
+        assert all(p["is"] == "W M2N4" for p in r["peaks"] if abs(p["energy_ev"] - 2275) < 40), (seed, r["peaks"])

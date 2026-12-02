@@ -77,13 +77,14 @@ _EXTRA = {
     "Sn": {"Ll": 3045, "Lb2": 3905, "Lg1": 4131}, "Ba": {"Ll": 3954, "Lb2": 5157, "Lg1": 5531},
     "Hf": {"Ll": 6960, "Lb2": 9347, "Lg1": 10515, "Mz": 1280}, "Ta": {"Ll": 7173, "Lb2": 9652, "Lg1": 10895,
                                                                       "Mz": 1330},
-    "W": {"Ll": 7387, "Lb2": 9962, "Lg1": 11286, "Mz": 1384, "Mg": 2035},
+    # W M2-N4 (2.28 keV) sits under S Ka: the W crystal of L2 (2026-12-02) was given 'S' without it
+    "W": {"Ll": 7387, "Lb2": 9962, "Lg1": 11286, "Mz": 1384, "Mg": 2035, "M2N4": 2281},
     "Pt": {"Ll": 8268, "Lb2": 11250, "Lg1": 12942, "Mz": 1602, "Mg": 2304},
     "Au": {"Ll": 8494, "Lb2": 11585, "Lg1": 13382, "Mz": 1660, "Mg": 2410},
     "Pb": {"Ll": 9185, "Lb2": 12623, "Lg1": 14765, "Mz": 1840, "Mg": 2654},
     "Bi": {"Ll": 9420, "Lb2": 12980, "Lg1": 15248, "Mz": 1900, "Mg": 2735},
 }
-_WEIGHT = {"Ll": 0.04, "Lb2": 0.2, "Lg1": 0.08, "Mz": 0.05, "Mg": 0.05}
+_WEIGHT = {"Ll": 0.04, "Lb2": 0.2, "Lg1": 0.08, "Mz": 0.05, "Mg": 0.05, "M2N4": 0.01}
 Z = {s: v[0] for s, v in _T.items()}
 
 # elements an SEM sample usually holds: a small preference when two fit a peak equally
@@ -124,7 +125,8 @@ def lines_for(el: str) -> dict:
         r = _interp_ratio(z, [(72, 1.02), (79, 1.04), (82, 1.06), (92, 1.12)])
         ex = _EXTRA.get(el) or {"Mz": ma * 0.78, "Mg": ma * 1.146}
         out["M"] = {"lines": [("Ma", float(ma), 1.0), ("Mb", float(ma) * 1.037, 0.6)] +
-                    [(n, float(ex[n]), _WEIGHT[n]) for n in ("Mz", "Mg") if n in ex], "edge_ev": float(ma) * r}
+                    [(n, float(ex[n]), _WEIGHT[n]) for n in ("Mz", "Mg", "M2N4") if n in ex],
+                    "edge_ev": float(ma) * r}
     return out
 
 
@@ -269,6 +271,15 @@ def _heavier_missing(el: str, fam: str, kv: float, e_top: float, mn: float, near
     return None
 
 
+def _is_sum(p, big, mn, share):
+    """p at the energy of two of the large peaks big added (a pile-up), and under share of the smaller one's area.
+    A sum peak is broader than a line there, and a large peak's centroid may blend two lines (W Ma and Mb)."""
+    e = p["energy_ev"]
+    tol = max(_tol(e, mn), 0.5 * float(fwhm(e, mn)))
+    return any(abs(a["energy_ev"] + b["energy_ev"] - e) <= tol and p["area"] < share * min(a["area"], b["area"])
+               for a in big for b in big if a is not p and b is not p)
+
+
 def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.0) -> dict:
     """Elements from the peaks. The largest peak not yet explained is matched to the main line (Ka, La, Ma) of each
     element within the tolerance (30 eV or 0.3 FWHM); an element is kept only if its other families agree: when a
@@ -284,9 +295,13 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
     # below 0.5 keV the background bends with the detector window's absorption: only clear peaks there
     pk = [p for p in pk if p["energy_ev"] >= 500.0 or p["z"] >= 2 * z_min]
     explained = [None] * len(pk)
+    big = pk[:4]
 
     def near(e, tol):
         return [i for i, p in enumerate(pk) if abs(p["energy_ev"] - e) <= tol]
+
+    def sum_of_big(p, share):
+        return _is_sum(p, big, mn, share)
 
     chosen, notes = [], []
     for i, p in enumerate(pk):
@@ -313,11 +328,16 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
                 confirm = sum(1 for nm, le, w in d["lines"][1:] if w >= 0.3 and le < e_top and
                               abs(le - main[1]) > 0.5 * float(fwhm(main[1], mn)) and near(le, _tol(le, mn)))
                 score = -abs(main[1] - e) / tol + (0.3 if el in COMMON else 0.0) + 0.3 * confirm
-                options.append((score, el, fam, main))
+                options.append((score, el, fam, main, confirm))
         if not options:
             continue
+        # a small peak where two large ones add up, with no other line of its element to confirm it, is their sum
+        # (L2, 2026-12-02: W Ma + W Mb at 3.61 keV on a W crystal, 28 % dead time, was named Sb La)
+        if sum_of_big(p, 0.02) and not any(o[4] for o in options):
+            explained[i] = "sum peak"
+            continue
         options.sort(key=lambda o: -o[0])
-        score, el, fam, main = options[0]
+        score, el, fam, main, _ = options[0]
         alts = [f"{o[1]} {o[3][0]}" for o in options[1:] if o[0] > score - 0.6]
         chosen.append({"element": el, "family": fam, "line": main[0], "line_ev": main[1], "peak_ev": e,
                        "alternatives": alts})
@@ -327,15 +347,13 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
                     if explained[j] is None:
                         explained[j] = f"{el} {nm}"
     # artefacts: sums of the large peaks, Si escape peaks
-    big = [p for p in pk[:4]]
     for i, p in enumerate(pk):
         if explained[i] is not None:
             continue
         e, tol = p["energy_ev"], _tol(p["energy_ev"], mn)
+        if sum_of_big(p, 0.05):
+            explained[i] = "sum peak"
         for a in big:
-            for b in big:
-                if abs(a["energy_ev"] + b["energy_ev"] - e) <= tol and p["area"] < 0.05 * min(a["area"], b["area"]):
-                    explained[i] = "sum peak"
             if a["energy_ev"] > 1900 and abs(a["energy_ev"] - 1740 - e) <= tol and p["area"] < 0.03 * a["area"]:
                 explained[i] = "Si escape"
     for i, p in enumerate(pk):
@@ -469,6 +487,13 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                 # table's weights, not another element (L0 at the XL: W M-zeta stronger than its weight, named Se)
                 if any(abs(le - e_p) <= tol for el in names for d in lines_for(el).values()
                        for _, le, _ in d["lines"]):
+                    continue
+                # an artefact already recognised (a sum or escape peak) is not left in the fit's residual as an element
+                if any(q.get("is") in ("sum peak", "Si escape") and abs(q["energy_ev"] - e_p) <= tol for q in all_pk):
+                    continue
+                # nor one where two large peaks add up (L2: W Ma + W Mb, 3.61 keV, left in the residual, named Sb La)
+                if _is_sum(p, all_pk[:4], mn, 0.05):
+                    p["is"] = "sum peak"
                     continue
                 best = None
                 for el in SYMBOLS:

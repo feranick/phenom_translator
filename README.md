@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.21 | 4 | L2 passes; W M2-N4 line added and sum peaks recognised before elements (a W crystal was given S and Sb) |
 | 2026.12.02.20 | 4 | The version in step with the tags (the .19 tag read .18); as .19 |
 | 2026.12.02.19 | 4 | Spot plot titles show their brackets; each spectrum's real time in the results |
 | 2026.12.02.18 | 4 | Fix: EDS spots park the beam as the Phenom UI does (scale 0, 128 x 128, 1 frame); the scan put back as it was |
