@@ -1053,22 +1053,33 @@ class Run:
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
         tiles, at, shots = {}, {}, []
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
-        for n, (i, j) in enumerate(order):
+        spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0}     # where a tile's time goes (K1: the
+        for n, (i, j) in enumerate(order):                                  # estimate 4x short)
             x, y = montage_offset(i, j, nx, ny, sx, sy)
+            t = [time.time()]
             pos = self.goto(x, y)
+            t.append(time.time())
             focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
+            t.append(time.time())
             res, dt = self._acquire(acq)
+            t.append(time.time())
             tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
             files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
                                          "focus": focus})
             if res.get("array") is not None:
                 tiles[(i, j)] = analysis.gray(res["array"])
+            t.append(time.time())
+            secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent)}
+            for k in spent:
+                spent[k] += secs[k]
             at[(i, j)] = pos["at_um"]
-            shots.append({"point": n + 1, "tile": [i, j], **pos, "files": files, **({"focus": focus} if focus else {})})
+            shots.append({"point": n + 1, "tile": [i, j], **pos, "files": files, "seconds": secs,
+                          **({"focus": focus} if focus else {})})
             self.state(point=n + 1, points=nx * ny)
         out = {"ok": True, "kind": "montage", "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
                "step_um": [round(sx, 3), round(sy, 3)], "pixel_um": round(px, 5), "setup": set_,
-               "tile_files": [p["files"].get("tiff") for p in shots]}
+               "tile_files": [p["files"].get("tiff") for p in shots],
+               "seconds_in": {k: round(v, 1) for k, v in spent.items()}}
         if len(tiles) != nx * ny:
             out["warning"] = "some tiles' pixels were not readable: no mosaic (the tiles are saved)"
             return out
@@ -1076,7 +1087,9 @@ class Run:
         nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
         t0 = time.time()
         # a measured overlap may differ from the stage's read-back by at most 10 µm (the stage's own error: a few µm)
-        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=4096, max_shift_px=10.0 / px)
+        # and an overlap is judged false only beyond 3 µm (or 3 px) from what the others and the stage give
+        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=4096, max_shift_px=10.0 / px,
+                             tolerance_px=max(3.0, 3.0 / px))
         mosaic = st.pop("mosaic")
         scale = st.pop("mosaic_scale")
         ref = next(iter(tiles.values()))

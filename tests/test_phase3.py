@@ -35,6 +35,9 @@ def test_a_montage_is_stitched_by_its_overlaps_and_the_stage_comes_home():
     assert m["ok"], m
     assert m["tiles"] == [3, 2] and len(m["tile_files"]) == 6
     assert m["stitch"]["measured_pairs"] == m["stitch"]["all_pairs"] == 7 and m["stitch"]["residual_px"] < 1.0
+    # where the time went, per tile and in all (the estimate's parts, measured)
+    assert set(m["seconds_in"]) == {"move", "focus", "image", "save"}
+    assert all(set(p["seconds"]) == set(m["seconds_in"]) for p in m["points"])
     side = store.read_json(f / "mt.json")
     pos = side["montage"]["positions"]
     # the tiles' stitched offsets agree with the stage's read-back positions (the fake reports its true position)
@@ -241,7 +244,7 @@ def test_a_false_match_is_rejected_and_a_tilted_shading_flattened():
     tiles, nominal, truth = {}, {}, {}
     for j in range(3):
         for i in range(3):
-            ex, ey = rng.normal(0, 2e-6, 2)
+            ex, ey = rng.normal(0, 0.7e-6, 2)         # a stage error well under the 3 µm tolerance
             sx, sy = i * step + ex, -j * step + ey
             tiles[(i, j)] = fake.sem_image(W, W, hfw, sx + hfw / 2, sy - hfw / 2, 0.0063, 0.0063, 4).astype(float) * shade
             nominal[(i, j)] = (i * step / px, j * step / px)
@@ -255,10 +258,12 @@ def test_a_false_match_is_rejected_and_a_tilted_shading_flattened():
         return {**r, "dx": r["dx"] + 25.0} if calls["n"] == 2 else r
     analysis.phase_corr = bad
     try:
-        res = analysis.stitch(tiles, nominal, (W, W))
+        res = analysis.stitch(tiles, nominal, (W, W), tolerance_px=3.0 / (px * 1e6))
     finally:
         analysis.phase_corr = orig
-    assert res["rejected_pairs"] == 1 and res["residual_px"] < 1.0 and res["flat_field"]
+    bad = [p for p in res["pairs"] if p.get("rejected")]
+    assert res["rejected_pairs"] == 1 and len(bad) == 1 and bad[0]["rejected"] > 20
+    assert res["residual_px"] < 1.0 and res["flat_field"]
     p0, t0 = res["positions"]["0,0"], truth[(0, 0)]
     for (i, j), t in truth.items():
         p = res["positions"][f"{i},{j}"]

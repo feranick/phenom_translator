@@ -56,8 +56,8 @@ button:disabled { opacity: .35; cursor: default; }
 <div id="req">No request</div>
 <div id="question"></div>
 <div class="buttons">
-  <button id="no" disabled>No, do not run</button>
-  <button id="yes" disabled>Yes, go ahead</button>
+  <button id="no" disabled tabindex="-1">No, do not run</button>
+  <button id="yes" disabled tabindex="-1">Yes, go ahead</button>
   <button id="stop" disabled>STOP</button>
 </div>
 <div id="gone">phnt's panel server is not answering (closed?): restart it with phnt panel --web.</div>
@@ -71,8 +71,19 @@ async function post(path, body) {
                                          body: JSON.stringify(body)}); } catch (e) {}
   refresh();
 }
-$("no").onclick = () => request && post("/answer", {request, yes: false});
-$("yes").onclick = () => request && post("/answer", {request, yes: true});
+// Yes only after the question has been on screen 2 s, and only from a real click (event.detail 0: Enter or
+// Space on a focused button): two mistaken Yes clicks within ~3 s of the question (H6, K1)
+const YES_DELAY_MS = 2000;
+let asked = null, askedAt = 0, canAnswer = false;
+$("no").onclick = (e) => e.detail > 0 && request && post("/answer", {request, yes: false});
+$("yes").onclick = (e) => e.detail > 0 && request && Date.now() - askedAt >= YES_DELAY_MS &&
+  post("/answer", {request, yes: true});
+function yesButton() {
+  const wait = YES_DELAY_MS - (Date.now() - askedAt);
+  $("yes").disabled = !canAnswer || wait > 0;
+  $("yes").textContent = canAnswer && wait > 0 ? `Yes, go ahead (${Math.ceil(wait / 1000)})` : "Yes, go ahead";
+  if (canAnswer && wait > 0) setTimeout(yesButton, Math.min(wait, 250));
+}
 $("stop").onclick = () => post("/stop", {request});
 async function refresh() {
   let v;
@@ -86,7 +97,11 @@ async function refresh() {
   const q = v.request; request = q.request;
   $("req").textContent = q.line; $("req").className = q.level;
   $("question").textContent = q.question || "";
-  $("no").disabled = $("yes").disabled = !q.can_answer;
+  const key = q.can_answer ? `${q.request} ${q.question}` : null;
+  if (key !== asked) { asked = key; askedAt = Date.now(); }
+  canAnswer = q.can_answer;
+  $("no").disabled = !q.can_answer;
+  yesButton();
   $("stop").disabled = !q.can_stop;
 }
 refresh(); setInterval(refresh, 1000);

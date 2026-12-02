@@ -23,6 +23,7 @@ itself is thin.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import threading
@@ -102,6 +103,11 @@ def request_view(st: dict | None) -> dict:
     asking = state == "awaiting_confirmation"
     return {"line": line, "level": level, "question": (st.get("question") or "") if asking else "",
             "can_stop": state not in runner.FINAL, "can_answer": asking, "request": st["request"]}
+
+
+# A Yes in the panel only after the question has been on screen YES_DELAY_S, and never from the keyboard: two
+# mistaken Yes clicks within ~3 s of the question appearing (H6 2026-12-01, K1 2026-12-02)
+YES_DELAY_S = 2.0
 
 
 def current_request() -> dict:
@@ -379,10 +385,14 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     buttons.pack(fill="x", padx=8, pady=8)
     state = {"request": None}
     # No first and apart from Yes, each with its own colour and words: they were easy to mix up (2026-12-01, H6)
-    no = tk.Button(buttons, text="No, do not run", width=14, bg="#e8e8e8",
+    no = tk.Button(buttons, text="No, do not run", width=14, bg="#e8e8e8", takefocus=0,
                    command=lambda: src.answer(state["request"], False))
-    yes = tk.Button(buttons, text="Yes, go ahead", width=14, bg="#d8f0dc", fg="#1b5e20",
-                    command=lambda: src.answer(state["request"], True))
+    yes = tk.Button(buttons, text="Yes, go ahead", width=16, bg="#d8f0dc", fg="#1b5e20", takefocus=0,
+                    command=lambda: src.answer(state["request"], True)
+                    if time.monotonic() - state.get("asked", 0.0) >= YES_DELAY_S else None)
+    for b in (no, yes):                    # the mouse only: Space and Enter do nothing on them
+        b.bind("<KeyPress-space>", lambda e: "break")
+        b.bind("<Return>", lambda e: "break")
     stp = tk.Button(buttons, text="STOP", width=12, bg="#b3261e", fg="white", activebackground="#8c1d18",
                     font=big, command=lambda: src.stop(state["request"]))
     no.pack(side="left")
@@ -400,10 +410,16 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
         state["request"] = rv.get("request")
         req.configure(text=rv["line"], fg=COLORS.get(rv["level"], COLORS[NONE]))
         q.configure(text=rv["question"])
-        yes.configure(state="normal" if rv["can_answer"] else "disabled")
+        key = (rv.get("request"), rv["question"]) if rv["can_answer"] else None
+        if key != state.get("key"):
+            state["key"], state["asked"] = key, time.monotonic()
+        wait = YES_DELAY_S - (time.monotonic() - state["asked"])
+        ready = rv["can_answer"] and wait <= 0
+        yes.configure(state="normal" if ready else "disabled",
+                      text="Yes, go ahead" if ready or not rv["can_answer"] else f"Yes, go ahead ({math.ceil(wait)})")
         no.configure(state="normal" if rv["can_answer"] else "disabled")
         stp.configure(state="normal" if rv["can_stop"] else "disabled")
-        root.after(500, refresh)
+        root.after(250 if rv["can_answer"] and wait > 0 else 500, refresh)
 
     def close():
         src.close()

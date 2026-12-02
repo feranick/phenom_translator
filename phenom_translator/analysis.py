@@ -59,7 +59,8 @@ def phase_corr(a, b) -> dict:
 # ------------------------------------------------------------------------------------------------------ stitching
 
 def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.0,
-           blend_max_px: int | None = None, max_shift_px: float | None = None, flat: bool = True) -> dict:
+           blend_max_px: int | None = None, max_shift_px: float | None = None, flat: bool = True,
+           tolerance_px: float = 3.0) -> dict:
     """tiles {(i, j): image}, nominal {(i, j): (x_px, y_px)} the tile's top-left from the stage positions (image
     axes). Each neighbouring pair's offset is measured on their overlap by phase correlation; positions are then
     the least-squares fit of all measured offsets (a measurement weaker than min_strength, or more than 45 % of the
@@ -109,9 +110,11 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
     # back to the stage's offset and the fit made again (K0, 2026-12-02: one such pair left 14.6 px)
     n = len(keys)
 
-    def solve():
+    def solve(skip=None):
         rows, rhs_x, rhs_y = [], [], []
-        for p in pairs:
+        for n_, p in enumerate(pairs):
+            if n_ == skip:
+                continue
             r = np.zeros(n)
             r[idx[tuple(p["b"])]] = 1.0
             r[idx[tuple(p["a"])]] = -1.0
@@ -127,20 +130,45 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
         M = np.array(rows)
         px_ = np.linalg.lstsq(M, np.array(rhs_x), rcond=None)[0]
         py_ = np.linalg.lstsq(M, np.array(rhs_y), rcond=None)[0]
-        pos_ = {k: (float(px_[idx[k]]), float(py_[idx[k]])) for k in keys}
-        res_ = []
-        for p in pairs:
-            a_, b_ = pos_[tuple(p["a"])], pos_[tuple(p["b"])]
-            res_.append(math.hypot(b_[0] - a_[0] - p["used"][0], b_[1] - a_[1] - p["used"][1]))
-        return pos_, res_
-    pos, res = solve()
+        return {k: (float(px_[idx[k]]), float(py_[idx[k]])) for k in keys}
+
+    def off(pos_, p):
+        a_, b_ = pos_[tuple(p["a"])], pos_[tuple(p["b"])]
+        return math.hypot(b_[0] - a_[0] - p["used"][0], b_[1] - a_[1] - p["used"][1])
+
+    # each measured overlap judged against the positions the others give (leave one out): a false match cannot
+    # pull the fit towards itself and hide, nor make a good neighbour look wrong
+    def linked(skip):
+        # whether the two tiles of pairs[skip] stay joined through the other measured overlaps
+        root = {k: k for k in keys}
+        def find(k):
+            while root[k] != k:
+                root[k] = root[root[k]]
+                k = root[k]
+            return k
+        for i, p in enumerate(pairs):
+            if p["measured"] and i != skip:
+                root[find(tuple(p["a"]))] = find(tuple(p["b"]))
+        return find(tuple(pairs[skip]["a"])) == find(tuple(pairs[skip]["b"]))
+
     for _ in range(len(pairs)):
-        worst = max(((r, i) for i, (r, p) in enumerate(zip(res, pairs)) if p["measured"]), default=(0.0, None))
-        if worst[1] is None or worst[0] <= 3.0:
+        # only an overlap the others can check: one that is a tile's last measured link is checked against the
+        # stage alone, by max_shift_px when measured
+        devs = [(off(solve(skip=i), p), i) for i, p in enumerate(pairs) if p["measured"] and linked(i)]
+        if not devs:
             break
-        p = pairs[worst[1]]
-        p["used"], p["measured"], p["rejected"] = list(p["nominal"]), False, round(worst[0], 2)
-        pos, res = solve()
+        worst = max(devs)[0]
+        # tolerance_px: how far an honest overlap may sit from what the others give
+        if worst <= tolerance_px:
+            break
+        # two overlaps that close one loop show the same disagreement: the one further from the stage is the false
+        # one
+        near = [i for d, i in devs if d > worst - tolerance_px]
+        wi = max(near, key=lambda i: math.dist(pairs[i]["used"], pairs[i]["nominal"]))
+        p = pairs[wi]
+        p["used"], p["measured"], p["rejected"] = list(p["nominal"]), False, round(dict((i, d) for d, i in devs)[wi], 2)
+    pos = solve()
+    res = [off(pos, p) for p in pairs]
     # the mosaic at most blend_max_px on its long side: the tiles shrunk by a whole factor (block means)
     xs = [p[0] for p in pos.values()]
     ys = [p[1] for p in pos.values()]

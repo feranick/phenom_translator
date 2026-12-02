@@ -127,3 +127,13 @@ def test_cli_web_panel_opens_and_closes(capsys):
     from phenom_translator import cli
     assert cli.main(["panel", "--web", "--no-browser", "--close-after", "1"]) == 0
     assert "http://127.0.0.1:" in capsys.readouterr().out
+
+
+def test_the_yes_button_waits_and_takes_only_a_click():
+    # two mistaken Yes clicks within ~3 s of a question (H6 2026-12-01, K1 2026-12-02): Yes only after 2 s on
+    # screen, and not from the keyboard, in both panels
+    from phenom_translator import panel
+    page = webpanel.PAGE
+    assert "YES_DELAY_MS = 2000" in page and "e.detail > 0" in page and 'id="yes" disabled tabindex="-1"' in page
+    src = open(panel.__file__, encoding="utf-8").read()
+    assert panel.YES_DELAY_S == 2.0 and "takefocus=0" in src and '"<KeyPress-space>", lambda e: "break"' in src
