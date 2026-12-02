@@ -17,10 +17,11 @@ from pathlib import Path
 from . import __version__, adapter, config, profile, runner, store
 from . import format as fmt
 
-PHASE = "3"
-PHASE_NOTE = ("phase 3: all kinds but EDS (phase 4): image, navcam, move, focus, montage, series, calibration (grid, "
-              "stage_repeatability), particles")
-RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles")
+PHASE = "4"
+PHASE_NOTE = ("phase 4: image, navcam, move, focus, montage, series, calibration (grid, stage_repeatability, "
+              "eds_energy), particles (with EDS on each), eds_point, eds_grid; navcam_offset later")
+RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
+            "eds_grid")
 
 
 def tool_status() -> dict:
@@ -278,20 +279,19 @@ def runnable(name: str, s: dict) -> list:
     kind = s.get("kind")
     if kind not in RUNNABLE:
         ph = fmt.KINDS.get(kind, {}).get("phase")
-        return [f"{name}: {kind} runs from phase {ph} (this is 3: image, navcam, move, focus, montage, series, "
-                "calibration, particles)"]
+        return [f"{name}: {kind} runs from phase {ph} (this is 4: image, navcam, move, focus, montage, series, "
+                "calibration, particles, eds_point, eds_grid)"]
     errs = []
     if kind == "calibration":
         t = (s.get("calibration") or {}).get("target")
         if t == "navcam_offset":
-            errs.append(f"{name}: calibration navcam_offset is not run yet (later in phase 3)")
-        elif t == "eds_energy":
-            errs.append(f"{name}: calibration eds_energy runs from phase 4 (EDS)")
+            errs.append(f"{name}: calibration navcam_offset is not run yet (later)")
+        elif t == "eds_energy" and not (s.get("calibration") or {}).get("elements"):
+            errs.append(f"{name}: calibration eds_energy needs calibration.elements (what the sample holds, e.g. "
+                        "[\"Cu\", \"Al\"]: lines spread over a few keV)")
         elif t == "grid" and not (s.get("calibration") or {}).get("pitch_um"):
             errs.append(f"{name}: calibration grid needs calibration.pitch_um (the grid's pitch)")
-    if kind == "particles" and s.get("eds"):
-        errs.append(f"{name}: particles with an eds block (a spectrum on each) run from phase 4: leave eds out")
-    if kind in ("image", "focus", "montage", "series", "calibration", "particles"):
+    if kind in ("image", "focus", "montage", "series", "calibration", "particles", "eds_point", "eds_grid"):
         setup = s.get("setup") or {}
         for k in ("emission", "charge_reduction"):
             if k in setup:

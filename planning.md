@@ -557,5 +557,5 @@ entries at its end).
 4c. **Phase 2c, user mode for the facility** (decided 2026-12-01; design above): sessions paired with a code shown
    on the PC, a Claude Desktop extension as the bridge, the admin page for limits and permissions; after H7 and H8.
 5. **Phase 3 written (2026.12.01.26)**: montage, series, calibration (grid, stage_repeatability), particles; TESTING K0-K5; navcam_offset later. Phase 3: `montage`, `series`, `calibration`, `particles`.
-6. Phase 4: `eds_point` (case 1: PyPhenom's line energies, phnt's peak fits), `eds_grid`; particles with EDS.
+6. **Phase 4 written (2026.12.02.5)**: `eds_point` (field or spots), `eds_grid` (maps from spot spectra), particles with EDS, calibration `eds_energy`; `eds.py` (phnt's line table, Bearden's, checked against PyPhenom's `LineEnergy` by L1; SNIP background; peaks; identification with the heavier-family rule and a residual search; non-negative least-squares net counts; calibration by least-squares line fits above 0.5 keV; .msa; plots). TESTING L0-L7. No quantification (case 1).
 7. Phase 5: installer, `connect`, first release.

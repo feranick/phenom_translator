@@ -161,6 +161,45 @@ of the returns (J7 suggests well under 1 µm).
 and the outlined PNG; the outlines on the particles; sizes plausible; `stage_mm` of a large particle: a 50 µm image
 there (points from the start) shows it in the centre.
 
+## Phase 4: EDS (raw spectra, peaks, elements, net counts; no quantification)
+
+The C-Ni sample of 2026-11-23 (electroless Ni-P on carbon, with O, Al, Si, Cl) suits L0-L3; a metal of known lines
+far apart (Cu with Al, or brass with Al) suits L1. At 15 kV, spot Map, WD 6.3 mm (the EDX window), under the SEM.
+
+**L0 Field spectrum.** "An EDS spectrum over the field, 4 s live." Pass: the `.msa` opens (HyperSpy/exspy or the
+Phenom's software); the PNG shows the spectrum with C, O, Ni (L and K) and P labelled; `dead_time` 5-9 %, counts
+~24,000 per live second (Q18's); `axis.offset_seen_ev` about +-12 (the XL reads ~12 eV low); nothing in
+`unidentified_kev` above 0.5 keV but what the Phenom's own EDS also shows (Al, Si, Cl were weak there).
+
+**L1 Energy calibration.** "Calibration eds_energy on Cu and Al (or Ni, P), 3 x 10 s." Pass: `calibration.offset_ev`
+about +12 and `gain` 1.000 +- 0.001, `rms_ev` under 5; `line_table`: PyPhenom's `LineEnergy` against phnt's table, all
+`diff_ev` within 2 eV (phnt's table is Bearden's; a difference is a table to fix); `kept` at 15.0 kV. Then L0 again:
+its `axis` names the calibration, and the Ni Ka peak sits within 5 eV of 7.472 keV.
+
+**L2 Spots.** "An image, then spectra at three spots: a bright particle, the coating, the tape" (spots picked from
+the image, fractions of its width). Pass: each spot's elements match what is there (the spots' PNG shows where they
+went); the spot mode and the live view are back as found at the end (`restored.scan`); the Phenom UI's live view
+normal again; repeats' `stability.spread_cps` within ~2x `poisson_cps`.
+
+**L3 Spot frame on a square image** (Q6b: the live view is 16:9, an image may be square). "A 1024 x 1024 image,
+then spots at [0, 0.4] and [0, -0.4]" on a feature at those places. Pass: the spectra see the features (phnt sets the
+scan frame to the image's size for the spots); if they see the field's middle instead, report it: spots on square
+images then need the live view's aspect.
+
+**L4 Grid.** "An 16 x 16 EDS grid, 0.5 s live, over the field" on a two-phase area. Pass: ~3 min (0.66-0.70 s per
+point, Q17); `_maps.png` shows each element where the image shows its phase; the summed spectrum's elements as L0.
+
+**L5 Particles with EDS.** "Particles, then a 2 s spectrum on each of the 10 largest" (a powder). Pass: each
+particle's `eds.elements` plausible; the CSV's `elements` column filled; the beam parked on each (the UI shows spot
+mode during the spectra).
+
+**L6 STOP during a spectrum.** "Spectra at 6 spots, 5 s live each"; STOP during the third. Pass: the request stops
+when that spectrum ends (within ~5 s; nothing stops one early, Q19); `stopped_during` names an EDS spectrum; the
+spectra done are kept; the live view back to Imaging.
+
+**L7 Busy detector.** Start a spectrum in the Phenom UI's EDS, then run L0. Pass: refused ("counting for someone
+else") with nothing touched; after the UI's spectrum, L0 runs.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

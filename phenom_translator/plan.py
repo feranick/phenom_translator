@@ -117,7 +117,7 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         parts["images"] = image_s(acq, prof)
         parts["analysis"] = 2.0
         if s.get("eds") is not None:
-            n = (s.get("particles") or {}).get("max_particles", 200)
+            n = min((s.get("particles") or {}).get("max_particles", 200), (s.get("eds") or {}).get("max_spots", 50))
             parts["spectra"] = n * (spectrum_s(eds, prof) + _t(prof, "spot_move_s"))
     elif kind == "eds_point":
         n = max(len(eds.get("spots") or []), 1)

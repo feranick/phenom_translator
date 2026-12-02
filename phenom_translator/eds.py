@@ -1,0 +1,712 @@
+"""eds.py — phnt's own EDS analysis, numpy only (case 1 of planning.md: raw spectra work on this XL without the
+Spectroscopy license; Thermo's identify and quantify are refused, so phnt does not quantify).
+
+  LINES, lines_for(el)     the line table: K, L, M families with their main lines (eV) and relative weights
+  fwhm(e, mn)              the detector's resolution at energy e (eV), from the Mn Ka FWHM
+  background(y, ...)       SNIP background (iterative clipping, window following the resolution)
+  peaks(spec, ...)         significant peaks: energy, area, significance
+  identify(spec, ...)      elements from the peaks: each peak by the closest main line of an element whose other
+                           lines agree (a heavier family that should be there must be), artefacts (sum, escape)
+  fit(spec, elements)      net counts per element and family by a linear least-squares fit of Gaussian lines over
+                           the background (non-negative), with their standard errors: overlaps (S K / Mo L / Pb M)
+                           shared out by the other lines
+  calibrate(spec, elems)   the energy axis' offset (and gain) from known lines: applied to phnt's peak positions,
+                           never to the raw spectrum
+  write_msa / read_msa     EMSA/MAS 1.0 files (what Spectroscopy.WriteMsaFile writes; phnt writes its own so that
+                           summed repeats are files too)
+  plot(spec, result)       a PNG of the spectrum with its background, fit and labels
+
+A spectrum is {"counts": array, "offset_ev": float, "ev_per_ch": float, "live_s", "real_s", "kv", "mn_fwhm_ev",
+"meta": {...}}. Energies are in eV throughout.
+"""
+from __future__ import annotations
+
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+
+# ---- the line table ---------------------------------------------------------------------------------------------
+# symbol: (Z, Ka1, Kb1, La1, Lb1, Ma1) in eV (Bearden's values, rounded); None where the line is out of an SEM's
+# reach or not of use. On the XL, PyPhenom's LineEnergy gives the same values (checked by L1 in TESTING.md).
+_T = {
+    "B": (5, 183, None, None, None, None), "C": (6, 277, None, None, None, None),
+    "N": (7, 392, None, None, None, None), "O": (8, 525, None, None, None, None),
+    "F": (9, 677, None, None, None, None), "Na": (11, 1041, 1071, None, None, None),
+    "Mg": (12, 1254, 1302, None, None, None), "Al": (13, 1487, 1557, None, None, None),
+    "Si": (14, 1740, 1836, None, None, None), "P": (15, 2014, 2139, None, None, None),
+    "S": (16, 2308, 2464, None, None, None), "Cl": (17, 2622, 2816, None, None, None),
+    "Ar": (18, 2957, 3190, None, None, None), "K": (19, 3314, 3590, None, None, None),
+    "Ca": (20, 3692, 4013, 341, 345, None), "Sc": (21, 4091, 4461, 395, 400, None),
+    "Ti": (22, 4511, 4932, 452, 458, None), "V": (23, 4952, 5427, 511, 519, None),
+    "Cr": (24, 5415, 5947, 573, 583, None), "Mn": (25, 5899, 6490, 637, 649, None),
+    "Fe": (26, 6404, 7058, 705, 719, None), "Co": (27, 6930, 7649, 776, 791, None),
+    "Ni": (28, 7478, 8265, 852, 869, None), "Cu": (29, 8048, 8905, 930, 950, None),
+    "Zn": (30, 8639, 9572, 1012, 1035, None), "Ga": (31, 9252, 10264, 1098, 1125, None),
+    "Ge": (32, 9886, 10982, 1188, 1219, None), "As": (33, 10544, 11726, 1282, 1317, None),
+    "Se": (34, 11222, 12496, 1379, 1419, None), "Br": (35, 11924, 13291, 1480, 1526, None),
+    "Rb": (37, 13395, 14961, 1694, 1752, None), "Sr": (38, 14165, 15835, 1806, 1872, None),
+    "Y": (39, 14958, 16738, 1922, 1996, None), "Zr": (40, 15775, 17668, 2042, 2124, None),
+    "Nb": (41, 16615, 18623, 2166, 2257, None), "Mo": (42, 17479, 19608, 2293, 2395, None),
+    "Ru": (44, 19279, 21657, 2558, 2683, None), "Rh": (45, 20216, 22724, 2696, 2834, None),
+    "Pd": (46, 21177, 23819, 2838, 2990, None), "Ag": (47, 22163, 24942, 2984, 3151, None),
+    "Cd": (48, 23174, 26096, 3133, 3316, None), "In": (49, 24210, 27276, 3287, 3487, None),
+    "Sn": (50, 25271, 28486, 3444, 3663, None), "Sb": (51, 26359, 29726, 3605, 3843, None),
+    "Te": (52, 27472, 30996, 3769, 4029, None), "I": (53, 28612, 32295, 3938, 4221, None),
+    "Cs": (55, 30973, 34987, 4286, 4620, None), "Ba": (56, 32194, 36378, 4466, 4828, None),
+    "La": (57, 33442, 37801, 4651, 5042, None), "Ce": (58, 34720, 39258, 4840, 5262, None),
+    "Nd": (60, 37361, 42271, 5230, 5722, None), "Sm": (62, 40118, 45414, 5636, 6205, None),
+    "Gd": (64, 42996, 48697, 6057, 6713, None), "Hf": (72, 55790, None, 7899, 9023, 1645),
+    "Ta": (73, 57532, None, 8146, 9343, 1710), "W": (74, 59318, None, 8398, 9672, 1775),
+    "Re": (75, 61140, None, 8652, 10010, 1842), "Os": (76, 63001, None, 8911, 10355, 1910),
+    "Ir": (77, 64896, None, 9175, 10708, 1980), "Pt": (78, 66832, None, 9442, 11071, 2048),
+    "Au": (79, 68804, None, 9713, 11443, 2123), "Hg": (80, 70819, None, 9989, 11823, 2195),
+    "Tl": (81, 72872, None, 10268, 12213, 2271), "Pb": (82, 74969, None, 10551, 12614, 2346),
+    "Bi": (83, 77108, None, 10839, 13024, 2423), "Th": (90, 93351, None, 12968, 16202, 2996),
+    "U": (92, 98439, None, 13615, 17220, 3171),
+}
+SYMBOLS = tuple(_T)
+Z = {s: v[0] for s, v in _T.items()}
+
+# elements an SEM sample usually holds: a small preference when two fit a peak equally
+COMMON = {"C", "N", "O", "F", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "K", "Ca", "Ti", "Cr", "Mn", "Fe", "Co",
+          "Ni", "Cu", "Zn", "Zr", "Mo", "Ag", "Sn", "Ba", "W", "Pt", "Au", "Pb"}
+# not proposed by the identification (a person may still name them): noble gases, rare in an SEM's samples
+NOT_PROPOSED = {"Ar"}
+
+
+def _interp_ratio(z, pts):
+    zs, rs = zip(*pts)
+    return float(np.interp(z, zs, rs))
+
+
+def lines_for(el: str) -> dict:
+    """{family: {"lines": [(name, energy_eV, weight)], "edge_ev": ionisation energy}} for K, L, M."""
+    z, ka, kb, la, lb, ma = _T[el]
+    out = {}
+    if ka:
+        w = 0.0 if z < 13 else 0.01 * (z - 12) + 0.01 if z <= 20 else 0.12 + 0.0015 * (z - 21)
+        # Ka2 below Ka1 by ~2.83e-5 Z^4 eV (Fe 13, Ni 17, Cu 20 eV), half as strong: the peak is their blend
+        ls = [("Ka", float(ka), 1.0)] + ([("Ka2", float(ka) - 2.83e-5 * z ** 4, 0.5)] if z >= 13 else []) + \
+            ([("Kb", float(kb), w * 1.5)] if kb and w > 0 else [])
+        out["K"] = {"lines": ls, "edge_ev": float(kb) * 1.008 if kb else float(ka) * 1.03}
+    if la:
+        r = _interp_ratio(z, [(20, 1.0), (29, 1.003), (42, 1.099), (47, 1.123), (74, 1.215), (79, 1.227),
+                              (82, 1.235), (92, 1.26)])
+        ls = [("La", float(la), 1.0)] + ([("Lb", float(lb), 0.55)] if lb and lb - la > 15 else [])
+        out["L"] = {"lines": ls, "edge_ev": float(la) * max(r, 1.005)}
+    if ma:
+        r = _interp_ratio(z, [(72, 1.02), (79, 1.04), (82, 1.06), (92, 1.12)])
+        out["M"] = {"lines": [("Ma", float(ma), 1.0), ("Mb", float(ma) * 1.037, 0.6)], "edge_ev": float(ma) * r}
+    return out
+
+
+def fwhm(e_ev, mn_fwhm_ev: float = 130.0):
+    """The SDD's resolution at e: FWHM^2 = FWHM(Mn Ka)^2 + 2.49 (e - 5894) eV^2 (Fano and the electronic noise),
+    at least 40 eV."""
+    return np.sqrt(np.maximum(mn_fwhm_ev ** 2 + 2.49 * (np.asarray(e_ev, dtype=float) - 5894.0), 1600.0))
+
+
+def energies(spec: dict) -> np.ndarray:
+    n = len(spec["counts"])
+    return spec["offset_ev"] + spec["ev_per_ch"] * np.arange(n)
+
+
+def _correct(e, corr):
+    """An axis energy as a true one, with the calibration {offset_ev, gain} (true = offset + gain x axis)."""
+    if not corr:
+        return e
+    return corr.get("offset_ev", 0.0) + corr.get("gain", 1.0) * e
+
+
+def _uncorrect(e, corr):
+    if not corr:
+        return e
+    return (e - corr.get("offset_ev", 0.0)) / corr.get("gain", 1.0)
+
+
+# ---- background and peaks ---------------------------------------------------------------------------------------
+
+def _smooth(y, k=3):
+    if k <= 1:
+        return y
+    ker = np.ones(k) / k
+    return np.convolve(np.pad(y, k // 2, mode="edge"), ker, mode="valid")
+
+
+def background(y, e, mn_fwhm_ev: float = 130.0, width: float = 1.5) -> np.ndarray:
+    """SNIP: the spectrum, in a log-log-sqrt scale, clipped again and again to the mean of its neighbours p channels
+    away, p growing to `width` x the resolution at each channel; back to counts."""
+    y = np.asarray(y, dtype=float)
+    disp = float(e[1] - e[0]) if len(e) > 1 else 10.0
+    v = np.log(np.log(np.sqrt(_smooth(y, 7) + 1.0) + 1.0) + 1.0)
+    m = np.maximum(1, np.round(width * fwhm(e, mn_fwhm_ev) / disp)).astype(int)
+    n = len(v)
+    for p in range(1, int(m.max()) + 1):
+        idx = np.arange(p, n - p)
+        sel = idx[m[idx] >= p]
+        if sel.size == 0:
+            continue
+        avg = 0.5 * (v[sel - p] + v[sel + p])
+        v[sel] = np.minimum(v[sel], avg)
+    bg = np.maximum((np.exp(np.exp(v) - 1.0) - 1.0) ** 2 - 1.0, 0.0)
+    # SNIP clips to the noise's valleys: lifted by the running median of what is left (over +-2 FWHM, where peaks
+    # take less than half the window)
+    r = y - bg
+    half = np.maximum(2, np.round(2.0 * fwhm(e, mn_fwhm_ev) / disp)).astype(int)
+    grid = np.arange(0, n, 4)
+    med = np.array([np.median(r[max(0, i - half[i]):min(n, i + half[i] + 1)]) for i in grid])
+    # the lift is the noise's bias, a fraction of its spread: capped there so that crowded peaks (L lines of the
+    # transition metals) do not lift the background into themselves
+    return bg + np.clip(np.interp(np.arange(n), grid, med), 0.0, 1.5 * np.sqrt(bg + 1.0))
+
+
+def peaks(spec: dict, bg=None, z_min: float = 6.0, e_min: float = 200.0, corr=None) -> list:
+    """Significant peaks: [{energy_ev (corrected), area (net counts), z (net over the counts' noise), fwhm_ev}],
+    the largest first. A peak is a local maximum of the net counts summed over +-0.6 FWHM."""
+    y = np.asarray(spec["counts"], dtype=float)
+    e = energies(spec)
+    mn = float(spec.get("mn_fwhm_ev") or 130.0)
+    if bg is None:
+        bg = background(y, e, mn)
+    net = y - bg
+    disp = float(spec["ev_per_ch"])
+    e_max = min(float(e[-1]), float(spec.get("kv") or 30.0) * 1000.0)
+    half = np.maximum(1, np.round(0.6 * fwhm(e, mn) / disp)).astype(int)
+    cn, cy = np.concatenate([[0.0], np.cumsum(net)]), np.concatenate([[0.0], np.cumsum(y)])
+    n = len(y)
+    lo, hi = np.clip(np.arange(n) - half, 0, n), np.clip(np.arange(n) + half + 1, 0, n)
+    S = cn[hi] - cn[lo]
+    N = cy[hi] - cy[lo]
+    zz = S / np.sqrt(N + 1.0)
+    out = []
+    for i in range(1, n - 1):
+        if e[i] < e_min or e[i] > e_max or zz[i] < z_min:
+            continue
+        h = half[i]
+        a, b = max(0, i - h), min(n, i + h + 1)
+        if S[i] < S[a:b].max():
+            continue
+        # the centre: the net counts' centroid over +-0.5 FWHM, twice
+        c = float(e[i])
+        for _ in range(2):
+            w = 0.5 * float(fwhm(c, mn))
+            sel = (e >= c - w) & (e <= c + w)
+            wt = np.clip(net[sel], 0, None)
+            if wt.sum() > 0:
+                c = float((e[sel] * wt).sum() / wt.sum())
+        f = float(fwhm(c, mn))
+        sel = (e >= c - 1.2 * f) & (e <= c + 1.2 * f)
+        area = float(net[sel].sum())
+        if area <= 0:
+            continue
+        out.append({"energy_ev": round(float(_correct(c, corr)), 1), "area": round(area, 1),
+                    "z": round(float(zz[i]), 1), "fwhm_ev": round(f, 1)})
+    # one peak per resolution element
+    out.sort(key=lambda p: -p["area"])
+    kept = []
+    for p in out:
+        if all(abs(p["energy_ev"] - q["energy_ev"]) > 0.5 * q["fwhm_ev"] for q in kept):
+            kept.append(p)
+    return kept
+
+
+# ---- identification -------------------------------------------------------------------------------------------------
+
+def _tol(e, mn):
+    return max(30.0, 0.3 * float(fwhm(e, mn)))
+
+
+def _excited(edge_ev, kv):
+    return kv * 1000.0 / edge_ev if edge_ev else 0.0
+
+
+def _heavier_missing(el: str, fam: str, kv: float, e_top: float, mn: float, near) -> str | None:
+    """Why el cannot be identified by its family fam: a heavier family (K before L before M) excited (overvoltage
+    >= 1.5) inside the spectrum whose main line has no peak (near(energy, tol) -> the peaks there); or None."""
+    fams = lines_for(el)
+    order = ["K", "L", "M"]
+    for hf in order[:order.index(fam)]:
+        if hf in fams:
+            hd = fams[hf]
+            le = hd["lines"][0][1]
+            if le < e_top * 0.98 and _excited(hd["edge_ev"], kv) >= 1.5 and not near(le, _tol(le, mn)):
+                return f"{el} {hf} ({le / 1000:.2f} keV) missing"
+    return None
+
+
+def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.0) -> dict:
+    """Elements from the peaks. The largest peak not yet explained is matched to the main line (Ka, La, Ma) of each
+    element within the tolerance (30 eV or 0.3 FWHM); an element is kept only if its other families agree: when a
+    peak is an element's L (or M) line and its K (or L) family is excited (overvoltage >= 1.5) inside the spectrum,
+    that family's main line must be there too. The best by closeness (and a small preference for common elements)
+    is taken, the others listed as alternatives; every peak near any line of the element is then explained. Peaks
+    left: a sum peak (two large peaks' energies added) or a Si escape peak (a large peak's energy less 1.74 keV), or
+    unidentified."""
+    kv = float(spec.get("kv") or 15.0)
+    mn = float(spec.get("mn_fwhm_ev") or 130.0)
+    e_top = min(float(energies(spec)[-1]), kv * 1000.0)
+    pk = found if found is not None else peaks(spec, corr=corr, z_min=z_min)
+    # below 0.5 keV the background bends with the detector window's absorption: only clear peaks there
+    pk = [p for p in pk if p["energy_ev"] >= 500.0 or p["z"] >= 2 * z_min]
+    explained = [None] * len(pk)
+
+    def near(e, tol):
+        return [i for i, p in enumerate(pk) if abs(p["energy_ev"] - e) <= tol]
+
+    chosen, notes = [], []
+    for i, p in enumerate(pk):
+        if explained[i] is not None:
+            continue
+        e = p["energy_ev"]
+        tol = _tol(e, mn)
+        options = []
+        for el in SYMBOLS:
+            if el in NOT_PROPOSED or el in [c["element"] for c in chosen]:
+                continue
+            fams = lines_for(el)
+            for fam, d in fams.items():
+                main = d["lines"][0]
+                if abs(main[1] - e) > tol or _excited(d["edge_ev"], kv) < 1.05:
+                    continue
+                # a heavier family excited inside the spectrum must show its main line
+                why = _heavier_missing(el, fam, kv, e_top, mn, near)
+                ok = why is None
+                if not ok:
+                    notes.append(f"{e / 1000:.3f} keV is not {el} {main[0]}: {why}")
+                    continue
+                # another line of the family, resolved from the main one (Ka2 and Mb are not: they blend), seen
+                confirm = sum(1 for nm, le, w in d["lines"][1:] if w >= 0.3 and le < e_top and
+                              abs(le - main[1]) > 0.5 * float(fwhm(main[1], mn)) and near(le, _tol(le, mn)))
+                score = -abs(main[1] - e) / tol + (0.3 if el in COMMON else 0.0) + 0.3 * confirm
+                options.append((score, el, fam, main))
+        if not options:
+            continue
+        options.sort(key=lambda o: -o[0])
+        score, el, fam, main = options[0]
+        alts = [f"{o[1]} {o[3][0]}" for o in options[1:] if o[0] > score - 0.6]
+        chosen.append({"element": el, "family": fam, "line": main[0], "line_ev": main[1], "peak_ev": e,
+                       "alternatives": alts})
+        for fam2, d in lines_for(el).items():
+            for nm, le, w in d["lines"]:
+                for j in near(le, _tol(le, mn)):
+                    if explained[j] is None:
+                        explained[j] = f"{el} {nm}"
+    # artefacts: sums of the large peaks, Si escape peaks
+    big = [p for p in pk[:4]]
+    for i, p in enumerate(pk):
+        if explained[i] is not None:
+            continue
+        e, tol = p["energy_ev"], _tol(p["energy_ev"], mn)
+        for a in big:
+            for b in big:
+                if abs(a["energy_ev"] + b["energy_ev"] - e) <= tol and p["area"] < 0.05 * min(a["area"], b["area"]):
+                    explained[i] = "sum peak"
+            if a["energy_ev"] > 1900 and abs(a["energy_ev"] - 1740 - e) <= tol and p["area"] < 0.03 * a["area"]:
+                explained[i] = "Si escape"
+    for i, p in enumerate(pk):
+        p["is"] = explained[i] or "unidentified"
+    return {"elements": chosen, "peaks": pk, "notes": notes[:20]}
+
+
+# ---- fit ------------------------------------------------------------------------------------------------------------
+
+def _families(elements, kv, e_lo, e_hi):
+    """[(element, family, [(name, energy, weight)])] of the families excited and inside [e_lo, e_hi]."""
+    out = []
+    for el in elements:
+        for fam, d in lines_for(el).items():
+            ls = [(n, e, w) for n, e, w in d["lines"] if e_lo <= e <= e_hi]
+            if ls and _excited(d["edge_ev"], kv) >= 1.05 and ls[0][0] == d["lines"][0][0]:
+                out.append((el, fam, ls))
+    return out
+
+
+def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0) -> dict:
+    """Net counts per element family (the area of its lines together) by least squares on the spectrum less its
+    background, weighted by 1/counts, with each family's lines Gaussian at their energies (the axis read through the
+    calibration) and the detector's widths; families going negative are dropped and the fit made again. Returns
+    {"families": [{element, family, line, net, sigma, cps, detected}], "model": array, "chi2_per_ch": float}."""
+    y = np.asarray(spec["counts"], dtype=float)
+    e = energies(spec)
+    mn = float(spec.get("mn_fwhm_ev") or 130.0)
+    kv = float(spec.get("kv") or 15.0)
+    if bg is None:
+        bg = background(y, e, mn)
+    e_hi = min(float(e[-1]), kv * 1000.0)
+    sel = (e >= e_min) & (e <= e_hi)
+    fams = _families(elements, kv, float(_correct(e_min, corr)), float(_correct(e_hi, corr)))
+    cols = []
+    for el, fam, ls in fams:
+        g = np.zeros_like(e)
+        tot = sum(w for _, _, w in ls)
+        for _, le, w in ls:
+            ea = _uncorrect(le, corr)
+            s = float(fwhm(le, mn)) / 2.3548
+            g += (w / tot) * np.exp(-0.5 * ((e - ea) / s) ** 2) * spec["ev_per_ch"] / (s * math.sqrt(2 * math.pi))
+        cols.append(g)
+    live = float(spec.get("live_s") or 1.0)
+    res = {"families": [], "model": bg.copy(), "chi2_per_ch": None}
+    if not cols:
+        return res
+    G = np.array(cols).T[sel]
+    t = (y - bg)[sel]
+    wts = 1.0 / np.sqrt(np.maximum(y[sel], 1.0))
+    active = list(range(len(cols)))
+    coef = np.zeros(len(cols))
+    cov = None
+    for _ in range(len(cols)):
+        A = G[:, active] * wts[:, None]
+        c, *_ = np.linalg.lstsq(A, t * wts, rcond=None)
+        if (c >= 0).all():
+            coef[:] = 0.0
+            coef[active] = c
+            try:
+                cov = np.linalg.inv(A.T @ A)
+            except np.linalg.LinAlgError:
+                cov = None
+            break
+        active = [a for a, ci in zip(active, c) if ci > 0] or []
+        if not active:
+            break
+    model = bg + np.array(cols).T @ coef
+    r = ((y - model)[sel] * wts) ** 2
+    res["model"] = model
+    res["chi2_per_ch"] = round(float(r.mean()), 3)
+    for k, (el, fam, ls) in enumerate(fams):
+        sig = math.sqrt(cov[active.index(k), active.index(k)]) if cov is not None and k in active else None
+        net = float(coef[k])
+        res["families"].append({"element": el, "family": fam, "line": ls[0][0], "line_ev": ls[0][1],
+                                "net": round(net, 1), "sigma": round(sig, 1) if sig is not None else None,
+                                "cps": round(net / live, 2),
+                                "detected": bool(sig is not None and net > 3.0 * sig)})
+    return res
+
+
+def axis_offset_seen(idn: dict, z_min: float = 20.0) -> float | None:
+    """How far the identified main lines sit from the table (eV, the median, strong peaks only): the axis' own
+    offset when no calibration is kept (the XL's reads ~12 eV low, 2026-11-23); None with fewer than two."""
+    d = [c["peak_ev"] - c["line_ev"] for c in idn["elements"] if "peak_ev" in c and
+         next((p["z"] for p in idn["peaks"] if p["energy_ev"] == c["peak_ev"]), 0) >= z_min]
+    return float(np.median(d)) if len(d) >= 2 else None
+
+
+def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
+    """Peaks, the elements (identified, or those given), their fit; then the fit's residual searched again for
+    peaks an element hidden under another's explains (Mo L under S K: its Lb shows). Without a calibration, the
+    axis offset the strong lines show is used for the fit (and reported). Returns what a study reports."""
+    y = np.asarray(spec["counts"], dtype=float)
+    e = energies(spec)
+    mn = float(spec.get("mn_fwhm_ev") or 130.0)
+    bg = background(y, e, mn)
+    pk = peaks(spec, bg, z_min=z_min, corr=corr)
+    seen = None
+    if elements:
+        idn = {"elements": [{"element": el, "given": True} for el in elements], "peaks": pk, "notes": []}
+        names = list(elements)
+        for p in pk:
+            p["is"] = next((f"{el} {nm}" for el in names for d in lines_for(el).values() for nm, le, w in d["lines"]
+                            if abs(le - p["energy_ev"]) <= _tol(le, mn)), "unexplained")
+    else:
+        idn = identify(spec, pk, corr=corr, z_min=z_min)
+        names = [c["element"] for c in idn["elements"]]
+        if corr is None:
+            seen = axis_offset_seen(idn)
+    use = corr if corr is not None else ({"offset_ev": -seen, "gain": 1.0} if seen and abs(seen) < 40 else None)
+    f = fit(spec, names, bg=bg, corr=use)
+    if not elements:
+        kv = float(spec.get("kv") or 15.0)
+        e_top = min(float(e[-1]), kv * 1000.0)
+        all_pk = idn["peaks"]
+
+        def near_any(en, tol):
+            return [p for p in all_pk if abs(p["energy_ev"] - en) <= tol]
+        for _ in range(3):
+            extra = peaks(spec, bg=f["model"], z_min=z_min, corr=use)
+            add = None
+            for p in extra:
+                e_p, tol = p["energy_ev"], _tol(p["energy_ev"], mn)
+                best = None
+                for el in SYMBOLS:
+                    if el in names or el in NOT_PROPOSED:
+                        continue
+                    for fam, d in lines_for(el).items():
+                        if _excited(d["edge_ev"], kv) < 1.05 or _heavier_missing(el, fam, kv, e_top, mn, near_any):
+                            continue
+                        for nm, le, w in d["lines"]:
+                            if nm in ("Ka", "Kb", "La", "Lb", "Ma") and w >= 0.3 and abs(le - e_p) <= tol:
+                                sc = -abs(le - e_p) / tol + (0.3 if el in COMMON else 0.0)
+                                if best is None or sc > best[0]:
+                                    best = (sc, el, fam, nm, le)
+                if best:
+                    add = best
+                    p["is"] = f"{best[1]} {best[3]}"
+                    break
+            if not add:
+                break
+            names.append(add[1])
+            idn["elements"].append({"element": add[1], "family": add[2], "line": add[3], "line_ev": add[4],
+                                    "peak_ev": None, "alternatives": [], "from": "the fit's residual"})
+            f = fit(spec, names, bg=bg, corr=use)
+            # a family the fit leaves at nothing is not evidence: the element goes again
+            if not any(fa["element"] == add[1] and fa["detected"] for fa in f["families"]):
+                names.remove(add[1])
+                idn["elements"].pop()
+                f = fit(spec, names, bg=bg, corr=use)
+                break
+    live = float(spec.get("live_s") or 0.0)
+    real = float(spec.get("real_s") or 0.0)
+    total = float(y.sum())
+    return {"elements": idn["elements"], "peaks": idn["peaks"], "notes": idn["notes"], "families": f["families"],
+            "chi2_per_ch": f["chi2_per_ch"], "counts": int(total), "live_s": round(live, 3), "real_s": round(real, 3),
+            "cps": round(total / live, 1) if live else None,
+            "dead_time": round(1.0 - live / real, 4) if real else None,
+            "axis": ({"calibration": corr} if corr else {"offset_seen_ev": round(seen, 1)} if seen is not None
+                     else None), "_bg": bg, "_model": f["model"]}
+
+
+def element_counts(result: dict) -> dict:
+    """{element: net counts of its strongest detected family} (for maps and ratios)."""
+    out = {}
+    for f in result["families"]:
+        if f["net"] > out.get(f["element"], {"net": -1})["net"]:
+            out[f["element"]] = f
+    return {k: v["net"] for k, v in out.items()}
+
+
+# ---- energy calibration ---------------------------------------------------------------------------------------------
+
+def _locate(y, e, ref, lines, mn, span: float = 50.0):
+    """Where a family's peak sits on the axis: its lines (Gaussians of the detector's width, in their table spacing,
+    by weight) over a straight background, fitted by least squares to the counts over +-1.5 FWHM, the shift scanned
+    over +-span eV in 0.5 eV steps and refined by a parabola. Returns the axis energy matching ref (the blend's
+    table centre)."""
+    f = float(fwhm(ref, mn))
+    sel = (e >= ref - 1.5 * f - span) & (e <= ref + 1.5 * f + span)
+    ee, yy = e[sel], y[sel]
+    wt = 1.0 / np.sqrt(np.maximum(yy, 1.0))
+    ls = [(x, w) for _, x, w in lines if abs(x - ref) <= 2.0 * f]
+    shifts = np.arange(-span, span + 0.25, 0.5)
+    chi = []
+    for d in shifts:
+        g = sum(w * np.exp(-0.5 * ((ee - (x + d)) / (float(fwhm(x, mn)) / 2.3548)) ** 2) for x, w in ls)
+        A = np.vstack([g, np.ones_like(ee), ee - ref]).T * wt[:, None]
+        coef, res, *_ = np.linalg.lstsq(A, yy * wt, rcond=None)
+        r = yy * wt - A @ coef
+        chi.append(float(r @ r))
+    chi = np.array(chi)
+    k = int(np.argmin(chi))
+    d = float(shifts[k])
+    if 0 < k < len(chi) - 1:
+        den = chi[k - 1] - 2 * chi[k] + chi[k + 1]
+        if den > 0:
+            d += 0.5 * (chi[k - 1] - chi[k + 1]) / den * 0.5
+    return ref + d
+
+
+def calibrate(spec: dict, elements, min_z: float = 10.0) -> dict:
+    """The axis from known elements: each main line (Ka, La, Ma) excited (overvoltage >= 1.2), inside the spectrum
+    and clearly there (z >= min_z) is located (the net counts' centroid over +-0.5 FWHM, three times, from the
+    table's energy); then true = offset + gain x axis by least squares over two or more lines spread over >= 1 keV,
+    else an offset only. Returns {offset_ev, gain, lines: [{element, line, table_ev, axis_ev, residual_ev}], ...}."""
+    y = np.asarray(spec["counts"], dtype=float)
+    e = energies(spec)
+    mn = float(spec.get("mn_fwhm_ev") or 130.0)
+    kv = float(spec.get("kv") or 15.0)
+    bg = background(y, e, mn)
+    net = y - bg
+    pts, skipped = [], []
+    for el in elements:
+        for fam, d in lines_for(el).items():
+            nm, le, _ = d["lines"][0]
+            if not (e[0] + 100 < le < min(e[-1], kv * 1000.0) - 100) or _excited(d["edge_ev"], kv) < 1.2:
+                continue
+            # what the peak's centre should read: the lines within half a FWHM of the main one, by weight (Ka1 with
+            # Ka2; La with Lb in light elements)
+            near_ = [(x, w) for _, x, w in d["lines"] if abs(x - le) <= 0.5 * float(fwhm(le, mn))]
+            le = sum(x * w for x, w in near_) / sum(w for _, w in near_)
+            # only a line no other element's (or this one's other) line crowds: within 1.5 FWHM
+            crowd = [f"{o} {n2}" for o in elements for f2, d2 in lines_for(o).items() for n2, x2, w2 in d2["lines"]
+                     if w2 >= 0.1 and abs(x2 - le) <= 1.5 * float(fwhm(le, mn)) and abs(x2 - le) > 0.5 *
+                     float(fwhm(le, mn)) and _excited(d2["edge_ev"], kv) >= 1.05]
+            if crowd:
+                skipped.append({"element": el, "line": nm, "overlaps": crowd[:3]})
+                continue
+            c = _locate(y, e, le, d["lines"], mn)
+            f = float(fwhm(le, mn))
+            sel = (e >= c - 0.6 * f) & (e <= c + 0.6 * f)
+            z = float(net[sel].sum() / math.sqrt(y[sel].sum() + 1.0))
+            if z >= min_z:
+                pts.append({"element": el, "line": nm, "table_ev": round(le, 1), "axis_ev": round(c, 1),
+                            "z": round(z, 1)})
+    if not pts:
+        return {"ok": False, "error": "none of the elements' main lines is clearly in the spectrum", "lines": []}
+    def solve(use):
+        t = np.array([p["table_ev"] for p in use])
+        a = np.array([p["axis_ev"] for p in use])
+        wts = np.sqrt(np.array([p["z"] for p in use]))
+        if len(use) >= 2 and a.max() - a.min() >= 1000.0:
+            A = np.vstack([np.ones_like(a), a]).T * wts[:, None]
+            (o, g), *_ = np.linalg.lstsq(A, t * wts, rcond=None)
+            return float(o), float(g)
+        return float(np.average(t - a, weights=wts)), 1.0
+    # lines under 0.5 keV read off by more than the axis (incomplete charge collection, the window's edges: C Ka
+    # -19 eV against -12 for Ni on the XL, Q18): shown, not used, unless nothing else is there
+    use = [p for p in pts if p["table_ev"] >= 500.0] or list(pts)
+    off, gain = solve(use)
+    # one line far from the others (a crowd the table does not know of): dropped once, beyond 15 eV and 3x the rest
+    res = [abs(p["table_ev"] - (off + gain * p["axis_ev"])) for p in use]
+    if len(use) >= 4:
+        k = int(np.argmax(res))
+        rest = sorted(res)[:-1]
+        if res[k] > max(15.0, 3.0 * float(np.median(rest))):
+            skipped.append({"element": use[k]["element"], "line": use[k]["line"], "off_by_ev": round(res[k], 1)})
+            use.pop(k)
+            off, gain = solve(use)
+    for p in pts:
+        p["residual_ev"] = round(float(p["table_ev"] - (off + gain * p["axis_ev"])), 1)
+        p["used"] = p in use
+    return {"ok": True, "offset_ev": round(float(off), 2), "gain": round(float(gain), 6), "lines": pts,
+            "skipped": skipped, "kv": kv,
+            "rms_ev": round(float(np.sqrt(np.mean([p["residual_ev"] ** 2 for p in use]))), 2)}
+
+
+# ---- files ----------------------------------------------------------------------------------------------------------
+
+def write_msa(path, spec: dict, title: str = "phnt EDS spectrum") -> Path:
+    """EMSA/MAS 1.0, as the Phenom writes it (counts per channel, eV axis, kV, angles, live and real time)."""
+    m = spec.get("meta") or {}
+    t = time.localtime(spec.get("time_s") or time.time())
+    head = [
+        ("FORMAT", "EMSA/MAS Spectral Data File"), ("VERSION", "1.0"), ("TITLE", title[:64]),
+        ("DATE", time.strftime("%d-%b-%Y", t).upper()), ("TIME", time.strftime("%H:%M", t)),
+        ("OWNER", "phnt"), ("NPOINTS", f"{len(spec['counts'])}."), ("NCOLUMNS", "1."), ("XUNITS", "eV"),
+        ("YUNITS", "Counts"), ("DATATYPE", "Y"), ("XPERCHAN", f"{spec['ev_per_ch']:.4f}"),
+        ("OFFSET", f"{spec['offset_ev']:.3f}"), ("XLABEL", "Energy"), ("YLABEL", "Counts"), ("SIGNALTYPE", "EDS"),
+        ("BEAMKV   -kV", f"{float(spec.get('kv') or 0):.3f}"),
+        ("ELEVANGLE-dg", f"{float(m.get('elevation_deg', 28.5)):.1f}"),
+        ("AZIMANGLE-dg", f"{float(m.get('azimuth_deg', 0.0)):.1f}"),
+        ("LIVETIME  -s", f"{float(spec.get('live_s') or 0):.3f}"),
+        ("REALTIME  -s", f"{float(spec.get('real_s') or 0):.3f}"),
+    ]
+    extra = [("#MNFWHM  -eV", f"{float(spec.get('mn_fwhm_ev') or 0):.1f}")]
+    if m.get("wd_m") is not None:
+        extra.append(("#WD      -mm", f"{float(m['wd_m']) * 1000:.3f}"))
+    for k in ("repeats", "spot", "stage_um"):
+        if spec.get(k) is not None:
+            extra.append((f"#PHNT{k.upper()[:7]}", str(spec[k])))
+    lines = [f"#{k:<12}: {v}" for k, v in head] + [f"#{k:<11}: {v}" for k, v in extra]
+    lines.append("#SPECTRUM    : Spectral Data Starts Here")
+    lines += [f"{float(c):.1f}," for c in spec["counts"]]
+    lines.append("#ENDOFDATA   : ")
+    p = Path(path)
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
+def read_msa(path) -> dict:
+    keys, data = {}, []
+    for ln in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        if ln.startswith("#"):
+            k, _, v = ln[1:].partition(":")
+            keys[k.strip().upper()] = v.strip()
+        elif ln.strip():
+            data.append(float(ln.split(",")[0]))
+
+    def num(k, d=None):
+        for kk, v in keys.items():
+            if kk.split()[0] == k:
+                try:
+                    return float(v)
+                except ValueError:
+                    return d
+        return d
+    return {"counts": np.array(data), "offset_ev": num("OFFSET", 0.0), "ev_per_ch": num("XPERCHAN", 10.0),
+            "kv": num("BEAMKV"), "live_s": num("LIVETIME"), "real_s": num("REALTIME"),
+            "mn_fwhm_ev": num("#MNFWHM", 130.0), "meta": {}}
+
+
+# ---- plots ----------------------------------------------------------------------------------------------------------
+
+def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200, h: int = 520) -> np.ndarray:
+    """An RGB image: the spectrum (grey), its background (blue) and fit (red), the peaks labelled."""
+    from . import render
+    img = np.full((h, w, 3), 255, np.uint8)
+    L, R, T, B = 70, 20, 40, 50
+    pw, ph = w - L - R, h - T - B
+    y = np.asarray(spec["counts"], dtype=float)
+    e = energies(spec)
+    kv = float(spec.get("kv") or 15.0)
+    e_hi = min(float(e[-1]), kv * 1000.0 + 500.0)
+    sel = (e >= 0) & (e <= e_hi)
+    top = float(y[(e >= 150) & (e <= e_hi)].max()) if ((e >= 150) & (e <= e_hi)).any() else 1.0
+    top = max(top * 1.12, 1.0)
+
+    def X(ev):
+        return L + ev / e_hi * pw
+
+    def Y(c):
+        return T + ph - np.clip(c, 0.0, top) / top * ph
+    xs, ys = X(e[sel]), Y(y[sel])
+    for x0, y0 in zip(xs.astype(int), ys.astype(int)):
+        img[y0:T + ph, max(L, x0):x0 + 1] = (205, 205, 205)
+    render.polyline(img, xs, ys, (90, 90, 90))
+    if result is not None and result.get("_bg") is not None:
+        render.polyline(img, xs, Y(np.asarray(result["_bg"])[sel]), (40, 90, 200))
+    if result is not None and result.get("_model") is not None:
+        render.polyline(img, xs, Y(np.asarray(result["_model"])[sel]), (200, 40, 40))
+    render.line(img, L, T + ph, L + pw, T + ph)
+    render.line(img, L, T, L, T + ph)
+    step = 1000 if e_hi <= 12000 else 2000
+    for k in range(0, int(e_hi) + 1, step):
+        x = X(k)
+        render.line(img, x, T + ph, x, T + ph + 6)
+        s = f"{k // 1000}"
+        render.text(img, int(x - render.text_size(s)[0] / 2), T + ph + 10, s)
+    render.text(img, L + pw - render.text_size("keV")[0], T + ph + 30, "keV")
+    render.text(img, 5, T - 25, f"{int(top / 1.12)}")
+    render.text(img, L, 8, title[:90])
+    if result is not None:
+        used = []
+        for p in result.get("peaks", [])[:24]:
+            if p.get("is") in (None, "unidentified"):
+                lab = "?"
+            elif p["is"] in ("sum peak", "Si escape"):
+                lab = "sum" if p["is"] == "sum peak" else "esc"
+            else:
+                lab = p["is"]
+            x = int(X(p["energy_ev"]))
+            yy = int(Y(float(np.interp(p["energy_ev"], e, y)))) - 22
+            tw = render.text_size(lab)[0]
+            while any(abs(x - ux) < (tw + uw) / 2 + 4 and abs(yy - uy) < 18 for ux, uy, uw in used):
+                yy -= 18
+            yy = max(T, yy)
+            render.text(img, x - tw // 2, yy, lab, (150, 20, 20) if lab not in ("?", "sum", "esc") else (90, 90, 90))
+            used.append((x, yy, tw))
+    return img
+
+
+def map_panel(maps: dict, title: str = "", cell: int = 256) -> np.ndarray:
+    """Element maps side by side (each scaled to its own range), labelled: an RGB image."""
+    from . import render
+    names = list(maps)
+    if not names:
+        return np.full((40, 200, 3), 255, np.uint8)
+    cols = min(4, len(names))
+    rows = math.ceil(len(names) / cols)
+    pad, lab = 10, 26
+    img = np.full((rows * (cell + lab + pad) + 30, cols * (cell + pad) + pad, 3), 255, np.uint8)
+    render.text(img, pad, 8, title[:80])
+    for k, n in enumerate(names):
+        m = np.asarray(maps[n], dtype=float)
+        lo, hi = float(np.nanmin(m)), float(np.nanmax(m))
+        g = np.clip((m - lo) / (hi - lo if hi > lo else 1.0), 0, 1)
+        ry, rx = max(1, cell // m.shape[0]), max(1, cell // m.shape[1])
+        g = np.repeat(np.repeat(g, ry, axis=0), rx, axis=1)
+        r, c = divmod(k, cols)
+        y0, x0 = 30 + r * (cell + lab + pad) + lab, pad + c * (cell + pad)
+        gh, gw = min(g.shape[0], cell), min(g.shape[1], cell)
+        img[y0:y0 + gh, x0:x0 + gw] = (g[:gh, :gw, None] * 255).astype(np.uint8)
+        render.text(img, x0, y0 - lab + 4, f"{n} (max {hi:.0f})")
+    return img

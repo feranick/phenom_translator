@@ -22,8 +22,8 @@ does not have), anything that changes the instrument's calibration, alignment, p
 | 1 | Read the instrument (read only), machine profile from discovery, study format, validation and estimates, CLI, MCP server, fake XL | **done** |
 | 2a | Requests (a runner in the background, one at a time), the operator's Yes (chat, or the panel), STOP, the watchdog, settings put back; `image` at the current spot, `navcam`; the operator panel (tkinter) | **done**: tested at the XL, H0–H8 (2026-12-01) |
 | 2b | `move` (from the start, back, or a new start), `image` at points, `focus` (autofocus, fine, fixed WD, phnt's focus curve), NavCam <-> SEM as a study needs, the SED | **done**: tested at the XL, J0–J7 (2026.12.01.25) |
-| 3 | `montage` (phnt's own stitching), `series`, `calibration` (grid, stage repeatability), `particles` | **written** (2026.12.01.26), to test at the XL (TESTING K0–K5); `navcam_offset` later |
-| 4 | `eds_point`, `eds_grid`, particles with EDS | |
+| 3 | `montage` (phnt's own stitching), `series`, `calibration` (grid, stage repeatability), `particles` | **written** (2026.12.01.26); K0, K1 passed, K2 to repeat (2026.12.02.4), K3–K5 to test; `navcam_offset` later |
+| 4 | `eds_point` (field or spots), `eds_grid` (element maps from spot spectra), particles with EDS, the `eds_energy` calibration; phnt's own analysis (`eds.py`: background, peaks, identification, net counts) | **written** (2026.12.02.5), to test at the XL (TESTING L0–L7) |
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
 
 Phase 2b moves the stage and the sample (tier 2: backlash-corrected `MoveTo`, `SelectImagingDevice`) but never
@@ -142,7 +142,8 @@ on this instrument; benchmarks with known answers come with each phase.
 | `plan.py` | Time estimates from the measured timings |
 | `runner.py` | A request in its own process: the lock, the operator's Yes, exclusive access, the studies, the watchdog (STOP, door, mode, Standby), the settings put back, results |
 | `panel.py` | The operator panel (tkinter): the SEM's state on its own connection, the request, STOP, Yes/No |
-| `render.py` | PNG previews and the fake XL's TIFFs (numpy and the standard library only) |
+| `render.py` | PNG previews and the fake XL's TIFFs (numpy and the standard library only); a bitmap font and lines for plots |
+| `eds.py` | EDS without Thermo's licensed analysis: the line table, SNIP background, peaks, identification (a heavier family that should show must), a least-squares fit of each element's lines (net counts, errors), the energy calibration, `.msa` files, the spectrum and map PNGs |
 | `webpanel.py` | The panel in a web browser: a local web server (127.0.0.1, a random key) over the same sources as `panel.py` |
 | `netpanel.py` | The browser panel on the network: HTTPS with phnt's (or a given) certificate, one-time codes from the chat, sessions |
 | `connect.py`, `winsetup.py` | The Claude app's entry for another computer; the installer's setup step |
@@ -203,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.5 | 4 | **phase 4**: EDS spectra over the field or at spots, element maps from spot grids, EDS on particles, the energy calibration; phnt's own peak analysis (no quantification) |
 | 2026.12.02.4 | 3 | after K2: one autofocus after a switch for a field under 200 µm; drift measured on binned, low-passed frames |
 | 2026.12.02.3 | 3 | fix: the tkinter panel crashed on opening (02.2) |
 | 2026.12.02.2 | 3 | the panel's Yes waits 2 s and takes only a click; montage false-overlap check by leave-one-out; per-tile timings; per-move time from K0/K1 |

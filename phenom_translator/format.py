@@ -192,6 +192,7 @@ BLOCKS = {
         "elements": F("elements", "elements to look for (default: identify from the spectrum)"),
         "spots": F("pairs", "beam spots in the current field, fractions of the field width, +x right, +y down "
                    "(default: one spectrum over the scanned field)"),
+        "max_spots": F("int", "particles: spectra on at most this many", default=50, lo=1, hi=10000),
     },
     "eds_grid": {
         "grid": F("pair_int", "points [nx, ny]", lo=2, hi=256),
@@ -220,8 +221,7 @@ KINDS = {
                     "blocks": ("sample", "setup", "acquire", "focus", "calibration", "eds"), "phase": 3},
     "particles": {"doc": "particles in a BSD image (sizes, shapes, positions); with an `eds` block, a spectrum on "
                          "each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
-    "eds_point": {"doc": "EDS spectra over the field or at spots; .msa files; peaks and element identification "
-                         "(no quantification without Thermo's Spectroscopy license)",
+    "eds_point": {"doc": "an image, then EDS spectra over the field or at spots; .msa; peaks, elements",
                   "blocks": ("sample", "setup", "acquire", "focus", "eds"), "phase": 4, "eds": True},
     "eds_grid": {"doc": "a coarse element map from spot spectra on a grid (EdsMap is not licensed)",
                  "blocks": ("sample", "setup", "acquire", "focus", "eds", "eds_grid"), "phase": 4, "eds": True},
@@ -235,11 +235,9 @@ CONVENTIONS = [
     "scan_center and eds.spots are fractions of the field WIDTH in image axes: +x right, +y down (= stage −y). "
     "Valid: |x| <= 0.5, |y| <= 0.5 x height/width (±0.28 on a 16:9 field), minus half a sub-field.",
     "kV is positive (PyPhenom reports it negative); presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
-    "EDS: a spectrum cannot be stopped early: keep eds.live_s short (<= limits.eds_live_s_max) and use repeats. "
-    "Raw spectra, peaks and element identification only: quantification and EDS maps need Thermo licenses "
-    "this XL does not have.",
-    "Phase 3 runs everything but EDS (phase 4): calibration navcam_offset and eds_energy, and particles with eds, "
-    "later.",
+    "EDS: a spectrum cannot be stopped early: keep eds.live_s short and use repeats (summed). Spectra, peaks, "
+    "elements and net counts only: no quantification (licensed). The energy axis: the last eds_energy calibration "
+    "at that kV. navcam_offset: later.",
 ]
 
 EXAMPLE = {

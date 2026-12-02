@@ -297,6 +297,27 @@ class Adapter:
         """The Phenom's automatic contrast and brightness for what the detector sees now; returns the new values."""
         raise NotImplementedError
 
+    # ---- EDS (phase 4): only Phenom-level calls and Spectrometer.ClearSpectrum (planning.md: "EDS on this XL") ----
+    def eds_spot(self, center, size_px=None) -> dict:
+        """The beam parked at center [x, y] (fractions of the field width, image axes: +y down) in spot mode; with
+        size_px the scan's frame set to that size first, so that a spot picked in an image of that size lands where
+        it was picked (the live view is 16:9 on the XL, an image may be square). Returns the viewing mode."""
+        raise NotImplementedError
+    def eds_scan(self, center=(0.0, 0.0), size_px=None) -> dict:
+        """Back to the live field scan (Imaging) at center (and size_px): after spots, and at a request's end."""
+        raise NotImplementedError
+    def eds_start(self, live_s: float):
+        """A new spectrum: the pulse processor's spectrum cleared (else it adds to the last: Q21), then counting for
+        live_s of live time. A spectrum cannot be stopped early (Q19): keep live_s short."""
+        raise NotImplementedError
+    def eds_acquiring(self) -> bool: raise NotImplementedError
+    def eds_get(self) -> dict:
+        """The spectrum: {counts (numpy), offset_ev, ev_per_ch, live_s, real_s, kv, mn_fwhm_ev, meta}."""
+        raise NotImplementedError
+    def line_energy(self, element: str, line: str) -> float | None:
+        """PyPhenom's energy (eV) of a line (free: Spectroscopy.LineEnergy), or None."""
+        return None
+
     def status(self) -> dict:
         """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status."""
         return self._reads(self.READS)
@@ -671,6 +692,54 @@ class PhenomAdapter(Adapter):
     def auto_contrast(self):
         self._p.SemAutoContrastBrightness()
         return self.contrast_brightness()
+
+    def _viewing(self, scan_mode, center, size_px=None):
+        v = self._p.GetSemViewingMode()
+        sp = v.scanParams                      # a copy: changed, then given back (as the round-1 tests did)
+        if size_px:
+            sp.size = self.ppi.Size(int(size_px[0]), int(size_px[1]))
+        sp.center = self.ppi.Position(float(center[0]), float(center[1]))
+        v.scanParams = sp
+        v.scanMode = getattr(self.ppi.ScanMode, scan_mode)
+        self._p.SetSemViewingMode(v)
+        return self.viewing_mode()
+
+    def eds_spot(self, center, size_px=None):
+        return self._viewing("Spot", center, size_px)
+
+    def eds_scan(self, center=(0.0, 0.0), size_px=None):
+        return self._viewing("Imaging", center, size_px)
+
+    def eds_start(self, live_s):
+        self._p.Spectrometer.ClearSpectrum()
+        self._p.StartAcquireSpectrum(float(live_s), self.ppi.EdsTimeType.LiveTime)
+
+    def eds_acquiring(self):
+        return bool(self._p.IsAcquiringSpectrum())
+
+    def eds_get(self):
+        import numpy as np
+        a = self._p.GetSpectrum()
+        sp, md = a.spectrum, a.metadata
+        meta = {}
+        for k, name in (("workingDistance", "wd_m"), ("elevationAngle", "elevation_rad"), ("azimuthAngle",
+                        "azimuth_rad"), ("detectorType", "detector"), ("instrumentId", "instrument")):
+            v = getattr(md, k, None)
+            if v is not None:
+                meta[name] = v if isinstance(v, str) else _num(v)
+        if meta.get("elevation_rad") is not None:
+            meta["elevation_deg"] = round(meta["elevation_rad"] * 180 / 3.141592653589793, 2)
+        return {"counts": np.asarray(list(sp.data), dtype=float), "offset_ev": float(sp.offset),
+                "ev_per_ch": float(sp.dispersion), "live_s": float(md.liveTime), "real_s": float(md.realTime),
+                "kv": abs(float(md.highTension)) / 1000.0, "mn_fwhm_ev": _num(getattr(md, "resolution", None)),
+                "meta": meta}
+
+    def line_energy(self, element, line):
+        try:
+            S = self.ppi.Spectroscopy
+            return float(S.LineEnergy(getattr(S.Element, element), getattr(S.Line, line)))
+        except Exception:  # noqa: BLE001 - not in PyPhenom's table: the caller says so
+            return None
 
     def properties(self):
         out = {}

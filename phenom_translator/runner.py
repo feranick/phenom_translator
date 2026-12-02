@@ -214,6 +214,7 @@ class Run:
         self.stroke = None
         self._moving = False
         self._focusing = False
+        self._counting = False       # an EDS spectrum running (it cannot be stopped early: Q19)
         self._cb_detector = None     # the detector the contrast and brightness are set for
         self._view_changed = False   # the sample went under the SEM, or the SED came on: contrast to be set again
         self._partial = None         # a points study's finished points, kept if it is stopped
@@ -258,7 +259,8 @@ class Run:
         self.stop_reason = reason
         self.stop.set()
         self.log(f"watchdog: {reason}")
-        during = "a stage move" if self._moving else "an autofocus" if self._focusing else None
+        during = "a stage move" if self._moving else "an autofocus" if self._focusing else \
+            "an EDS spectrum (it ends by itself: up to its live time)" if self._counting else None
         if during:
             self.results["stopped_during"] = during
         for what, on, fn in (("abort", True, lambda: self.a.abort()),
@@ -343,7 +345,7 @@ class Run:
     @staticmethod
     def _device(s: dict) -> str | None:
         """The imaging device a study needs: Sem, NavCam, or None (the overview, a move)."""
-        if s["kind"] in ("image", "focus", "montage", "series", "calibration", "particles"):
+        if s["kind"] in ("image", "focus", "montage", "series", "calibration", "particles", "eds_point", "eds_grid"):
             return "Sem"
         if s["kind"] == "navcam" and not (s.get("navcam") or {}).get("overview"):
             return "NavCam"
@@ -379,10 +381,29 @@ class Run:
             c = s.get("calibration") or {}
             what = {"grid": f"a grid calibration (pitch {c.get('pitch_um')} µm: pixel size, rotation, stage axes)",
                     "stage_repeatability": f"a stage repeatability test ({c.get('repeats', 5)} moves of "
-                                           f"{c.get('distance_um', 1000):g} µm there and back)"}.get(
+                                           f"{c.get('distance_um', 1000):g} µm there and back)",
+                    "eds_energy": f"an EDS energy calibration on {', '.join(c.get('elements') or [])} "
+                                  f"({(s.get('eds') or {}).get('repeats', 3)} x "
+                                  f"{(s.get('eds') or {}).get('live_s', 10):g} s over the field; kept for this kV)"}.get(
                 c.get("target"), f"calibration {c.get('target')}")
         elif k == "particles":
             what = "particles in an SEM image at the current spot (sizes, shapes, positions)"
+            if s.get("eds") is not None:
+                e = s.get("eds") or {}
+                what += (f", then an EDS spectrum of {e.get('live_s', 2):g} s on each of up to "
+                         f"{e.get('max_spots', 50)} (the beam parked on each)")
+        elif k == "eds_point":
+            e = s.get("eds") or {}
+            sp = e.get("spots") or []
+            rep = f"{e.get('repeats', 1)} x {e.get('live_s', 2):g} s live" if e.get("repeats", 1) > 1 else \
+                f"{e.get('live_s', 2):g} s live"
+            what = (f"an SEM image, then EDS spectra at {len(sp)} spot(s) in it ({rep} each; the beam parked on "
+                    "each spot)" if sp else f"an SEM image, then an EDS spectrum over the field ({rep})")
+        elif k == "eds_grid":
+            e, g = s.get("eds") or {}, s.get("eds_grid") or {}
+            nx, ny = g.get("grid", [8, 8])
+            what = (f"an SEM image, then a {nx} x {ny} grid of EDS spot spectra over the field "
+                    f"({e.get('live_s', 2):g} s live each: element maps)")
         else:
             pts = s.get("points") or []
             what = (f"{len(pts)} SEM image(s) at stage points up to "
@@ -499,6 +520,12 @@ class Run:
             return {}
         done, errors = {}, {}
         f = self.found
+        if "scan" in self.changed and f.get("view"):
+            try:
+                v = f["view"]
+                done["scan"] = self.a.eds_scan(v.get("center") or [0.0, 0.0], v.get("size_px"))
+            except Exception as e:  # noqa: BLE001
+                errors["scan"] = f"{type(e).__name__}: {e}"
         if "stage" in self.changed and self.home:
             try:
                 st = self.a.move_to(*self.home)
@@ -1191,6 +1218,8 @@ class Run:
         from . import analysis
         c = s.get("calibration") or {}
         t = c.get("target")
+        if t == "eds_energy":
+            return self.run_eds_energy(name, s)
         set_, acq = self._prepare(s)
         f = s.get("focus") if "focus" in s else None
         focus = self.focus(f, s) if f else None
@@ -1288,18 +1317,23 @@ class Run:
         r = analysis.particles(res["array"], px_um, p.get("threshold", "auto"), float(p.get("min_diameter_um", 1.0)),
                                bool(p.get("exclude_edge", True)), int(p.get("max_particles", 200)))
         lab = r.pop("labels")
+        eds_summary = None
+        if s.get("eds") is not None and r["particles"]:
+            eds_summary = self.particles_eds(name, s, r["particles"], px_um * acq["size_px"][0], acq)
         st = self.a.stage()
         for q in r["particles"]:            # the stage position of each particle (image y down = stage -y)
             q["stage_mm"] = [round(st["x_m"] * 1e3 + q["dx_um"] / 1000, 5), round(st["y_m"] * 1e3 - q["dy_um"] / 1000, 5)]
             q["offset_um"] = [round((st["x_m"] - self.home[0]) * 1e6 + q["dx_um"], 3),
                               round((st["y_m"] - self.home[1]) * 1e6 - q["dy_um"], 3)] if self.home else None
         cols = ("n", "diameter_um", "major_um", "minor_um", "aspect", "angle_deg", "area_um2", "x_px", "y_px",
-                "stage_x_mm", "stage_y_mm")
+                "stage_x_mm", "stage_y_mm") + (("elements",) if eds_summary else ())
         lines = [",".join(cols)]
         for n, q in enumerate(r["particles"], 1):
-            lines.append(",".join(str(v) for v in (n, q["diameter_um"], q["major_um"], q["minor_um"], q["aspect"],
-                                                   q["angle_deg"], q["area_um2"], q["x_px"], q["y_px"],
-                                                   q["stage_mm"][0], q["stage_mm"][1])))
+            row = [n, q["diameter_um"], q["major_um"], q["minor_um"], q["aspect"], q["angle_deg"], q["area_um2"],
+                   q["x_px"], q["y_px"], q["stage_mm"][0], q["stage_mm"][1]]
+            if eds_summary:
+                row.append(" ".join((q.get("eds") or {}).get("elements") or []))
+            lines.append(",".join(str(v) for v in row))
         (self.folder / f"{name}_particles.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
         over = analysis.outline(res["array"], lab, {q["label"] for q in r["particles"]})
         render.png(self.folder / f"{name}_outlines.png", render.preview(over, 1024))
@@ -1313,9 +1347,350 @@ class Run:
                "largest": r["particles"][:10],
                "files": {**files, "csv": f"{name}_particles.csv", "outlines": f"{name}_outlines.png",
                          "particles": f"{name}_particles.json"}}
+        if eds_summary:
+            out["eds"] = eds_summary
         if focus:
             out["focus"] = focus
         return out
+
+    # ---- phase 4: EDS ------------------------------------------------------------------------------------------
+    CALIBRATION = "eds_calibration.json"     # the energy axis' correction per kV (an eds_energy calibration)
+
+    def _eds_ready(self):
+        st = self.a.spectrometer() or {}
+        if st.get("acquiring"):
+            raise RuntimeError("the EDS detector is counting for someone else (a spectrum started in the Phenom UI?)")
+        t = st.get("temperature_k")
+        if t is not None and t > 245.0:
+            raise RuntimeError(f"the EDS detector is not cold yet ({t} K; it works at ~235 K)")
+
+    def _eds_view(self):
+        """The live view as found, kept once (put back at the end: the scan mode, its centre and size)."""
+        if "view" not in self.found:
+            self.found["view"] = self.a.viewing_mode()
+        self.changed.add("scan")
+
+    def eds_corr(self, kv: float):
+        """The energy axis' correction kept for this kV (eds_energy calibration), or None."""
+        c = store.read(self.CALIBRATION).get(f"{float(kv):.1f}")
+        return {"offset_ev": c["offset_ev"], "gain": c["gain"]} if c else None
+
+    def eds_count(self, live_s: float, repeats: int) -> dict:
+        """repeats spectra of live_s each (clear, start, wait, get), summed; each checked to be a fresh spectrum
+        (its real time about the live time asked: a running total would be a multiple, Q21). STOP is acted on when
+        the spectrum in progress ends (nothing stops one early, Q19)."""
+        total, parts = None, []
+        for _ in range(int(repeats)):
+            self.check()
+            self.a.keep_awake()
+            t0 = time.time()
+            self._counting = True
+            try:
+                self.a.eds_start(float(live_s))
+                limit = time.time() + 3.0 * float(live_s) + 15.0
+                while self.a.eds_acquiring():
+                    if time.time() > limit:
+                        raise RuntimeError(f"the spectrum did not end within {3 * live_s + 15:.0f} s")
+                    time.sleep(0.05)
+            finally:
+                self._counting = False
+            sp = self.a.eds_get()
+            if sp["real_s"] > 2.0 * float(live_s) + 1.0:
+                raise RuntimeError(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live: it added to an "
+                                   "earlier one (not cleared); refused")
+            parts.append({"live_s": round(sp["live_s"], 3), "real_s": round(sp["real_s"], 3),
+                          "counts": int(np.sum(sp["counts"])), "wall_s": round(time.time() - t0, 2)})
+            if total is None:
+                total = dict(sp, counts=np.asarray(sp["counts"], dtype=float).copy())
+            else:
+                if len(sp["counts"]) != len(total["counts"]) or abs(sp["ev_per_ch"] - total["ev_per_ch"]) > 1e-6:
+                    raise RuntimeError("the spectra's energy axes differ between repeats")
+                total["counts"] = total["counts"] + np.asarray(sp["counts"], dtype=float)
+                total["live_s"] += sp["live_s"]
+                total["real_s"] += sp["real_s"]
+            self.check()
+        total["repeats"] = len(parts)
+        total["time_s"] = time.time()
+        if len(parts) > 1:
+            # stability: counts per live second between repeats, against counting statistics
+            r = np.array([p["counts"] / p["live_s"] for p in parts])
+            expect = float(np.sqrt(np.mean([p["counts"] for p in parts]))) / float(np.mean([p["live_s"] for p in parts]))
+            total["stability"] = {"cps": [round(float(x), 1) for x in r], "spread_cps": round(float(r.std()), 1),
+                                  "poisson_cps": round(expect, 1)}
+        total["parts"] = parts
+        return total
+
+    def _eds_settings(self, s: dict) -> dict:
+        e = s.get("eds") or {}
+        return {"live_s": float(e.get("live_s", 2.0)), "repeats": int(e.get("repeats", 1)),
+                "elements": e.get("elements") or None}
+
+    def _spectrum_out(self, tag: str, sp: dict, kv: float, e: dict, title: str, extra: dict | None = None) -> dict:
+        """The spectrum analysed and written: .msa, a JSON of the analysis, a PNG. Returns what the results show."""
+        from . import eds, render
+        sp.setdefault("kv", kv)
+        corr = self.eds_corr(sp.get("kv") or kv)
+        r = eds.analyse(sp, elements=e["elements"], corr=corr)
+        eds.write_msa(self.folder / f"{tag}.msa", sp, title=title)
+        render.png(self.folder / f"{tag}.png", eds.plot(sp, r, title=title))
+        keep = {k: v for k, v in r.items() if not k.startswith("_")}
+        store.write_json(self.folder / f"{tag}.json", {"spectrum": tag, **(extra or {}), **keep,
+                                                       "stability": sp.get("stability"), "parts": sp.get("parts")})
+        det = [f for f in r["families"] if f["detected"]]
+        out = {"elements": sorted({f["element"] for f in det}, key=lambda el: -max(
+                   f["net"] for f in det if f["element"] == el)),
+               "net_cps": {f"{f['element']} {f['family']}": f["cps"] for f in det},
+               "counts": r["counts"], "live_s": r["live_s"], "dead_time": r["dead_time"],
+               "unidentified_kev": [round(p["energy_ev"] / 1000, 3) for p in r["peaks"] if p.get("is") == "unidentified"],
+               "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json"}}
+        amb = {c["element"]: c["alternatives"] for c in r["elements"] if c.get("alternatives")}
+        if amb:
+            out["could_also_be"] = amb
+        if r.get("axis"):
+            out["axis"] = r["axis"]
+        if sp.get("stability"):
+            out["stability"] = sp["stability"]
+        out["_result"] = r
+        return out
+
+    def _spots_image(self, name: str, s: dict, set_: dict, acq: dict):
+        """The image the spots are placed on (and shown on): one SEM image of the field."""
+        res, dt = self._acquire(acq)
+        files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
+        return res, files
+
+    def _mark(self, arr, spots, size_px, tag_fmt="{n}"):
+        """An RGB copy of the image with each spot marked (a cross and its number)."""
+        from . import render
+        a = render.to_u8(render.preview(arr, 1024))
+        if a.ndim == 2:
+            a = np.stack([a] * 3, axis=-1)
+        a = a.copy()
+        h, w = a.shape[:2]
+        for n, (x, y) in enumerate(spots, 1):
+            cx, cy = (x + 0.5) * w, y * w + h / 2.0
+            render.line(a, cx - 8, cy, cx + 8, cy, (255, 40, 40), 2)
+            render.line(a, cx, cy - 8, cx, cy + 8, (255, 40, 40), 2)
+            render.text(a, int(cx + 6), int(cy + 4), tag_fmt.format(n=n), (255, 220, 40), 2)
+        return a
+
+    def run_eds_point(self, name: str, s: dict) -> dict:
+        from . import render
+        self._eds_ready()
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        e = self._eds_settings(s)
+        spots = [[float(x), float(y)] for x, y in ((s.get("eds") or {}).get("spots") or [])]
+        kv = self.a.high_tension()["kv"]
+        res, files = self._spots_image(name, s, set_, acq)
+        self._eds_view()
+        out_spots = []
+        self._partial = {"name": name, "kind": "eds_point", "setup": set_, "points": out_spots,
+                         "of": max(len(spots), 1)}
+        try:
+            if spots:
+                for n, (x, y) in enumerate(spots, 1):
+                    vm = self.a.eds_spot([x, y], acq["size_px"])
+                    if vm.get("outside"):
+                        raise RuntimeError(f"spot {n} [{x}, {y}] is outside the scanned frame")
+                    sp = self.eds_count(e["live_s"], e["repeats"])
+                    tag = f"{name}_s{n:02d}"
+                    o = self._spectrum_out(tag, sp, kv, e, f"{name} spot {n} [{x:+.3f}, {y:+.3f}] {kv:g} kV",
+                                           {"spot": [x, y]})
+                    o.pop("_result")
+                    out_spots.append({"spot": n, "at": [x, y], **o})
+                    self.state(point=n, points=len(spots))
+            else:
+                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+                sp = self.eds_count(e["live_s"], e["repeats"])
+                o = self._spectrum_out(f"{name}_field", sp, kv, e, f"{name} field {kv:g} kV")
+                o.pop("_result")
+                out_spots.append({"spot": None, "at": "field", **o})
+        finally:
+            try:
+                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+            except Exception as ex:  # noqa: BLE001 - put back at the end in any case (restore)
+                self.log(f"scan mode: {ex}")
+        if res.get("array") is not None and spots:
+            render.png(self.folder / f"{name}_spots.png", self._mark(res["array"], spots, acq["size_px"]))
+            files["spots"] = f"{name}_spots.png"
+        out = {"ok": True, "kind": "eds_point", "setup": set_, "kv": kv, "files": files, "spectra": out_spots}
+        if focus:
+            out["focus"] = focus
+        return out
+
+    def run_eds_grid(self, name: str, s: dict) -> dict:
+        from . import eds, render
+        self._eds_ready()
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        e = self._eds_settings(s)
+        g = s.get("eds_grid") or {}
+        nx, ny = (int(v) for v in g.get("grid", [8, 8]))
+        w, h = acq["size_px"]
+        aw, ah = g.get("area") or [1.0, h / w]
+        ah = min(float(ah), h / w)
+        xs = [(-aw / 2 + (i + 0.5) * aw / nx) for i in range(nx)]
+        ys = [(-ah / 2 + (j + 0.5) * ah / ny) for j in range(ny)]
+        kv = self.a.high_tension()["kv"]
+        res, files = self._spots_image(name, s, set_, acq)
+        self._eds_view()
+        corr = self.eds_corr(kv)
+        total, cube, counts_map, done = None, {}, np.zeros((ny, nx)), 0
+        self._partial = {"name": name, "kind": "eds_grid", "setup": set_, "points": [], "of": nx * ny}
+        found = set(e["elements"] or [])
+        try:
+            for j, y in enumerate(ys):
+                order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)     # snake: shorter beam jumps
+                for i in order:
+                    self.a.eds_spot([xs[i], y], acq["size_px"])
+                    sp = self.eds_count(e["live_s"], e["repeats"])
+                    cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
+                    counts_map[j, i] = float(cube[(i, j)].sum())
+                    total = dict(sp, counts=cube[(i, j)].copy()) if total is None else \
+                        dict(total, counts=total["counts"] + cube[(i, j)], live_s=total["live_s"] + sp["live_s"],
+                             real_s=total["real_s"] + sp["real_s"])
+                    done += 1
+                    self._partial["points"].append({"point": done, "at": [xs[i], y]})
+                    self.state(point=done, points=nx * ny)
+        finally:
+            try:
+                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"scan mode: {ex}")
+        # the elements: from the sum of all points (or those given), then each point fitted with them
+        r_sum = eds.analyse(dict(total, kv=total.get("kv") or kv), elements=e["elements"], corr=corr)
+        names = sorted({fa["element"] for fa in r_sum["families"] if fa["detected"]} | found)
+        maps = {el: np.zeros((ny, nx)) for el in names}
+        bg_sum = r_sum["_bg"]
+        for (i, j), c in cube.items():
+            sp = dict(total, counts=c, live_s=total["live_s"] / len(cube), real_s=total["real_s"] / len(cube))
+            # the background: the sum's, scaled to this point's counts (a point's own has too few counts)
+            scale = c.sum() / max(total["counts"].sum(), 1.0)
+            fr = eds.fit(sp, names, bg=bg_sum * scale, corr=corr)
+            best = {}
+            for fa in fr["families"]:
+                best[fa["element"]] = max(best.get(fa["element"], 0.0), fa["net"])
+            for el in names:
+                maps[el][j, i] = best.get(el, 0.0)
+        tag = f"{name}_sum"
+        o = self._spectrum_out(tag, dict(total, kv=total.get("kv") or kv), kv, e,
+                               f"{name}: sum of {nx} x {ny} points, {kv:g} kV")
+        o.pop("_result")
+        np.save(self.folder / f"{name}_maps.npy", np.stack([maps[el] for el in names]) if names else np.zeros((0, ny, nx)))
+        render.png(self.folder / f"{name}_maps.png",
+                   eds.map_panel({**{el: maps[el] for el in names}, "counts": counts_map},
+                                 title=f"{name}: net counts per point, {nx} x {ny}, {e['live_s']:g} s live"))
+        store.write_json(self.folder / f"{name}_maps.json", {
+            "study": name, "elements": names, "grid": [nx, ny], "spots_x": xs, "spots_y": ys,
+            "maps": {el: [[round(float(v), 1) for v in row] for row in maps[el]] for el in names},
+            "counts": [[int(v) for v in row] for row in counts_map]})
+        if res.get("array") is not None:
+            pts = [[x, y] for y in ys for x in xs]
+            render.png(self.folder / f"{name}_grid.png", self._mark(res["array"], pts, acq["size_px"], tag_fmt=""))
+            files["grid"] = f"{name}_grid.png"
+        files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
+                     sum_msa=o["files"]["msa"], sum_png=o["files"]["png"])
+        out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny],
+               "area": [round(aw, 4), round(ah, 4)], "elements": names, "sum": {k: v for k, v in o.items()
+                                                                                if k != "files"},
+               "range_per_point": {el: [round(float(maps[el].min()), 1), round(float(maps[el].max()), 1)]
+                                   for el in names}, "files": files}
+        if focus:
+            out["focus"] = focus
+        return out
+
+    def run_eds_energy(self, name: str, s: dict) -> dict:
+        """The energy axis from a sample of known elements: a spectrum over the field (or at eds.spots[0]), the
+        main lines located, true = offset + gain x axis; kept per kV (eds_calibration.json) and used for phnt's peak
+        positions and fits from then on. Also PyPhenom's line energies against phnt's table (L1)."""
+        from . import eds
+        self._eds_ready()
+        c = s.get("calibration") or {}
+        els = list(c.get("elements") or [])
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        e = dict(self._eds_settings(s), elements=els)
+        e["live_s"] = float((s.get("eds") or {}).get("live_s", 10.0))
+        e["repeats"] = int((s.get("eds") or {}).get("repeats", 3))
+        kv = self.a.high_tension()["kv"]
+        self._eds_view()
+        spots = (s.get("eds") or {}).get("spots") or []
+        try:
+            if spots:
+                self.a.eds_spot(spots[0], acq["size_px"])
+            else:
+                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+            sp = self.eds_count(e["live_s"], e["repeats"])
+        finally:
+            try:
+                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"scan mode: {ex}")
+        sp["kv"] = sp.get("kv") or kv
+        cal = eds.calibrate(sp, els)
+        before = self.eds_corr(sp["kv"])
+        o = self._spectrum_out(f"{name}_spectrum", sp, kv, e, f"{name}: {', '.join(els)} {kv:g} kV")
+        o.pop("_result")
+        table = []
+        for el in els:
+            for fam, d in eds.lines_for(el).items():
+                nm, le, _ = d["lines"][0]
+                pp = self.a.line_energy(el, nm)
+                if pp is not None:
+                    table.append({"line": f"{el} {nm}", "phnt_ev": le, "pyphenom_ev": round(pp, 1),
+                                  "diff_ev": round(pp - le, 1)})
+        out = {"ok": bool(cal.get("ok")), "kind": "calibration", "target": "eds_energy", "setup": set_, "kv": kv,
+               "elements": els, "calibration": cal, "before": before, "spectrum": o, "line_table": table}
+        if cal.get("ok"):
+            keep = store.read(self.CALIBRATION)
+            keep[f"{float(sp['kv']):.1f}"] = {"offset_ev": cal["offset_ev"], "gain": cal["gain"],
+                                              "rms_ev": cal["rms_ev"], "lines": cal["lines"], "request": self.id,
+                                              "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+            store.write(self.CALIBRATION, keep)
+            out["kept"] = f"{self.CALIBRATION} at {float(sp['kv']):.1f} kV"
+        else:
+            out["error"] = cal.get("error")
+        store.write_json(self.folder / f"{name}.json", {"study": name, **out})
+        out["files"] = {"json": f"{name}.json", **o["files"]}
+        if focus:
+            out["focus"] = focus
+        return out
+
+    def particles_eds(self, name: str, s: dict, parts: list, fw_um: float, acq: dict) -> dict:
+        """A spot spectrum at each particle's centre (the largest first, up to eds.max_spots): its elements."""
+        e = self._eds_settings(s)
+        cap = int((s.get("eds") or {}).get("max_spots", 50))
+        kv = self.a.high_tension()["kv"]
+        self._eds_ready()
+        self._eds_view()
+        done = []
+        try:
+            for n, q in enumerate(parts[:cap], 1):
+                x, y = q["dx_um"] / fw_um, q["dy_um"] / fw_um
+                self.a.eds_spot([x, y], acq["size_px"])
+                sp = self.eds_count(e["live_s"], e["repeats"])
+                o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
+                                       {"particle": n})
+                o.pop("_result")
+                q["eds"] = {"elements": o["elements"], "net_cps": o["net_cps"], "files": o["files"]}
+                done.append(n)
+                self.state(point=n, points=min(cap, len(parts)))
+        finally:
+            try:
+                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"scan mode: {ex}")
+        groups = {}
+        for q in parts[:cap]:
+            if q.get("eds"):
+                key = "+".join(q["eds"]["elements"][:3]) or "none"
+                groups[key] = groups.get(key, 0) + 1
+        return {"spectra": len(done), "of": len(parts), "by_main_elements": dict(sorted(groups.items(),
+                                                                                       key=lambda kv_: -kv_[1]))}
 
     def run_focus(self, name: str, s: dict) -> dict:
         self.need_device("Sem")
@@ -1399,7 +1774,8 @@ class Run:
                 try:
                     r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
                          "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
-                         "calibration": self.run_calibration, "particles": self.run_particles}[s["kind"]](name, s)
+                         "calibration": self.run_calibration, "particles": self.run_particles,
+                         "eds_point": self.run_eds_point, "eds_grid": self.run_eds_grid}[s["kind"]](name, s)
                 except Stop:
                     raise
                 except Exception as e:  # noqa: BLE001 - one study fails, the request goes on

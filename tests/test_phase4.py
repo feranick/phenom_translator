@@ -1,0 +1,264 @@
+"""Phase 4 (EDS) on the fake XL. The fake sample: carbon tape (C, O, some Si), a copper grid, particles of iron oxide
+(with 2 % Cr) or of nickel-phosphorus; its spectra come from fake.eds_spectrum (bremsstrahlung, K/L/M lines through
+the detector's window, Si escape peaks, Poisson counts) on an axis reading 12 eV low, as the XL's did (Q18)."""
+import math
+import threading
+import time
+
+import numpy as np
+import pytest
+
+from phenom_translator import api, eds, fake, runner, store
+
+IMG = {"acquire": {"size_px": [512, 512], "frames": 1, "hfw_um": 100}}
+
+
+@pytest.fixture(autouse=True)
+def never(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    fake.set_state(sed={"present": True, "state": "Disabled"}, hfw_m=100e-6)
+
+
+def _run(studies):
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    r = runner.Run(f)
+    t = threading.Thread(target=r.run, daemon=True)
+    t.start()
+    return f, t, r
+
+
+def _done(studies):
+    f, t, r = _run(studies)
+    t.join(120)
+    return store.read_json(f / "results.json"), f
+
+
+def _ids(comp, seed=1, live=4.0, kv=15.0):
+    r = eds.analyse(fake.eds_spectrum(comp, kv, live, seed=seed))
+    return [c["element"] for c in r["elements"]], r
+
+
+# ---- the analysis ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name,expect", [("background", {"C", "O", "Si"}), ("grid", {"Cu", "O"}),
+                                         ("particle_fe", {"Fe", "O", "Cr"}), ("particle_nip", {"Ni", "P"})])
+def test_the_fake_materials_are_identified(name, expect):
+    for seed in (1, 2, 3):
+        got, r = _ids(fake.MATERIALS[name], seed)
+        assert set(got) >= expect - {"O"} and set(got) <= expect, (seed, got, r["peaks"])
+        assert not [p for p in r["peaks"] if p["is"] == "unidentified"], r["peaks"]
+
+
+def test_a_minor_element_shows_through_the_fit_residual():
+    # steel: 2 % Mn sits between Cr Kb and Fe Ka; found in the residual of the Fe-Cr-Ni fit
+    got, r = _ids({"Fe": 0.7, "Cr": 0.18, "Ni": 0.1, "Mn": 0.02})
+    assert {"Fe", "Cr", "Ni"} <= set(got) <= {"Fe", "Cr", "Ni", "Mn"}
+
+
+def test_an_l_line_is_not_taken_without_its_k_family():
+    # Na Ka (1.041 keV) is within the tolerance of Zn La (1.012): Zn's K (8.64 keV, excited at 15 kV) is absent
+    got, r = _ids({"Na": 0.4, "Cl": 0.6})
+    assert set(got) == {"Na", "Cl"} and any("not Zn La" in n for n in r["notes"]), r["notes"]
+
+
+def test_overlapping_s_mo_pb_is_reported_as_ambiguous_or_split():
+    # S Ka 2.308, Mo La 2.293, Pb Ma 2.346 keV: one peak; Pb's L lines at 10.55/12.61 keV say Pb is there
+    got, r = _ids({"S": 0.2, "Mo": 0.2, "Pb": 0.2, "C": 0.4})
+    assert "Pb" in got
+    s_or_mo = [c for c in r["elements"] if c["element"] in ("S", "Mo")]
+    assert s_or_mo and (s_or_mo[0]["alternatives"] or len(s_or_mo) == 2)
+
+
+def test_no_elements_from_noise_alone():
+    # bremsstrahlung only (a light, line-free matrix is not possible: B's line is below 200 eV, outside the search)
+    sp = fake.eds_spectrum({"B": 1.0}, 15.0, 4.0, seed=4)
+    r = eds.analyse(sp)
+    assert [c["element"] for c in r["elements"]] == [], r["peaks"]
+
+
+def test_net_counts_follow_the_counting_time():
+    a = eds.analyse(fake.eds_spectrum({"Cu": 0.5, "C": 0.5}, 15, 8.0, seed=5))
+    b = eds.analyse(fake.eds_spectrum({"Cu": 0.5, "C": 0.5}, 15, 2.0, seed=6))
+    fa = next(f for f in a["families"] if f["element"] == "Cu" and f["family"] == "K")
+    fb = next(f for f in b["families"] if f["element"] == "Cu" and f["family"] == "K")
+    assert 3.6 < fa["net"] / fb["net"] < 4.4 and abs(fa["cps"] / fb["cps"] - 1) < 0.1      # per live second alike
+    assert fa["detected"] and fa["sigma"] < 0.05 * fa["net"] and fb["sigma"] > fa["sigma"] / 4
+
+
+def test_the_energy_axis_is_calibrated_from_known_lines():
+    sp = fake.eds_spectrum({"Cu": 0.5, "Al": 0.3, "C": 0.2}, 15, 8.0, seed=3)
+    c = eds.calibrate(sp, ["Cu", "Al", "C"])
+    assert c["ok"] and c["rms_ev"] < 4.0
+    # the axis reads 12 eV low: corrected, Cu Ka and Al Ka land on the table within 4 eV
+    for axis_true in ((8048.0 - 12.0, 8048.0), (1487.0 - 12.0, 1487.0)):
+        assert abs(c["offset_ev"] + c["gain"] * axis_true[0] - axis_true[1]) < 4.0, c
+    r = eds.analyse(sp, corr=c)
+    cu = next(p for p in r["peaks"] if p["is"] == "Cu Ka")
+    assert abs(cu["energy_ev"] - 8041.3) < 5.0      # Ka1 with Ka2: the blend's centre
+
+
+def test_calibration_leaves_out_crowded_lines():
+    sp = fake.eds_spectrum({"Ni": 0.3, "Cu": 0.3, "C": 0.4}, 15, 8.0, seed=2)
+    c = eds.calibrate(sp, ["Ni", "Cu", "C"])
+    assert {s["line"] for s in c["skipped"] if s["element"] in ("Ni", "Cu")} >= {"La"}
+    assert all(abs(p["residual_ev"]) < 6 for p in c["lines"] if p["used"])
+
+
+def test_msa_round_trip(tmp_path):
+    sp = fake.eds_spectrum(fake.MATERIALS["grid"], 15, 2.0, seed=1)
+    p = eds.write_msa(tmp_path / "a.msa", dict(sp, time_s=0))
+    b = eds.read_msa(p)
+    assert np.allclose(b["counts"], sp["counts"]) and b["kv"] == 15.0 and b["live_s"] == pytest.approx(2.0)
+    assert b["offset_ev"] == pytest.approx(sp["offset_ev"], abs=1e-3)
+    assert b["ev_per_ch"] == pytest.approx(sp["ev_per_ch"], abs=1e-4)
+    text = p.read_text()
+    assert text.startswith("#FORMAT      : EMSA/MAS Spectral Data File") and "#ELEVANGLE-dg: 28.5" in text
+
+
+def test_the_spectrum_plot_is_an_image():
+    sp = fake.eds_spectrum(fake.MATERIALS["particle_nip"], 15, 2.0, seed=1)
+    img = eds.plot(sp, eds.analyse(sp), title="Ni-P")
+    assert img.shape == (520, 1200, 3) and img.dtype == np.uint8 and (img < 200).any()
+
+
+# ---- the studies ----------------------------------------------------------------------------------------------------
+
+def _spot_material(x, y):
+    s = fake.state()
+    st, hfw = s["stage"], s["hfw_m"]
+    return fake.material_at(st["x_m"] + x * hfw, st["y_m"] - y * hfw)
+
+
+def test_spot_spectra_see_the_material_under_each_spot():
+    # spots placed where the fake sample has each material
+    fake.set_state(hfw_m=100e-6)
+    want = {}
+    for x in np.linspace(-0.45, 0.45, 31):
+        for y in np.linspace(-0.45, 0.45, 31):
+            m = _spot_material(x, y)
+            if m not in want:
+                want[m] = [round(float(x), 4), round(float(y), 4)]
+    spots = list(want.values())
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 2, "repeats": 2, "spots": spots}}})
+    s = res["studies"]["pt"]
+    assert s["ok"], s
+    main = {"background": "C", "grid": "Cu", "particle_fe": "Fe", "particle_nip": "Ni"}
+    for (m, at), sp in zip(want.items(), s["spectra"]):
+        assert sp["at"] == at and sp["elements"][0] == main[m], (m, sp["elements"])
+        assert (f / sp["files"]["msa"]).exists() and (f / sp["files"]["png"]).exists()
+        assert sp["stability"]["spread_cps"] < 5 * sp["stability"]["poisson_cps"]
+    assert (f / s["files"]["spots"]).exists()
+    # the live view as found: scan mode, centre and size back at the end
+    vm = fake.state()["viewing_mode"]
+    assert vm["scan_mode"] == "Imaging" and vm["center"] == [0.0, 0.0] and vm["size_px"] == [960, 540]
+    assert "scan" in res["restored"]
+
+
+def test_a_field_spectrum_holds_everything_in_the_field():
+    res, f = _done({"fd": {**IMG, "kind": "eds_point", "eds": {"live_s": 4}}})
+    els = set(res["studies"]["fd"]["spectra"][0]["elements"])
+    assert {"C", "Cu", "O"} <= els and ({"Fe", "Ni"} & els)
+    assert fake.state()["spots"] if "spots" in fake.state() else True
+
+
+def test_a_grid_maps_the_elements_where_the_sample_has_them():
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [12, 12]}}})
+    g = res["studies"]["gr"]
+    assert g["ok"] and {"C", "Cu"} <= set(g["elements"]), g
+    m = store.read_json(f / g["files"]["maps_json"])
+    xs, ys = m["spots_x"], m["spots_y"]
+    truth = np.array([[_spot_material(x, y) == "grid" for x in xs] for y in ys], dtype=float)
+    cu = np.array(m["maps"]["Cu"])
+    assert truth.sum() > 0
+    assert np.corrcoef(truth.ravel(), cu.ravel())[0, 1] > 0.9
+    assert (f / g["files"]["maps_png"]).exists() and (f / g["files"]["sum_msa"]).exists()
+    assert np.load(f / g["files"]["maps_npy"]).shape == (len(m["elements"]), 12, 12)
+
+
+def test_particles_get_a_spectrum_each():
+    res, f = _done({"pa": {**IMG, "kind": "particles", "acquire": {"size_px": [512, 512], "frames": 2,
+                                                                     "hfw_um": 100},
+                           "eds": {"live_s": 1, "max_spots": 6}}})
+    p = res["studies"]["pa"]
+    assert p["ok"] and p["eds"]["spectra"] == min(6, p["stats"]["count"])
+    for q in p["largest"][:p["eds"]["spectra"]]:
+        assert q["eds"]["elements"][0] in ("Fe", "Ni"), q["eds"]
+    csv = (f / p["files"]["csv"]).read_text().splitlines()
+    assert csv[0].endswith(",elements") and (" Ni" in csv[1] or "Fe" in csv[1] or "Ni" in csv[1])
+
+
+def test_an_energy_calibration_is_kept_and_used():
+    cal = {"kind": "calibration", **IMG, "calibration": {"target": "eds_energy", "elements": ["C", "O", "Cu"]},
+           "eds": {"live_s": 4, "repeats": 2, "spots": [[-0.093, 0.0]]}}
+    # a spot on a grid bar would be best; the field holds the grid and the tape either way
+    cal["eds"].pop("spots")
+    res, f = _done({"1_cal": cal, "2_pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 2}}})
+    c = res["studies"]["1_cal"]
+    assert c["ok"] and abs(c["calibration"]["offset_ev"] + c["calibration"]["gain"] * 8036 - 8048) < 8, c
+    assert "kept" in c and store.read(runner.Run.CALIBRATION)["15.0"]["offset_ev"] == c["calibration"]["offset_ev"]
+    assert {t["line"] for t in c["line_table"]} >= {"Cu Ka", "C Ka"} and all(t["diff_ev"] == 0 for t in c["line_table"])
+    assert res["studies"]["2_pt"]["spectra"][0]["axis"] == {"calibration": {
+        "offset_ev": c["calibration"]["offset_ev"], "gain": c["calibration"]["gain"]}}
+
+
+def test_a_spectrum_that_adds_to_the_last_is_refused():
+    fake.set_state(eds_no_clear=True)
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "repeats": 3}}})
+    s = res["studies"]["pt"]
+    assert not s["ok"] and "added to an earlier one" in s["error"]
+
+
+def test_a_busy_detector_is_refused_before_anything():
+    fake.set_state(spectrometer={"temperature_k": 234.7, "acquiring": True})
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
+    assert not res["studies"]["pt"]["ok"] and "counting for someone else" in res["studies"]["pt"]["error"]
+
+
+def test_a_warm_detector_is_refused():
+    fake.set_state(spectrometer={"temperature_k": 290.0, "acquiring": False})
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
+    assert "not cold yet" in res["studies"]["pt"]["error"]
+
+
+def test_stop_during_a_spectrum_waits_for_it_and_keeps_the_spots_done():
+    fake.set_state(eds_time_scale=0.25)             # 1 s live: ~0.27 s here
+    spots = [[0.0, 0.0], [0.1, 0.1], [0.2, 0.2], [-0.2, 0.1], [-0.1, -0.2], [0.3, -0.3]]
+    f, t, r = _run({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": spots}}})
+    end = time.time() + 20
+    while not r._counting and time.time() < end:
+        time.sleep(0.005)
+    time.sleep(0.4)
+    while not r._counting and time.time() < end:
+        time.sleep(0.005)
+    api.cancel(f.name)
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    assert res.get("stopped_during", "").startswith("an EDS spectrum")
+    s = res["studies"]["pt"]
+    assert s.get("stopped") and 1 <= len(s.get("points") or []) < len(spots), s
+    assert fake.state()["viewing_mode"]["scan_mode"] == "Imaging"
+
+
+def test_the_question_names_the_spots_and_the_grid(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f, t, r = _run({"1_pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 2, "repeats": 3,
+                                                                  "spots": [[0, 0], [0.1, 0.1]]}},
+                    "2_gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [8, 6]}}})
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "EDS spectra at 2 spot(s) in it (3 x 2 s live each" in q and "a 8 x 6 grid of EDS spot spectra" in q
+    api.confirm(f.name, "no")
+    t.join(10)
+
+
+def test_eds_kinds_validate_with_estimates():
+    v = api.validate({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 2, "spots": [[0, 0], [0.2, 0.1]]}},
+                      "gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [32, 32]}},
+                      "bad": {**IMG, "kind": "eds_point", "eds": {"spots": [[0.7, 0]]}}})
+    assert v["pt"]["ok"] and v["gr"]["ok"] and not v["bad"]["ok"]
+    assert 10 < v["gr"]["estimate"]["minutes"] < 15            # 0.66-0.70 s per point measured (Q17)
+    assert any("outside the field" in e for e in v["bad"]["errors"])

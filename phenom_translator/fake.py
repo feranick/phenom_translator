@@ -20,6 +20,7 @@ default 0.02), stage_error_m (default 0.5 µm), fail_move (an error message).
 from __future__ import annotations
 
 import copy
+import math
 import threading
 import time
 
@@ -176,9 +177,6 @@ class FakeAdapter(Adapter):
 
     def beam_blank(self):
         return self.s["beam_blank"]
-
-    def spectrometer(self):
-        return dict(self.s["spectrometer"])
 
     def health(self):
         return dict(self.s["health"])
@@ -395,6 +393,82 @@ class FakeAdapter(Adapter):
             set_state(sed={"present": True, "state": "Disabled"})
         return self.s["sed"]["state"]
 
+    # ---- EDS (phase 4) ------------------------------------------------------------------------------------------
+    def _sem(self, what):
+        s = self._ready(what)
+        if s["operational_mode"] not in ("LiveSem", "AcquireSemImage"):
+            raise AdapterError(f"OM_CONTEXT: {what} needs the SEM ({s['operational_mode']})")
+        return s
+
+    def eds_spot(self, center, size_px=None):
+        s = self._sem("the spot mode")
+        vm = {**s["viewing_mode"], "scan_mode": "Spot", "center": [float(center[0]), float(center[1])]}
+        if size_px:
+            vm["size_px"] = [int(size_px[0]), int(size_px[1])]
+        a = vm["size_px"][1] / vm["size_px"][0]
+        if abs(vm["center"][0]) > 0.5 or abs(vm["center"][1]) > 0.5 * a + 1e-9:
+            # Q6b: outside the scanned frame there is no signal (PyPhenom does not refuse it)
+            vm["outside"] = True
+        set_state(viewing_mode=vm, spots=int(s.get("spots", 0)) + 1)
+        return self.viewing_mode()
+
+    def eds_scan(self, center=(0.0, 0.0), size_px=None):
+        vm = {**self.s["viewing_mode"], "scan_mode": "Imaging", "center": [float(center[0]), float(center[1])]}
+        vm.pop("outside", None)
+        if size_px:
+            vm["size_px"] = [int(size_px[0]), int(size_px[1])]
+        set_state(viewing_mode=vm)
+        return self.viewing_mode()
+
+    def _under_beam(self, s):
+        """The composition the beam sees: the spot's material, or the scanned field's mean."""
+        st, hfw = s["stage"], s["hfw_m"]
+        vm = s["viewing_mode"]
+        cx, cy = vm.get("center") or [0.0, 0.0]
+        x, y = st["x_m"] + cx * hfw, st["y_m"] - cy * hfw
+        if vm.get("scan_mode") == "Spot":
+            return MATERIALS[material_at(x, y)]
+        w, h = vm.get("size_px") or [960, 540]
+        return composition_of_field(x, y, hfw, hfw * h / w)
+
+    def eds_start(self, live_s):
+        s = self._sem("an EDS spectrum")
+        if s.get("eds_busy"):
+            raise AdapterError("the spectrometer is in use: is another application using it?")
+        if s.get("fail_eds"):
+            raise AdapterError(s["fail_eds"])
+        sp = eds_spectrum(self._under_beam(s), abs(s["high_tension_v"]) / 1000.0, float(live_s),
+                          rate_cps=float(s.get("eds_rate_cps", 24000.0)))
+        sp["meta"]["wd_m"] = s["wd_m"]
+        prev = getattr(self, "_eds", None)
+        if s.get("eds_no_clear") and prev is not None:       # Q21: without a clear the spectrum adds to the last
+            sp = dict(sp, counts=sp["counts"] + prev["counts"], live_s=sp["live_s"] + prev["live_s"],
+                      real_s=sp["real_s"] + prev["real_s"])
+        self._eds = sp
+        self._eds_until = time.monotonic() + sp["real_s"] * float(s.get("eds_time_scale", 0.02))
+        set_state(spectra=int(s.get("spectra", 0)) + 1)
+
+    def spectrometer(self):
+        return {**self.s["spectrometer"], "acquiring": bool(self.s["spectrometer"].get("acquiring")) or
+                self.eds_acquiring()}
+
+    def eds_acquiring(self):
+        return time.monotonic() < getattr(self, "_eds_until", 0.0)
+
+    def eds_get(self):
+        sp = getattr(self, "_eds", None)
+        if sp is None:
+            raise AdapterError("no spectrum")
+        return dict(sp, counts=sp["counts"].copy())
+
+    def line_energy(self, element, line):
+        from . import eds
+        for d in eds.lines_for(element).values():
+            for nm, e, _ in d["lines"]:
+                if nm == line:
+                    return e
+        return None
+
 
 # ------------------------------------------------------------------------------------------------ made-up images
 
@@ -457,3 +531,91 @@ def navcam_image(w, h, overview=False):
             m2 = (xx - cx) ** 2 + (yy - cy) ** 2 < (0.6 * rad) ** 2
             img[m2] = (40, 40, 40)
     return img
+
+
+# ---- EDS (phase 4): spectra of the fake sample -------------------------------------------------------------------
+# what the fake sample is made of (weight fractions): carbon tape with some oxygen, the copper grid's bars, and its
+# particles, of iron oxide or of nickel-phosphorus (electroless Ni-P, as the C-Ni sample of 2026-11-23)
+MATERIALS = {
+    "background": {"C": 0.88, "O": 0.10, "Si": 0.02},
+    "grid": {"Cu": 0.97, "O": 0.03},
+    "particle_fe": {"Fe": 0.70, "O": 0.28, "Cr": 0.02},
+    "particle_nip": {"Ni": 0.88, "P": 0.10, "O": 0.02},
+}
+EDS_AXIS = {"offset_ev": -56.231, "ev_per_ch": 9.8616, "channels": 2048, "mn_fwhm_ev": 127.95,
+            "axis_error_ev": -12.0}        # the axis reads ~12 eV low (2026-11-23, Q18)
+
+
+def material_at(x_m: float, y_m: float) -> str:
+    """The material of the fake sample under the beam at stage (x, y): as sem_image draws it."""
+    pitch, bar = 50e-6, 3e-6
+    cell = 20e-6
+    ix, iy = math.floor(x_m / cell), math.floor(y_m / cell)
+    cx = (ix + 0.25 + 0.5 * float(_rand(ix, iy, 1))) * cell
+    cy = (iy + 0.25 + 0.5 * float(_rand(ix, iy, 2))) * cell
+    r = (2.0 + 5.0 * float(_rand(ix, iy, 3))) * 1e-6
+    if float(_rand(ix, iy, 4)) > 0.45 and (x_m - cx) ** 2 + (y_m - cy) ** 2 < r ** 2:
+        return "particle_fe" if float(_rand(ix, iy, 5)) > 0.5 else "particle_nip"
+    if (x_m % pitch) < bar or (y_m % pitch) < bar:
+        return "grid"
+    return "background"
+
+
+def composition_of_field(x0, y0, w_m, h_m, n=48) -> dict:
+    """The mean composition over a scanned field centred on (x0, y0) (stage axes), sampled on an n x n grid."""
+    tot: dict = {}
+    for i in range(n):
+        for j in range(n):
+            m = material_at(x0 + (i + 0.5 - n / 2) * w_m / n, y0 - (j + 0.5 - n / 2) * h_m / n)
+            for el, c in MATERIALS[m].items():
+                tot[el] = tot.get(el, 0.0) + c / (n * n)
+    return tot
+
+
+def _detector_eff(e_kev):
+    return 1.0 - np.exp(-(np.asarray(e_kev) / 0.45) ** 2.2)
+
+
+def eds_spectrum(comp: dict, kv: float, live_s: float, seed=None, rate_cps: float = 24000.0,
+                 axis: dict | None = None) -> dict:
+    """A spectrum of composition comp (weight fractions) at kv, counted for live_s: Kramers' bremsstrahlung and the
+    elements' K, L, M lines (yields and an overvoltage law, roughly), through the detector's window, as Gaussians of
+    the SDD's width; Si escape peaks; Poisson counts. On the Phenom's axis, which reads axis_error_ev low."""
+    from . import eds
+    ax = dict(EDS_AXIS, **(axis or {}))
+    n = int(ax["channels"])
+    e_axis = ax["offset_ev"] + ax["ev_per_ch"] * np.arange(n)
+    e_true = e_axis - ax["axis_error_ev"]          # what each channel truly holds
+    e0 = kv * 1000.0
+    zbar = sum(c * eds.Z[el] for el, c in comp.items()) or 6.0
+    ek = np.clip(e_true, 1.0, None) / 1000.0
+    brem = np.where((e_true > 50) & (e_true < e0), zbar * (e0 - e_true) / np.clip(e_true, 50, None), 0.0)
+    brem = brem * _detector_eff(ek) * 0.0045
+    lines = np.zeros(n)
+    s_px = ax["ev_per_ch"]
+    for el, c in comp.items():
+        z = eds.Z[el]
+        for fam, d in eds.lines_for(el).items():
+            u = e0 / d["edge_ev"]
+            if u <= 1.0:
+                continue
+            yield_ = {"K": z ** 4 / (z ** 4 + 1.12e6), "L": z ** 4 / (z ** 4 + 1.0e8), "M": z ** 4 / (z ** 4 + 1.2e9)}[fam]
+            q = math.log(u) / (u * (d["edge_ev"] / 1000.0) ** 2)
+            tot = sum(w for _, _, w in d["lines"])
+            for _, le, w in d["lines"]:
+                amp = 1.0e5 * c * yield_ * q * (w / tot) * float(_detector_eff(le / 1000.0))
+                sg = float(eds.fwhm(le, ax["mn_fwhm_ev"])) / 2.3548
+                g = np.exp(-0.5 * ((e_true - le) / sg) ** 2) * s_px / (sg * math.sqrt(2 * math.pi))
+                lines += amp * g
+                if le > 1840:                       # the Si escape peak
+                    lines += 0.008 * amp * np.exp(-0.5 * ((e_true - (le - 1740)) / sg) ** 2) * s_px / \
+                        (sg * math.sqrt(2 * math.pi))
+    shape = brem + lines
+    shape *= rate_cps / max(shape.sum(), 1e-12)
+    rng = np.random.default_rng(seed)
+    counts = rng.poisson(shape * live_s).astype(float)
+    counts[e_true < 40] = 0.0
+    dead = 0.05 + 0.04 * min(rate_cps / 40000.0, 1.0)
+    return {"counts": counts, "offset_ev": ax["offset_ev"], "ev_per_ch": ax["ev_per_ch"], "live_s": float(live_s),
+            "real_s": float(live_s) / (1.0 - dead), "kv": float(kv), "mn_fwhm_ev": ax["mn_fwhm_ev"],
+            "meta": {"elevation_deg": 28.5, "azimuth_deg": 0.0, "detector": "FastSDD_C2"}}

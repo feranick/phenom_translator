@@ -187,20 +187,18 @@ def test_navcam_moves_the_sample_under_the_navcam_and_back(never):
     assert r["ok"] and render.read_png_size((f / "live.png").read_bytes()) == (456, 456)
 
 
-def test_what_phase_3_does_not_run_yet():
-    bad = {"nav": {"kind": "calibration", "calibration": {"target": "navcam_offset"}},
-           "pe": {**IMG, "kind": "particles", "eds": {"live_s": 1}},
-           "eds": {"kind": "eds_point", "eds": {"live_s": 1}}}
-    r = api.run_studies(bad)
+def test_what_phase_4_does_not_run_yet():
+    r = api.run_studies({"nav": {"kind": "calibration", "calibration": {"target": "navcam_offset"}}})
     assert not r["ok"] and r["error"] == "not runnable in this phase"
-    text = " | ".join(r["errors"])
-    for frag in ("nav: calibration navcam_offset is not run yet", "pe: particles with an eds block",
-                 "eds: eds_point runs from phase 4"):
-        assert frag in text, frag
+    assert "nav: calibration navcam_offset is not run yet" in " | ".join(r["errors"])
+    assert "calibration.elements" in api.runnable("cal", {"kind": "calibration",
+                                                         "calibration": {"target": "eds_energy"}})[0]
     for ok in ({**IMG, "points": [[0, 0], [10, 0]]}, {**IMG, "kind": "montage", "montage": {"tiles": [2, 2]}},
                {**IMG, "kind": "series", "series": {"count": 3}},
                {"kind": "calibration", "calibration": {"target": "grid", "pitch_um": 50}},
-               {**IMG, "kind": "particles"}):
+               {**IMG, "kind": "particles"}, {**IMG, "kind": "particles", "eds": {"live_s": 1}},
+               {"kind": "eds_point", "eds": {"live_s": 1}},
+               {"kind": "calibration", "calibration": {"target": "eds_energy", "elements": ["Cu", "Al"]}}):
         assert api.runnable("ok", ok) == [], ok
 
 
