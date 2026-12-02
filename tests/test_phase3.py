@@ -200,7 +200,7 @@ def test_the_question_names_the_montage_and_its_reach(monkeypatch):
         time.sleep(0.02)
     q = store.read_json(f / "state.json")["question"]
     # 3 x 3 tiles of 300 µm with 10 % overlap: steps of 270 µm, corners at (±270, ±270): 0.38 mm from the start
-    assert "a montage of 3 x 3 tiles over 0.84 x 0.84 mm centred on the start" in q and "up to 0.38 mm" in q
+    assert "a montage of 3 x 3 tiles over 0.84 x 0.84 mm centred on the start" in q and "up to 382 µm" in q
     api.confirm(f.name, "no")
     t.join(10)
 
@@ -337,3 +337,38 @@ def test_a_narrow_field_without_a_switch_is_left_as_the_operator_focused():
     res, f = _done({"s": {"kind": "series", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 50},
                           "series": {"count": 2}}})
     assert "focus" not in res["studies"]["s"]["setup"]
+
+
+def test_drift_spread_near_zero_shift_is_small():
+    # K2 at the XL (2026-12-02): a shift of ~0 px gave a spread of 49.9 µm (the fine peak at the far end)
+    hfw, W = 50e-6, 1024
+    px = hfw / W
+    a = fake.sem_image(W, W, hfw, 1e-4, 2e-4, 0.0063, 0.0063, 2)
+    for d in [(0.0, -0.3), (0.2, 0.0), (-0.4, -0.4)]:
+        b = fake.sem_image(W, W, hfw, 1e-4 - d[0] * px, 2e-4 + d[1] * px, 0.0063, 0.0063, 2)
+        q = analysis.drift_shift(a, b)
+        assert q["spread_px"] < 4 and math.hypot(q["dx"] - d[0], q["dy"] - d[1]) < 1.0, q
+
+
+def test_particles_with_shaded_sides_and_scan_bands():
+    # K5 at the XL (2026-12-02): rough particles lit on one side, on carbon with bright scan bands across it;
+    # Otsu's threshold alone cut the particles in pieces
+    rng = np.random.default_rng(2)
+    n, px = 1024, 0.4
+    yy, xx = np.mgrid[:n, :n].astype(float)
+    img = np.full((n, n), 40.0)
+    for y0 in (200, 520, 610, 830):                      # the bands
+        img[y0:y0 + 25] += 45.0
+    truth = []
+    for cx, cy, r in [(300, 300, 90), (700, 280, 70), (500, 650, 120), (820, 720, 60), (180, 760, 75)]:
+        d = (xx - cx) ** 2 + (yy - cy) ** 2
+        inside = d < r * r
+        shade = 60.0 + 80.0 * np.clip(0.5 + 0.5 * ((xx - cx) + (cy - yy)) / r, 0, 1)   # 60 (shaded) to 140 (lit)
+        img[inside] = shade[inside] + rng.normal(0, 18, inside.sum())                    # rough surfaces
+        truth.append(2 * r * px)
+    img += rng.normal(0, 6, img.shape)
+    r = analysis.particles(img, px, min_diameter_um=10)
+    got = sorted(p["diameter_um"] for p in r["particles"])
+    assert len(got) == 5, got
+    for g, t in zip(got, sorted(truth)):
+        assert abs(g - t) < 0.08 * t, (got, sorted(truth))

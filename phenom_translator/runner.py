@@ -426,7 +426,8 @@ class Run:
         need = sorted({d for n in names for d in [self._device(self.studies[n])] if d and d != here})
         tail = []
         if far > 0:
-            tail.append(f"The stage moves up to {far / 1000:.2f} mm from where it is now (backlash-corrected) and "
+            dist = f"{far:.0f} µm" if far < 1000 else f"{far / 1000:.2f} mm"      # K3: 45 µm read "0.04 mm"
+            tail.append(f"The stage moves up to {dist} from where it is now (backlash-corrected) and "
                         + ("ends at the new start" if stays else "comes back at the end"))
         else:
             tail.append("The stage does not move")
@@ -1241,10 +1242,14 @@ class Run:
             g0, p0, f0 = shot("0", 0.0, 0.0)
             gp = analysis.grid_period(g0, pitch / px)
             if not gp["ok"]:
+                # what the lines that were found say the pitch is (K3: a 6.5 µm scale given as 5 µm)
+                seen = [p_ * px for p_, n_ in zip((gp["period_x_px"], gp["period_y_px"]), gp["lines_found"])
+                        if p_ and n_ >= 3]
+                looks = f"; the lines found are {', '.join(f'{v:.2f}' for v in seen)} µm apart" if seen else ""
                 why = (f"lines midway between them: the grid's pitch looks like {pitch / 2:g} µm"
                        if gp.get("midway", 0) >= 0.5 else
                        f"lines {gp['lines']} of {gp['lines_found']}, periods {gp['period_x_px']}/{gp['period_y_px']} px, "
-                       f"expected {pitch / px:.1f}")
+                       f"expected {pitch / px:.1f}{looks}")
                 raise RuntimeError(f"no {pitch} µm grid found in the image ({why}): check the pitch, the field "
                                    "(several grid periods across) and the focus")
             meas = pitch / gp["period_px"]

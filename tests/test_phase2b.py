@@ -122,7 +122,7 @@ def test_the_question_names_moves_and_the_switch(monkeypatch):
     while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
         time.sleep(0.02)
     q = store.read_json(f / "state.json")["question"]
-    assert "up to 0.50 mm" in q and "comes back at the end" in q
+    assert "up to 500 µm" in q and "comes back at the end" in q
     assert "moved under the SEM and back at the end" in q
     api.confirm(f.name, "no")
     t.join(10)

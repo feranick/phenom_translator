@@ -118,9 +118,12 @@ def drift_shift(a, b, max_px: int = 256) -> dict:
     near = (ddy <= 3) & (ddx <= 3)
     jy, jx = np.unravel_index(int(np.argmax(np.where(near, rf, -np.inf))), rf.shape)
     fy_, fx_, cy, cx = _peak(rf, jy, jx)
-    spread = math.hypot(fy_ - dy, fx_ - dx)
+    # the two peaks' distance on the wrapped surface (a shift near 0 sits at both ends: K2, 2026-12-02, 49.9 µm)
+    wy = (fy_ - dy + hh / 2) % hh - hh / 2
+    wx = (fx_ - dx + ww / 2) % ww - ww / 2
+    spread = math.hypot(wy, wx)
     if cy < 0 and cx < 0 and spread < 1.0:
-        dy, dx = fy_, fx_                          # the finer surface agrees: its sharper peak
+        dy, dx = dy + wy, dx + wx                  # the finer surface agrees: its sharper peak
     if dy > hh / 2:
         dy -= hh
     if dx > ww / 2:
@@ -460,16 +463,44 @@ def regions(lab: np.ndarray, n: int) -> list[dict]:
     return out
 
 
+def _fill_holes(mask: np.ndarray, max_fraction: float = 0.01) -> np.ndarray:
+    """The mask with its small holes filled: background regions that do not touch the image's edge and are under
+    max_fraction of the image (a grid's cells are holes too, and stay open)."""
+    lab, n = label(~mask)
+    if n == 0:
+        return mask
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    small = np.flatnonzero(sizes <= max_fraction * mask.size)
+    fill = np.setdiff1d(small, np.concatenate([edge, [0]]))
+    return mask | np.isin(lab, fill)
+
+
 def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1.0, exclude_edge: bool = True,
               max_particles: int = 200) -> dict:
-    """Bright particles of a BSD image: a light smoothing, a threshold (Otsu's, or a fraction of the range),
-    connected regions. Sizes: the equivalent circle diameter, the major and minor axes (from the second moments).
-    Positions: pixels from the image centre (x right, y down). The largest first."""
+    """Bright particles of a BSD image (K5 at the XL, 2026-12-02: rough agglomerates on carbon, with bright scan
+    bands across the background, came out as fragments). The image smoothed over about half the smallest particle;
+    each row's background level (its 10th percentile, a running median over ~30 rows) taken out, which removes the
+    bands; a threshold halfway between the background's level and Otsu's (a particle's shaded side sits between),
+    or a fraction of the range; small holes filled; connected regions. Sizes: the equivalent circle diameter, the
+    major and minor axes (from the second moments). Positions: pixels from the image centre (x right, y down). The
+    largest first."""
     a = gray(img)
-    s = smooth(a, 3)
+    k = max(3, min(15, int(0.5 * min_diameter_um / pixel_um) | 1))
+    s = smooth(a, k)
+    rp = np.percentile(s, 10, axis=1)
+    rpm = np.array([np.median(rp[max(0, i - 15):i + 16]) for i in range(len(rp))])
+    s = s - rpm[:, None] + float(np.median(rpm))
     lo, hi = float(s.min()), float(s.max())
-    t = otsu(s) if threshold in (None, "auto") else lo + float(threshold) * (hi - lo)
-    lab, n = label(s > t)
+    if threshold in (None, "auto"):
+        t_o = otsu(s)
+        b = s[s <= t_o]
+        level = float(np.median(b)) if b.size else lo
+        t = level + 0.5 * (t_o - level)
+    else:
+        t = lo + float(threshold) * (hi - lo)
+    mask = _fill_holes(s > t)
+    lab, n = label(mask)
     regs = regions(lab, n)
     h, w = a.shape
     out, edge, small = [], 0, 0
