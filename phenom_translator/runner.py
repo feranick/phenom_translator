@@ -1075,7 +1075,8 @@ class Run:
         # nominal positions (image px, rows down) from the stage positions read back
         nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
         t0 = time.time()
-        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=4096)
+        # a measured overlap may differ from the stage's read-back by at most 10 µm (the stage's own error: a few µm)
+        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=4096, max_shift_px=10.0 / px)
         mosaic = st.pop("mosaic")
         scale = st.pop("mosaic_scale")
         ref = next(iter(tiles.values()))
@@ -1090,7 +1091,9 @@ class Run:
         out.update(files={"tiff": f"{name}.tiff", "png": f"{name}.png", "json": f"{name}.json"},
                    mosaic_px=list(m8.shape[::-1]), mosaic_pixel_um=round(px * scale, 5),
                    stitch={"measured_pairs": st["measured_pairs"], "all_pairs": st["all_pairs"],
-                           "residual_px": st["residual_px"], "seconds": round(time.time() - t0, 1)},
+                           "rejected_pairs": st["rejected_pairs"], "residual_px": st["residual_px"],
+                           "flat_field": st["flat_field"],
+                           "seconds": round(time.time() - t0, 1)},
                    points=shots)
         return out
 

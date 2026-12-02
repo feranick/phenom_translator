@@ -59,7 +59,7 @@ def phase_corr(a, b) -> dict:
 # ------------------------------------------------------------------------------------------------------ stitching
 
 def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.0,
-           blend_max_px: int | None = None) -> dict:
+           blend_max_px: int | None = None, max_shift_px: float | None = None, flat: bool = True) -> dict:
     """tiles {(i, j): image}, nominal {(i, j): (x_px, y_px)} the tile's top-left from the stage positions (image
     axes). Each neighbouring pair's offset is measured on their overlap by phase correlation; positions are then
     the least-squares fit of all measured offsets (a measurement weaker than min_strength, or more than 45 % of the
@@ -96,48 +96,73 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
                     a, b = _crop_pair(a, b, sh, 0)
                     meas = phase_corr(b, a) if a.size and b.size else None
                     lim = 0.45 * ov
+            if max_shift_px is not None:
+                lim = min(lim, max_shift_px) if meas else lim
             if meas and meas["strength"] >= min_strength and math.hypot(meas["dx"], meas["dy"]) <= lim:
                 used = (nx + meas["dx"], ny + meas["dy"])
             pairs.append({"a": list(k), "b": list(nb), "nominal": [round(nx, 2), round(ny, 2)],
                           "used": [round(used[0], 2), round(used[1], 2)],
                           "strength": round(meas["strength"], 4) if meas else None,
                           "measured": used != (nx, ny)})
-    # least squares: p[b] - p[a] = used, with tile keys[0] fixed at its nominal position
+    # least squares: p[b] - p[a] = used, with tile keys[0] fixed at its nominal position; a measured pair that
+    # disagrees with the others by more than 3 px after the fit (a false match: brushed or periodic texture) is set
+    # back to the stage's offset and the fit made again (K0, 2026-12-02: one such pair left 14.6 px)
     n = len(keys)
-    rows, rhs_x, rhs_y = [], [], []
-    for p in pairs:
+
+    def solve():
+        rows, rhs_x, rhs_y = [], [], []
+        for p in pairs:
+            r = np.zeros(n)
+            r[idx[tuple(p["b"])]] = 1.0
+            r[idx[tuple(p["a"])]] = -1.0
+            wt = 1.0 if p["measured"] else 0.2
+            rows.append(r * wt)
+            rhs_x.append(p["used"][0] * wt)
+            rhs_y.append(p["used"][1] * wt)
         r = np.zeros(n)
-        r[idx[tuple(p["b"])]] = 1.0
-        r[idx[tuple(p["a"])]] = -1.0
-        wt = 1.0 if p["measured"] else 0.2
-        rows.append(r * wt)
-        rhs_x.append(p["used"][0] * wt)
-        rhs_y.append(p["used"][1] * wt)
-    r = np.zeros(n)
-    r[0] = 10.0
-    rows.append(r)
-    rhs_x.append(nominal[keys[0]][0] * 10.0)
-    rhs_y.append(nominal[keys[0]][1] * 10.0)
-    M = np.array(rows)
-    px = np.linalg.lstsq(M, np.array(rhs_x), rcond=None)[0]
-    py = np.linalg.lstsq(M, np.array(rhs_y), rcond=None)[0]
-    pos = {k: (float(px[idx[k]]), float(py[idx[k]])) for k in keys}
-    res = []
-    for p in pairs:
-        a, b = pos[tuple(p["a"])], pos[tuple(p["b"])]
-        res.append(math.hypot(b[0] - a[0] - p["used"][0], b[1] - a[1] - p["used"][1]))
+        r[0] = 10.0
+        rows.append(r)
+        rhs_x.append(nominal[keys[0]][0] * 10.0)
+        rhs_y.append(nominal[keys[0]][1] * 10.0)
+        M = np.array(rows)
+        px_ = np.linalg.lstsq(M, np.array(rhs_x), rcond=None)[0]
+        py_ = np.linalg.lstsq(M, np.array(rhs_y), rcond=None)[0]
+        pos_ = {k: (float(px_[idx[k]]), float(py_[idx[k]])) for k in keys}
+        res_ = []
+        for p in pairs:
+            a_, b_ = pos_[tuple(p["a"])], pos_[tuple(p["b"])]
+            res_.append(math.hypot(b_[0] - a_[0] - p["used"][0], b_[1] - a_[1] - p["used"][1]))
+        return pos_, res_
+    pos, res = solve()
+    for _ in range(len(pairs)):
+        worst = max(((r, i) for i, (r, p) in enumerate(zip(res, pairs)) if p["measured"]), default=(0.0, None))
+        if worst[1] is None or worst[0] <= 3.0:
+            break
+        p = pairs[worst[1]]
+        p["used"], p["measured"], p["rejected"] = list(p["nominal"]), False, round(worst[0], 2)
+        pos, res = solve()
     # the mosaic at most blend_max_px on its long side: the tiles shrunk by a whole factor (block means)
     xs = [p[0] for p in pos.values()]
     ys = [p[1] for p in pos.values()]
     full = max(max(xs) - min(xs) + w, max(ys) - min(ys) + h)
     f = max(1, math.ceil(full / blend_max_px)) if blend_max_px else 1
+    flat_used = False
+    if flat:
+        ft = flatten(tiles)
+        if ft is not tiles:
+            before, after = seam_mismatch(tiles, pos, (h, w)), seam_mismatch(ft, pos, (h, w))
+            # kept only when the overlaps (the same sample seen by two tiles) agree better: a sample whose texture
+            # repeats from tile to tile would otherwise pass for shading
+            if after < 0.7 * before:
+                tiles, flat_used = ft, True
     if f > 1:
         small = {k: shrink(v, f) for k, v in tiles.items()}
         mosaic = blend(small, {k: (v[0] / f, v[1] / f) for k, v in pos.items()}, small[keys[0]].shape)
     else:
         mosaic = blend(tiles, pos, (h, w))
-    return {"mosaic_scale": f, "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
-            "pairs": pairs, "mosaic": mosaic, "residual_px": round(max(res) if res else 0.0, 3),
+    return {"mosaic_scale": f, "flat_field": flat_used, "rejected_pairs": sum(1 for p in pairs if p.get("rejected")), "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
+            "pairs": pairs, "mosaic": mosaic,
+            "residual_px": round(max((r for r, p in zip(res, pairs) if p["measured"]), default=0.0), 3),
             "measured_pairs": sum(1 for p in pairs if p["measured"]), "all_pairs": len(pairs)}
 
 
@@ -151,6 +176,62 @@ def _crop_pair(a, b, sx, sy):
     ay, by = (sy, 0) if sy > 0 else (0, -sy)
     ax, bx = (sx, 0) if sx > 0 else (0, -sx)
     return a[ay:ay + h, ax:ax + w], b[by:by + h, bx:bx + w]
+
+
+def seam_mismatch(tiles: dict, pos: dict, tile_hw: tuple) -> float:
+    """How much neighbouring tiles disagree in brightness where they overlap (the same sample seen twice): the ratio
+    of the two tiles' profiles across the overlap (column means for neighbours side by side, row means for those one
+    above the other), as the mean of |log ratio| plus its spread (a seam's step, and the gradient that radial shading
+    leaves). 0: no seams."""
+    h, w = tile_hw
+    out = []
+    for k in tiles:
+        for nb in ((k[0] + 1, k[1]), (k[0], k[1] + 1)):
+            if nb not in tiles:
+                continue
+            dx, dy = int(round(pos[nb][0] - pos[k][0])), int(round(pos[nb][1] - pos[k][1]))
+            x0, x1 = max(0, dx), min(w, w + dx)
+            y0, y1 = max(0, dy), min(h, h + dy)
+            if x1 - x0 < 8 or y1 - y0 < 8:
+                continue
+            a = gray(tiles[k])[y0:y1, x0:x1]
+            b = gray(tiles[nb])[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+            ax_ = 0 if nb[0] != k[0] else 1           # side by side: profile along x (column means)
+            pa, pb = np.maximum(a.mean(axis=ax_), 1e-9), np.maximum(b.mean(axis=ax_), 1e-9)
+            r = np.log(pa / pb)
+            out.append(abs(float(r.mean())) + float(r.std()))
+    return float(np.mean(out)) if out else 0.0
+
+
+def flatten(tiles: dict) -> dict:
+    """The detector's shading taken out: each tile's brightness normalised, their mean over all tiles smoothed into
+    a shading map (the sample's own features average out over tiles), and every tile divided by it. Few tiles or
+    a flat shading: unchanged."""
+    if len(tiles) < 4:
+        return tiles
+    g = {k: gray(v) for k, v in tiles.items()}
+    shape = next(iter(g.values())).shape
+    if any(v.shape != shape for v in g.values()):
+        return tiles
+    norm = [v / max(float(v.mean()), 1e-9) for v in g.values()]
+    m = np.median(np.stack(norm), axis=0) if len(norm) <= 64 else np.mean(np.stack(norm), axis=0)
+    # a smooth surface through the median map: a cubic polynomial in x and y (detector shading is smooth;
+    # a filter would flatten it at the edges, where it is strongest)
+    f = max(1, min(shape) // 64)
+    small = shrink(m, f)
+    hs, ws = small.shape
+    yy, xx = np.mgrid[:hs, :ws]
+    u, v = (xx / max(ws - 1, 1)) * 2 - 1, (yy / max(hs - 1, 1)) * 2 - 1
+    terms = [u ** i * v ** j for i in range(4) for j in range(4 - i)]
+    M = np.stack([t.ravel() for t in terms], axis=1)
+    coef, *_ = np.linalg.lstsq(M, small.ravel(), rcond=None)
+    Y, X = np.mgrid[:shape[0], :shape[1]]
+    U, V = (X / max(shape[1] - 1, 1)) * 2 - 1, (Y / max(shape[0] - 1, 1)) * 2 - 1
+    shade = sum(c * (U ** i * V ** j) for c, (i, j) in zip(coef, [(i, j) for i in range(4) for j in range(4 - i)]))
+    shade /= float(shade.mean())
+    if float(shade.max() - shade.min()) < 0.02:
+        return tiles
+    return {k: v / np.clip(shade, 0.2, None) for k, v in g.items()}
 
 
 def shrink(a, f: int) -> np.ndarray:

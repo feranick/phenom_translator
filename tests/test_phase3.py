@@ -229,3 +229,37 @@ def test_a_series_with_long_intervals_lets_go_of_exclusive_access_between_images
     res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 2, "interval_s": 11}}})
     assert res["studies"]["s"]["ok"] and len(res["studies"]["s"]["images"]) == 2
     assert held_between == [False] and seen[-1] is True      # let go while waiting, held again for the image
+
+
+def test_a_false_match_is_rejected_and_a_tilted_shading_flattened():
+    # K0 (2026-12-02): on brushed metal one overlap matched falsely (residual 14.6 px); the tiles' shading showed
+    hfw, W = 300e-6, 512
+    px, step = hfw / W, hfw * 0.85
+    yy, xx = np.mgrid[:W, :W]
+    shade = 1.0 + 0.25 * (xx / W - 0.5) - 0.1 * (yy / W - 0.5)
+    rng = np.random.default_rng(3)
+    tiles, nominal, truth = {}, {}, {}
+    for j in range(3):
+        for i in range(3):
+            ex, ey = rng.normal(0, 2e-6, 2)
+            sx, sy = i * step + ex, -j * step + ey
+            tiles[(i, j)] = fake.sem_image(W, W, hfw, sx + hfw / 2, sy - hfw / 2, 0.0063, 0.0063, 4).astype(float) * shade
+            nominal[(i, j)] = (i * step / px, j * step / px)
+            truth[(i, j)] = (sx / px, -sy / px)
+    orig = analysis.phase_corr
+    calls = {"n": 0}
+
+    def bad(a, b):
+        r = orig(a, b)
+        calls["n"] += 1
+        return {**r, "dx": r["dx"] + 25.0} if calls["n"] == 2 else r
+    analysis.phase_corr = bad
+    try:
+        res = analysis.stitch(tiles, nominal, (W, W))
+    finally:
+        analysis.phase_corr = orig
+    assert res["rejected_pairs"] == 1 and res["residual_px"] < 1.0 and res["flat_field"]
+    p0, t0 = res["positions"]["0,0"], truth[(0, 0)]
+    for (i, j), t in truth.items():
+        p = res["positions"][f"{i},{j}"]
+        assert math.dist((p[0] - p0[0], p[1] - p0[1]), (t[0] - t0[0], t[1] - t0[1])) < 4.0

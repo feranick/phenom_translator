@@ -203,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.1 | 3 | montage after K0: false overlap matches rejected, the detector's shading taken out when the overlaps confirm it |
 | 2026.12.01.26 | 3 | **phase 3**: montage (stitched by phnt), series (drift, brightness), calibration (grid, stage repeatability), particles |
 | 2026.12.01.25 | 2b | J5 passes; the start taken under the SEM; the live view on the SED for its contrast (J6); a wait for the vacuum after a switch |
 | 2026.12.01.24 | 2b | fix: after a switch to the SEM, phnt starts the live scan itself (`SetSemViewingMode` Imaging), as the UI does (J5) |
