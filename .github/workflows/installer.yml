@@ -129,6 +129,9 @@ jobs:
           if ($p2.ExitCode -ne 0 -and $p2.ExitCode -ne 2) { throw "the update over a running phnt failed ($($p2.ExitCode))" }
           $hold.Refresh()
           if (-not $hold.HasExited) { throw "the installer did not end phnt's running process" }
+          # the install marker gone (phnt would refuse to start), the previous files moved aside and removed
+          if (Test-Path "$dir\phnt-installing") { throw "phnt-installing left behind" }
+          if (Test-Path "$dir\.old") { Get-ChildItem "$dir\.old" -Recurse | Select-Object -First 5; Write-Host "note: .old still holds files (deleted at the next installation)" }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\phnt panel (browser).lnk")) { throw "/WEBPANEL did not add the log-in shortcut" }
           & "$dir\bin\phnt.cmd" --version
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
