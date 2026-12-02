@@ -22,7 +22,7 @@ does not have), anything that changes the instrument's calibration, alignment, p
 | 1 | Read the instrument (read only), machine profile from discovery, study format, validation and estimates, CLI, MCP server, fake XL | **done** |
 | 2a | Requests (a runner in the background, one at a time), the operator's Yes (chat, or the panel), STOP, the watchdog, settings put back; `image` at the current spot, `navcam`; the operator panel (tkinter) | **done**: tested at the XL, H0–H8 (2026-12-01) |
 | 2b | `move` (from the start, back, or a new start), `image` at points, `focus` (autofocus, fine, fixed WD, phnt's focus curve), NavCam <-> SEM as a study needs, the SED | **done**: tested at the XL, J0–J7 (2026.12.01.25) |
-| 3 | `montage` (phnt's own stitching), `series`, `calibration`, `particles` | |
+| 3 | `montage` (phnt's own stitching), `series`, `calibration` (grid, stage repeatability), `particles` | **written** (2026.12.01.26), to test at the XL (TESTING K0–K5); `navcam_offset` later |
 | 4 | `eds_point`, `eds_grid`, particles with EDS | |
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
 
@@ -203,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.26 | 3 | **phase 3**: montage (stitched by phnt), series (drift, brightness), calibration (grid, stage repeatability), particles |
 | 2026.12.01.25 | 2b | J5 passes; the start taken under the SEM; the live view on the SED for its contrast (J6); a wait for the vacuum after a switch |
 | 2026.12.01.24 | 2b | fix: after a switch to the SEM, phnt starts the live scan itself (`SetSemViewingMode` Imaging), as the UI does (J5) |
 | 2026.12.01.23 | 2b | fix: field widths in the focus search kept inside the range at each WD (J5); the question names the focus step |

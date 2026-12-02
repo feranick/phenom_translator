@@ -556,6 +556,6 @@ entries at its end).
    `get_file`; first benchmarks; test mode (`hardware_test`) and TESTING.md phase 2.
 4c. **Phase 2c, user mode for the facility** (decided 2026-12-01; design above): sessions paired with a code shown
    on the PC, a Claude Desktop extension as the bridge, the admin page for limits and permissions; after H7 and H8.
-5. Phase 3: `montage`, `series`, `calibration`, `particles`.
+5. **Phase 3 written (2026.12.01.26)**: montage, series, calibration (grid, stage_repeatability), particles; TESTING K0-K5; navcam_offset later. Phase 3: `montage`, `series`, `calibration`, `particles`.
 6. Phase 4: `eds_point` (case 1: PyPhenom's line energies, phnt's peak fits), `eds_grid`; particles with EDS.
 7. Phase 5: installer, `connect`, first release.

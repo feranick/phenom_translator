@@ -133,6 +133,34 @@ and the SED is off again at the end. With charge reduction on (SED NotAllowed): 
 **J7 Stage repeatability (BacklashOnly).** "Images at (0,0), (1000,0), (0,0), (1000,0), (0,0), HFW 100 µm." Pass:
 the three images at (0,0) line up within a few µm (by eye, or `Processing.GetShift` later in phase 3): this is Q5.
 
+## Phase 3: montage, series, calibration, particles
+
+On metal (the holder, away from the holes) unless a row says otherwise; in focus under the SEM. Each request ends
+with the stage at its start and the settings as found.
+
+**K0 Montage.** "A 3 x 3 montage, HFW 300 µm, 15 % overlap." Pass: 9 tiles saved, one stitched mosaic (PNG and
+TIFF) without visible seams or doubled features; `stitch.measured_pairs` equal to `all_pairs` (12) on a textured
+area, `residual_px` below ~1. Note the time per tile.
+
+**K1 Montage, bigger, with focus.** "2 x 1.5 mm, HFW 500 µm, autofocus every 4 tiles." Pass: the mosaic seamless;
+the focus results along the way; the time against the estimate.
+
+**K2 Series.** "10 images, one every 15 s, HFW 50 µm." Pass: the drift per image (µm) and `drift.um_per_min`
+reported; between images the Phenom UI is usable (exclusive access let go during waits over 10 s) and locked again
+for each image.
+
+**K3 Calibration on a grid** (a TEM grid or a calibration grid of known pitch, under the SEM). "Grid calibration,
+pitch <p> µm, a field with 5 or more periods across." Pass: `pixel_scale_error` within a few %, the grid's rotation,
+`stage_x`/`stage_y` scale near 1 and their angles (how the stage axes sit in the image); written to
+`calibration.json`. Then the same with twice the pitch: refused, "looks like <p> µm".
+
+**K4 Stage repeatability.** "Stage repeatability, 5 repeats of 1000 µm, HFW 100 µm." Pass: `max_um` and `rms_um`
+of the returns (J7 suggests well under 1 µm).
+
+**K5 Particles** (a powder or particles on carbon tape). "Particles in a 400 µm field, at least 2 µm." Pass: a CSV
+and the outlined PNG; the outlines on the particles; sizes plausible; `stage_mm` of a large particle: a 50 µm image
+there (points from the start) shows it in the centre.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

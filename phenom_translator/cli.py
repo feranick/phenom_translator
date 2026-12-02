@@ -20,7 +20,7 @@
                                      while someone uses the Phenom UI and
                                      lists every change and read error (read only); changes are printed as
                                      they happen, the text at the end. Nothing on stderr (PowerShell ISE).
-  phnt run studies.json              runs the studies (phase 2b: image, navcam, move, focus): a request folder and a runner in the
+  phnt run studies.json              runs the studies (phase 3: image ... particles): a request folder and a runner in the
                                      background; prints the request (then: phnt request status)
   phnt request status [ID] [--wait S]
                                      the request's state (the newest without ID), its question, its results;

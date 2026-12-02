@@ -31,7 +31,7 @@ def test_study_format_describes_every_kind_and_block():
     assert set(f["kinds"]) == set(F.KINDS) and set(f["blocks"]) == set(F.BLOCKS)
     assert f["blocks"]["setup"]["kv"]["range"] == [4.8, 20.5]
     assert "Analysis" in f["blocks"]["setup"]["kv"]["choices"]
-    assert f["kinds"]["eds_point"]["runs_from_phase"] == 4 and f["status"]["phase"] == "2b"
+    assert f["kinds"]["eds_point"]["runs_from_phase"] == 4 and f["status"]["phase"] == "3"
     assert F.validate("x", profile.load())["_"]["ok"] is False
 
 

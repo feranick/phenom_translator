@@ -23,7 +23,7 @@ def test_version_and_status():
     rc, out, _ = run_cli("--version")
     assert rc == 0 and __version__ in out
     rc, out, _ = run_cli("status")
-    assert rc == 0 and out["translator"] == __version__ and out["phase"] == "2b"
+    assert rc == 0 and out["translator"] == __version__ and out["phase"] == "3"
     assert out["settings"]["PHNT_MODE"] == "fake" and out["executor"]["kind"] == "local"
 
 
@@ -66,7 +66,7 @@ def test_mcp_server_over_stdio():
                 vs = await s.call_tool("validate_studies", {"studies": {"a": {"kind": "focus"}}})
                 return init, tools, st, vs
     init, tools, st, vs = asyncio.run(go())
-    assert "phase 2b" in (init.instructions or "")
+    assert "phase 3" in (init.instructions or "")
     assert tools == ["cancel", "confirm", "get_image", "instrument", "jobs", "panel_access", "run_studies",
                      "study_format", "study_status", "validate_studies"]
     assert '"can_image": true' in st.content[0].text.replace(" ", "").replace('"can_image":true', '"can_image": true')

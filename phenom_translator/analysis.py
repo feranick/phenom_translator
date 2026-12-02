@@ -1,0 +1,462 @@
+"""analysis.py — phnt's own image analysis, numpy only (the installer carries no scipy).
+
+  phase_corr   the shift between two images (phase correlation, refined to a fraction of a pixel)
+  stitch       a montage's tiles placed by their measured overlaps (pairwise shifts, then least squares) and
+               blended into one image
+  otsu, label  a threshold and connected components (particles)
+  particles    sizes, shapes and centroids of the bright regions of a BSD image
+  grid_period  the period and rotation of a square grid (calibration)
+
+Image coordinates: x right, y down (rows). Stage coordinates: +x right, +y up in the image (TESTING J1), so a
+stage position from an image position flips y.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+
+def gray(a) -> np.ndarray:
+    a = np.asarray(a, dtype=float)
+    return a.mean(axis=-1) if a.ndim == 3 else a
+
+
+# ---------------------------------------------------------------------------------------------- phase correlation
+
+def _window(h, w):
+    return np.outer(np.hanning(h), np.hanning(w))
+
+
+def phase_corr(a, b) -> dict:
+    """The shift (dx, dy) in pixels that moves image a onto image b (b(x) ≈ a(x - d)), and the peak's strength:
+    its height over the correlation surface's spread (a z-score: ~4-5 for unrelated images, >10 for a match)."""
+    a, b = gray(a), gray(b)
+    h, w = a.shape
+    win = _window(h, w)
+    A = np.fft.fft2((a - a.mean()) * win)
+    B = np.fft.fft2((b - b.mean()) * win)
+    R = B * np.conj(A)
+    R /= np.abs(R) + 1e-12
+    r = np.real(np.fft.ifft2(R))
+    iy, ix = np.unravel_index(int(np.argmax(r)), r.shape)
+
+    def sub(c, m, p):           # parabolic refinement along one axis
+        return 0.0 if m == p == c else 0.5 * (m - p) / (m - 2 * c + p) if (m - 2 * c + p) != 0 else 0.0
+    c = r[iy, ix]
+    fy = sub(c, r[(iy - 1) % h, ix], r[(iy + 1) % h, ix])
+    fx = sub(c, r[iy, (ix - 1) % w], r[iy, (ix + 1) % w])
+    dy = iy + fy
+    dx = ix + fx
+    if dy > h / 2:
+        dy -= h
+    if dx > w / 2:
+        dx -= w
+    strength = float((c - r.mean()) / (r.std() + 1e-12))
+    return {"dx": float(dx), "dy": float(dy), "strength": strength}
+
+
+# ------------------------------------------------------------------------------------------------------ stitching
+
+def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.0,
+           blend_max_px: int | None = None) -> dict:
+    """tiles {(i, j): image}, nominal {(i, j): (x_px, y_px)} the tile's top-left from the stage positions (image
+    axes). Each neighbouring pair's offset is measured on their overlap by phase correlation; positions are then
+    the least-squares fit of all measured offsets (a measurement weaker than min_strength, or more than 45 % of the
+    overlap away from the stage's, is replaced by the stage's own offset). Returns {positions, pairs, mosaic,
+    residual_px}."""
+    h, w = tile_hw
+    keys = sorted(tiles)
+    idx = {k: n for n, k in enumerate(keys)}
+    pairs = []
+    for k in keys:
+        for nb in ((k[0] + 1, k[1]), (k[0], k[1] + 1)):
+            if nb not in tiles:
+                continue
+            nx = nominal[nb][0] - nominal[k][0]
+            ny = nominal[nb][1] - nominal[k][1]
+            used, meas = (nx, ny), None
+            ox, oy = int(round(nx)), int(round(ny))
+            # the overlapping strips, cut so that they show the same area if the stage was right
+            if abs(ox) > abs(oy):     # neighbours side by side
+                ov = w - abs(ox)
+                if ov >= 16:
+                    a = tiles[k][:, w - ov:] if ox > 0 else tiles[k][:, :ov]
+                    b = tiles[nb][:, :ov] if ox > 0 else tiles[nb][:, w - ov:]
+                    sh = oy
+                    a, b = _crop_pair(a, b, 0, sh)
+                    meas = phase_corr(b, a) if a.size and b.size else None
+                    lim = 0.45 * ov
+            else:                     # one above the other
+                ov = h - abs(oy)
+                if ov >= 16:
+                    a = tiles[k][h - ov:, :] if oy > 0 else tiles[k][:ov, :]
+                    b = tiles[nb][:ov, :] if oy > 0 else tiles[nb][h - ov:, :]
+                    sh = ox
+                    a, b = _crop_pair(a, b, sh, 0)
+                    meas = phase_corr(b, a) if a.size and b.size else None
+                    lim = 0.45 * ov
+            if meas and meas["strength"] >= min_strength and math.hypot(meas["dx"], meas["dy"]) <= lim:
+                used = (nx + meas["dx"], ny + meas["dy"])
+            pairs.append({"a": list(k), "b": list(nb), "nominal": [round(nx, 2), round(ny, 2)],
+                          "used": [round(used[0], 2), round(used[1], 2)],
+                          "strength": round(meas["strength"], 4) if meas else None,
+                          "measured": used != (nx, ny)})
+    # least squares: p[b] - p[a] = used, with tile keys[0] fixed at its nominal position
+    n = len(keys)
+    rows, rhs_x, rhs_y = [], [], []
+    for p in pairs:
+        r = np.zeros(n)
+        r[idx[tuple(p["b"])]] = 1.0
+        r[idx[tuple(p["a"])]] = -1.0
+        wt = 1.0 if p["measured"] else 0.2
+        rows.append(r * wt)
+        rhs_x.append(p["used"][0] * wt)
+        rhs_y.append(p["used"][1] * wt)
+    r = np.zeros(n)
+    r[0] = 10.0
+    rows.append(r)
+    rhs_x.append(nominal[keys[0]][0] * 10.0)
+    rhs_y.append(nominal[keys[0]][1] * 10.0)
+    M = np.array(rows)
+    px = np.linalg.lstsq(M, np.array(rhs_x), rcond=None)[0]
+    py = np.linalg.lstsq(M, np.array(rhs_y), rcond=None)[0]
+    pos = {k: (float(px[idx[k]]), float(py[idx[k]])) for k in keys}
+    res = []
+    for p in pairs:
+        a, b = pos[tuple(p["a"])], pos[tuple(p["b"])]
+        res.append(math.hypot(b[0] - a[0] - p["used"][0], b[1] - a[1] - p["used"][1]))
+    # the mosaic at most blend_max_px on its long side: the tiles shrunk by a whole factor (block means)
+    xs = [p[0] for p in pos.values()]
+    ys = [p[1] for p in pos.values()]
+    full = max(max(xs) - min(xs) + w, max(ys) - min(ys) + h)
+    f = max(1, math.ceil(full / blend_max_px)) if blend_max_px else 1
+    if f > 1:
+        small = {k: shrink(v, f) for k, v in tiles.items()}
+        mosaic = blend(small, {k: (v[0] / f, v[1] / f) for k, v in pos.items()}, small[keys[0]].shape)
+    else:
+        mosaic = blend(tiles, pos, (h, w))
+    return {"mosaic_scale": f, "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
+            "pairs": pairs, "mosaic": mosaic, "residual_px": round(max(res) if res else 0.0, 3),
+            "measured_pairs": sum(1 for p in pairs if p["measured"]), "all_pairs": len(pairs)}
+
+
+def _crop_pair(a, b, sx, sy):
+    """Two strips, cut by the stage's sideways offset so that they cover the same area."""
+    sx, sy = int(sx), int(sy)
+    h = min(a.shape[0], b.shape[0]) - abs(sy)
+    w = min(a.shape[1], b.shape[1]) - abs(sx)
+    if h < 8 or w < 8:
+        return np.zeros((0, 0)), np.zeros((0, 0))
+    ay, by = (sy, 0) if sy > 0 else (0, -sy)
+    ax, bx = (sx, 0) if sx > 0 else (0, -sx)
+    return a[ay:ay + h, ax:ax + w], b[by:by + h, bx:bx + w]
+
+
+def shrink(a, f: int) -> np.ndarray:
+    """An image f times smaller (block means)."""
+    a = gray(a)
+    h, w = (a.shape[0] // f) * f, (a.shape[1] // f) * f
+    return a[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
+
+
+def blend(tiles: dict, pos: dict, tile_hw: tuple) -> np.ndarray:
+    """The tiles placed at their positions, overlaps feathered (weights falling to the tile edges)."""
+    h, w = tile_hw
+    xs = [p[0] for p in pos.values()]
+    ys = [p[1] for p in pos.values()]
+    x0, y0 = math.floor(min(xs)), math.floor(min(ys))
+    W = int(math.ceil(max(xs) - x0)) + w
+    H = int(math.ceil(max(ys) - y0)) + h
+    acc = np.zeros((H, W), dtype=np.float32)
+    wsum = np.zeros((H, W), dtype=np.float32)
+    ramp = np.outer(np.minimum(np.arange(h) + 1, np.arange(h)[::-1] + 1),
+                    np.minimum(np.arange(w) + 1, np.arange(w)[::-1] + 1)).astype(float)
+    for k, img in tiles.items():
+        x, y = int(round(pos[k][0] - x0)), int(round(pos[k][1] - y0))
+        acc[y:y + h, x:x + w] += gray(img) * ramp
+        wsum[y:y + h, x:x + w] += ramp
+    out = acc / np.maximum(wsum, 1e-9)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------- particles
+
+def otsu(a) -> float:
+    """Otsu's threshold of an image (in its own units)."""
+    a = gray(a).ravel()
+    hist, edges = np.histogram(a, bins=256)
+    p = hist.astype(float) / max(hist.sum(), 1)
+    centres = 0.5 * (edges[:-1] + edges[1:])
+    w0 = np.cumsum(p)
+    m0 = np.cumsum(p * centres)
+    mt = m0[-1]
+    w1 = 1.0 - w0
+    between = (mt * w0 - m0) ** 2 / np.maximum(w0 * w1, 1e-12)
+    return float(centres[int(np.argmax(between))])
+
+
+def smooth(a, k: int = 3) -> np.ndarray:
+    """A k x k box average (k odd)."""
+    a = gray(a)
+    r = k // 2
+    p = np.pad(a, r, mode="edge")
+    c = np.cumsum(np.cumsum(p, axis=0), axis=1)
+    c = np.pad(c, ((1, 0), (1, 0)))
+    s = c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
+    return s / (k * k)
+
+
+def label(mask) -> tuple[np.ndarray, int]:
+    """Connected components of a boolean mask (4-neighbours): labels 1..n, 0 for background. Each pixel starts with
+    its own index; labels spread as the minimum over neighbours, with pointer jumping (a pixel takes the label of
+    the pixel its label names), which converges in a few dozen passes even for large regions."""
+    mask = np.asarray(mask, dtype=bool)
+    h, w = mask.shape
+    big = h * w + 1
+    lab = np.where(mask, np.arange(1, h * w + 1).reshape(h, w), 0)
+    for _ in range(10000):
+        m = np.where(mask, lab, big)
+        n = m.copy()
+        n[1:, :] = np.minimum(n[1:, :], m[:-1, :])
+        n[:-1, :] = np.minimum(n[:-1, :], m[1:, :])
+        n[:, 1:] = np.minimum(n[:, 1:], m[:, :-1])
+        n[:, :-1] = np.minimum(n[:, :-1], m[:, 1:])
+        n = np.where(mask, n, 0)
+        flat = n.ravel()
+        sel = flat > 0
+        for _j in range(4):
+            flat[sel] = flat[flat[sel] - 1]
+        n = flat.reshape(h, w)
+        if np.array_equal(n, lab):
+            break
+        lab = n
+    uniq, inv = np.unique(lab, return_inverse=True)
+    out = inv.reshape(h, w)
+    if uniq[0] != 0:
+        out = out + 1
+    return out, int(len(uniq) - (1 if uniq[0] == 0 else 0))
+
+
+def regions(lab: np.ndarray, n: int) -> list[dict]:
+    """Per label: area (px), centroid (x, y px), the second moments' axes (px) and angle, and the bounding box."""
+    ys, xs = np.nonzero(lab)
+    ls = lab[ys, xs]
+    if n == 0 or ls.size == 0:
+        return []
+    cnt = np.bincount(ls, minlength=n + 1).astype(float)
+    sx = np.bincount(ls, weights=xs, minlength=n + 1)
+    sy = np.bincount(ls, weights=ys, minlength=n + 1)
+    sxx = np.bincount(ls, weights=xs * xs, minlength=n + 1)
+    syy = np.bincount(ls, weights=ys * ys, minlength=n + 1)
+    sxy = np.bincount(ls, weights=xs * ys, minlength=n + 1)
+    xmin = np.full(n + 1, np.inf)
+    xmax = np.full(n + 1, -np.inf)
+    ymin = np.full(n + 1, np.inf)
+    ymax = np.full(n + 1, -np.inf)
+    np.minimum.at(xmin, ls, xs)
+    np.maximum.at(xmax, ls, xs)
+    np.minimum.at(ymin, ls, ys)
+    np.maximum.at(ymax, ls, ys)
+    out = []
+    for i in range(1, n + 1):
+        a = cnt[i]
+        if a == 0:
+            continue
+        cx, cy = sx[i] / a, sy[i] / a
+        vxx = sxx[i] / a - cx * cx + 1 / 12
+        vyy = syy[i] / a - cy * cy + 1 / 12
+        vxy = sxy[i] / a - cx * cy
+        tr, det = vxx + vyy, vxx * vyy - vxy * vxy
+        d = math.sqrt(max(tr * tr / 4 - det, 0.0))
+        l1, l2 = tr / 2 + d, max(tr / 2 - d, 0.0)
+        out.append({"label": i, "area_px": int(a), "cx": cx, "cy": cy,
+                    "major_px": 4 * math.sqrt(l1), "minor_px": 4 * math.sqrt(l2),
+                    "angle_deg": math.degrees(0.5 * math.atan2(2 * vxy, vxx - vyy)),
+                    "bbox": [int(xmin[i]), int(ymin[i]), int(xmax[i]), int(ymax[i])]})
+    return out
+
+
+def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1.0, exclude_edge: bool = True,
+              max_particles: int = 200) -> dict:
+    """Bright particles of a BSD image: a light smoothing, a threshold (Otsu's, or a fraction of the range),
+    connected regions. Sizes: the equivalent circle diameter, the major and minor axes (from the second moments).
+    Positions: pixels from the image centre (x right, y down). The largest first."""
+    a = gray(img)
+    s = smooth(a, 3)
+    lo, hi = float(s.min()), float(s.max())
+    t = otsu(s) if threshold in (None, "auto") else lo + float(threshold) * (hi - lo)
+    lab, n = label(s > t)
+    regs = regions(lab, n)
+    h, w = a.shape
+    out, edge, small = [], 0, 0
+    for r in regs:
+        d_um = 2 * math.sqrt(r["area_px"] / math.pi) * pixel_um
+        x0, y0, x1, y1 = r["bbox"]
+        if exclude_edge and (x0 == 0 or y0 == 0 or x1 == w - 1 or y1 == h - 1):
+            edge += 1
+            continue
+        if d_um < min_diameter_um:
+            small += 1
+            continue
+        out.append({"diameter_um": round(d_um, 3), "major_um": round(r["major_px"] * pixel_um, 3),
+                    "minor_um": round(r["minor_px"] * pixel_um, 3),
+                    "aspect": round(r["major_px"] / r["minor_px"], 3) if r["minor_px"] > 0 else None,
+                    "angle_deg": round(r["angle_deg"], 1), "area_um2": round(r["area_px"] * pixel_um ** 2, 3),
+                    "x_px": round(r["cx"], 2), "y_px": round(r["cy"], 2),
+                    "dx_um": round((r["cx"] - (w - 1) / 2) * pixel_um, 3),
+                    "dy_um": round((r["cy"] - (h - 1) / 2) * pixel_um, 3), "label": r["label"]})
+    out.sort(key=lambda p: -p["diameter_um"])
+    kept = out[:max_particles]
+    ds = np.array([p["diameter_um"] for p in kept]) if kept else np.array([])
+    stats = ({"count": len(kept), "mean_um": round(float(ds.mean()), 3), "median_um": round(float(np.median(ds)), 3),
+              "d10_um": round(float(np.percentile(ds, 10)), 3), "d90_um": round(float(np.percentile(ds, 90)), 3),
+              "min_um": round(float(ds.min()), 3), "max_um": round(float(ds.max()), 3),
+              "area_fraction": round(float(sum(p["area_um2"] for p in kept)) / (w * h * pixel_um ** 2), 4)}
+             if kept else {"count": 0})
+    return {"particles": kept, "stats": stats, "threshold": round(t, 4), "found": n, "edge_dropped": edge,
+            "small_dropped": small, "more_than_max": max(0, len(out) - max_particles), "labels": lab}
+
+
+def outline(img, lab: np.ndarray, keep: set) -> np.ndarray:
+    """An RGB copy of the image with the kept particles' outlines in colour."""
+    a = gray(img)
+    a = (a - a.min()) / max(float(np.ptp(a)), 1e-9)
+    rgb = np.stack([a, a, a], axis=-1)
+    m = np.isin(lab, list(keep)) if keep else np.zeros(lab.shape, bool)
+    edge = m & ~(np.roll(m, 1, 0) & np.roll(m, -1, 0) & np.roll(m, 1, 1) & np.roll(m, -1, 1))
+    rgb[edge] = [1.0, 0.35, 0.0]
+    return (rgb * 255).astype(np.uint8)
+
+
+# ----------------------------------------------------------------------------------------------------- grid period
+
+def _highpass(prof: np.ndarray, expect: float) -> np.ndarray:
+    n = len(prof)
+    k = max(3, int(round(expect)) | 1)
+    pad = np.pad(prof, k // 2, mode="edge")
+    run = np.convolve(pad, np.ones(k) / k, mode="valid")[:n]
+    hp = prof - run
+    return -hp if -hp.min() > hp.max() else hp
+
+
+def _midway(prof: np.ndarray, per: float, off: float, expect: float) -> float:
+    """How strong the profile is midway between the fitted lines, against the lines themselves (a grid twice as
+    fine as the pitch given shows lines there too: ~1; a true fit: ~0)."""
+    hp = _highpass(prof, min(expect, per))
+    n = len(hp)
+    w = max(1, int(0.1 * per))
+    at, mid = [], []
+    for k in range(-1, int(n / per) + 2):
+        for lst, c in ((at, off + k * per), (mid, off + (k + 0.5) * per)):
+            i = int(round(c))
+            if w <= i < n - w:
+                lst.append(float(hp[i - w:i + w + 1].max()))
+    if not at or not mid or np.median(at) <= 0:
+        return 0.0
+    return float(max(np.median(mid), 0.0) / np.median(at))
+
+
+def _line_positions(prof: np.ndarray, expect: float) -> np.ndarray:
+    """Sub-pixel centres of a grid's lines in a 1-D profile: the profile less its running mean over one period
+    (bright or dark lines, whichever stands out more), local maxima at least 0.6 periods apart, each refined by the
+    centroid of its top."""
+    n = len(prof)
+    k = max(3, int(round(expect)) | 1)
+    pad = np.pad(prof, k // 2, mode="edge")
+    run = np.convolve(pad, np.ones(k) / k, mode="valid")[:n]
+    hp = prof - run
+    if -hp.min() > hp.max():
+        hp = -hp
+    thr = hp.mean() + 1.0 * hp.std()
+    cand = [i for i in range(1, n - 1) if hp[i] >= hp[i - 1] and hp[i] > hp[i + 1] and hp[i] > thr]
+    cand.sort(key=lambda i: -hp[i])
+    keep = []
+    for i in cand:
+        if all(abs(i - j) >= 0.6 * expect for j in keep):
+            keep.append(i)
+    out = []
+    half = max(1, int(expect * 0.08))
+    for i in sorted(keep):
+        lo, hi = max(0, i - half), min(n, i + half + 1)
+        wts = np.clip(hp[lo:hi] - thr, 0, None)
+        if wts.sum() > 0 and i - half >= 0 and i + half < n:
+            out.append(float((np.arange(lo, hi) * wts).sum() / wts.sum()))
+    return np.array(out)
+
+
+def _fit_period(pos: np.ndarray, expect: float) -> tuple[float, float, int, float, float]:
+    """The period from line positions, robust to a stray line (a row of particles, a scratch): a first period from
+    the median spacing of neighbouring lines that are about a period apart; each line numbered by it; a straight-line
+    fit; lines more than 10 % of a period off the fit dropped, and the fit again. Returns (period, offset, lines
+    used, their scatter as a fraction of the period, the share of neighbouring lines one period apart: a grid
+    fitted at half its pitch has every other line missing)."""
+    if len(pos) < 2:
+        return float("nan"), float("nan"), len(pos), float("nan"), 0.0
+    d = np.diff(pos)
+    near = d[(d > 0.6 * expect) & (d < 1.4 * expect)]
+    per = float(np.median(near)) if len(near) else float(expect)
+    # the grid's phase: the circular mean of the positions modulo the period (one stray line hardly moves it);
+    # lines far from it are dropped before the first fit
+    ph = np.angle(np.mean(np.exp(2j * np.pi * pos / per))) / (2 * np.pi) * per
+    k0 = np.round((pos - ph) / per)
+    keep = np.abs(pos - ph - k0 * per) < 0.1 * per
+    if keep.sum() < 2:
+        keep = np.ones(len(pos), bool)
+    off = float(pos[0])
+    for _ in range(3):
+        k = np.round((pos - ph) / per)
+        A_ = np.vstack([k[keep], np.ones(keep.sum())]).T
+        (per, off), *_ = np.linalg.lstsq(A_, pos[keep], rcond=None)
+        res = np.abs(pos - (k * per + off))
+        new = res < 0.1 * per
+        # one line per number: the closest
+        for kk in np.unique(k[new]):
+            sel = np.flatnonzero(new & (k == kk))
+            if len(sel) > 1:
+                best = sel[np.argmin(res[sel])]
+                new[sel] = False
+                new[best] = True
+        if new.sum() < 2 or np.array_equal(new, keep):
+            keep = new if new.sum() >= 2 else keep
+            break
+        keep = new
+    k = np.round((pos - ph) / per)
+    rms = float(np.sqrt(np.mean((pos[keep] - (k[keep] * per + off)) ** 2))) / per if keep.sum() else float("nan")
+    steps = np.diff(np.sort(k[keep]))
+    ones = float(np.mean(steps == 1)) if len(steps) else 0.0
+    return float(per), float(off), int(keep.sum()), rms, ones
+
+
+def grid_period(img, expect_px: float, tol: float = 0.25) -> dict:
+    """A square grid's period (px) along x and y and its rotation (degrees), from the positions of its lines:
+    the column and row averages give the vertical and horizontal lines; their positions, numbered by the expected
+    period (the grid's pitch over the pixel size the Phenom reports), fit a straight line whose slope is the period.
+    Rotation: the vertical lines' shift between the image's top and bottom halves."""
+    a = gray(img)
+    h, w = a.shape
+    cx, cy = a.mean(axis=0), a.mean(axis=1)
+    lx = _line_positions(cx, expect_px)
+    ly = _line_positions(cy, expect_px)
+    px_x, off_t, nx, rx, ox = _fit_period(lx, expect_px)
+    px_y, off_y, ny, ry, oy = _fit_period(ly, expect_px)
+    mid = max(_midway(cx, px_x, off_t, expect_px), _midway(cy, px_y, off_y, expect_px)) \
+        if np.isfinite(px_x) and np.isfinite(px_y) else 0.0
+    top = _line_positions(a[: h // 2].mean(axis=0), expect_px)
+    bot = _line_positions(a[h // 2:].mean(axis=0), expect_px)
+    shifts = []
+    for t in top:
+        d = bot - t
+        j = int(np.argmin(np.abs(d))) if len(d) else None
+        if j is not None and abs(d[j]) < 0.3 * expect_px:
+            shifts.append(float(d[j]))
+    dx = float(np.median(shifts)) if shifts else 0.0
+    ang = math.degrees(math.atan2(-dx, h / 2))
+    # a grid: at least 3 lines each way, most of the lines found on the period, little scatter, the two axes alike
+    ok = (nx >= 3 and ny >= 3 and abs(px_x / expect_px - 1) < tol and abs(px_y / expect_px - 1) < tol
+          and nx >= 0.7 * len(lx) and ny >= 0.7 * len(ly) and rx < 0.02 and ry < 0.02
+          and abs(px_x / px_y - 1) < 0.05 and ox >= 0.7 and oy >= 0.7 and mid < 0.5)
+    return {"period_x_px": round(px_x, 4), "period_y_px": round(px_y, 4),
+            "period_px": round((px_x + px_y) / 2, 4), "angle_deg": round(ang, 3),
+            "lines": [nx, ny], "lines_found": [len(lx), len(ly)], "scatter": [round(rx, 4), round(ry, 4)],
+            "midway": round(mid, 3), "ok": bool(ok)}

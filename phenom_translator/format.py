@@ -169,11 +169,13 @@ BLOCKS = {
                         hi=86400.0),
     },
     "calibration": {
-        "target": F("choice", "grid (pixel size, scale, rotation), stage_repeatability (backlash moves there and "
-                    "back), navcam_offset (NavCam -> SEM), eds_energy (peak positions on a known sample)",
+        "target": F("choice", "grid (pixel size, rotation, stage axes), stage_repeatability, navcam_offset, "
+                    "eds_energy",
                     choices=("grid", "stage_repeatability", "navcam_offset", "eds_energy")),
-        "pitch_um": F("number", "the grid's pitch, for grid", unit="µm", lo=0.01, hi=10000.0),
-        "repeats": F("int", "repeats, for stage_repeatability", default=5, lo=1, hi=100),
+        "pitch_um": F("number", "grid pitch (grid)", unit="µm", lo=0.01, hi=10000.0),
+        "repeats": F("int", "repeats (stage_repeatability)", default=5, lo=1, hi=100),
+        "distance_um": F("number", "move away and back (stage_repeatability)", unit="µm", default=1000.0,
+                         lo=1.0, hi=20000.0),
         "elements": F("elements", "the elements present, for eds_energy"),
     },
     "particles": {
@@ -236,8 +238,8 @@ CONVENTIONS = [
     "EDS: a spectrum cannot be stopped early: keep eds.live_s short (<= limits.eds_live_s_max) and use repeats. "
     "Raw spectra, peaks and element identification only: quantification and EDS maps need Thermo licenses "
     "this XL does not have.",
-    "Phase 2b runs image (current spot or points, focus, BSD or SED), navcam, move, focus; montage, series, calibration, "
-    "particles: 3; EDS: 4.",
+    "Phase 3 runs everything but EDS (phase 4): calibration navcam_offset and eds_energy, and particles with eds, "
+    "later.",
 ]
 
 EXAMPLE = {

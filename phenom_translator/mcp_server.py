@@ -28,15 +28,18 @@ except ImportError:  # 1.x
 
 INSTRUCTIONS = """phenom-translator (phnt) runs SEM studies on a Thermo Scientific Phenom XL with EDS, through
 PyPhenom on the instrument PC, while a person can watch (the panel on the PC) and stop it.
-This is phase 2b: it runs `image` (an SEM image at the current spot, or one at each stage point, with kV, spot, WD,
+This is phase 3: it runs `image` (an SEM image at the current spot, or one at each stage point, with kV, spot, WD,
 field width, detector (BSD or SED) and frames as asked, focusing first if a focus block says so), `navcam` (a NavCam
 image, or the Phenom's overview), `move` (the stage to an offset from the start, back to it, or a new start with
-stay) and `focus` (the Phenom's autofocus, fine, a fixed WD, or a focus curve). It moves the sample under the SEM or
+stay), `focus` (the Phenom's autofocus, fine, a fixed WD, or a focus curve), `montage` (tiles centred on the start,
+stitched by phnt: one mosaic), `series` (images at one spot over time: drift and brightness), `calibration` (grid:
+pixel size, rotation and the stage axes on a grid of known pitch; stage_repeatability) and `particles` (sizes,
+shapes and stage positions from one BSD image; a CSV). It moves the sample under the SEM or
 the NavCam when a study needs it. Stage positions are offsets in µm from where the stage was when the request
 started; at the end the stage goes back there (unless a move stayed) and the sample under the device it was under.
 An image without points is taken where the stage is (after a move or a points study, where that ended): give
 points [[0, 0]] for the start. Stage +y moves the view up in the image. Switching NavCam <-> SEM takes ~30 s each
-way. It does not do montages, series or EDS yet: say so if asked.
+way. It does not do EDS yet: say so if asked.
 Only these tools reach the instrument. Never use scripts, shell commands or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
 Workflow: study_format once (kinds, blocks, units, ranges, presets, limits); instrument status (summary.can_image,
@@ -112,7 +115,7 @@ def instrument(action: str = "status") -> dict:
 
 @server.tool()
 def run_studies(studies: dict) -> dict:
-    """Run {name: study} (phase 2b: image, navcam, move, focus): validated, then a request folder and a runner in the background.
+    """Run {name: study} (phase 3: image, navcam, move, focus, montage, series, calibration, particles): validated, then a request folder and a runner in the background.
     Returns at once with the request id; follow it with study_status. The runner asks the operator first
     (study_status: awaiting_confirmation)."""
     return api.run_studies(studies)

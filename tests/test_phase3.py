@@ -1,0 +1,231 @@
+"""Phase 3 on the fake XL, against what the fake sample is: a 50 µm copper grid (3 µm bars) on carbon with round
+particles of radius 2-7 µm (diameters 4-14 µm) in 20 µm cells; the stage has a small random error."""
+import math
+import threading
+
+import numpy as np
+import pytest
+
+from phenom_translator import analysis, api, fake, render, runner, store
+
+IMG = {"kind": "image", "acquire": {"size_px": [512, 512], "frames": 2, "hfw_um": 300}}
+
+
+@pytest.fixture(autouse=True)
+def never(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    fake.set_state(sed={"present": True, "state": "Disabled"}, stage_error_m=2e-6)
+
+
+def _done(studies):
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    r = runner.Run(f)
+    t = threading.Thread(target=r.run, daemon=True)
+    t.start()
+    t.join(120)
+    return store.read_json(f / "results.json"), f
+
+
+def test_a_montage_is_stitched_by_its_overlaps_and_the_stage_comes_home():
+    home = dict(fake.state()["stage"])
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [3, 2], "overlap": 0.15}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert m["tiles"] == [3, 2] and len(m["tile_files"]) == 6
+    assert m["stitch"]["measured_pairs"] == m["stitch"]["all_pairs"] == 7 and m["stitch"]["residual_px"] < 1.0
+    side = store.read_json(f / "mt.json")
+    pos = side["montage"]["positions"]
+    # the tiles' stitched offsets agree with the stage's read-back positions (the fake reports its true position)
+    px = m["pixel_um"]
+    t00 = next(t for t in m["points"] if t["tile"] == [0, 0])
+    for t in m["points"]:
+        i, j = t["tile"]
+        want = ((t["at_um"][0] - t00["at_um"][0]) / px, -(t["at_um"][1] - t00["at_um"][1]) / px)
+        got = (pos[f"{i},{j}"][0] - pos["0,0"][0], pos[f"{i},{j}"][1] - pos["0,0"][1])
+        assert math.dist(want, got) < 1.0, (t["tile"], want, got)
+    w, h = m["mosaic_px"]
+    assert render.read_png_size((f / "mt.png").read_bytes()) == (w, h)
+    assert abs(w - (512 + 2 * 512 * 0.85)) < 10 and abs(h - (512 + 512 * 0.85)) < 10
+    assert math.dist((fake.state()["stage"]["x_m"], fake.state()["stage"]["y_m"]), (home["x_m"], home["y_m"])) < 3e-6
+
+
+def test_a_montage_stopped_part_way_keeps_its_tiles(monkeypatch):
+    fake.set_state(acq_time_s=0.2)
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {
+        "mt": {**IMG, "kind": "montage", "montage": {"tiles": [4, 4]}}}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    r = runner.Run(f)
+    t = threading.Thread(target=r.run, daemon=True)
+    t.start()
+    import time
+    end = time.time() + 20
+    while store.read_json(f / "state.json").get("point", 0) < 3 and time.time() < end:
+        time.sleep(0.02)
+    api.cancel(f.name)
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    m = res["studies"]["mt"]
+    assert res["state"] == "stopped" and m["stopped"] and 3 <= m["points_done"] < 16 and m["of"] == 16
+
+
+def test_a_series_measures_drift_and_brightness():
+    res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 4, "interval_s": 0}}})
+    s = res["studies"]["s"]
+    assert s["ok"] and len(s["images"]) == 4 and s["images"][0]["drift_um"] == [0.0, 0.0]
+    assert s["drift"]["um"] < 0.5 and abs(s["brightness_change"]) < 0.05        # the fake does not drift
+    assert all(r["match"] > 12 for r in s["images"][1:])
+
+
+def test_a_series_sees_a_drift():
+    # a drift of the stage between images, as the sample would drift: the series sees it in µm, with its direction
+    orig = fake.FakeAdapter.acquire_sem
+    count = {"n": 0}
+
+    def drifting(self, acq):
+        st = fake.state()["stage"]
+        fake.set_state(stage={**st, "x_m": st["x_m"] + 1e-6, "y_m": st["y_m"] - 0.5e-6})
+        count["n"] += 1
+        return orig(self, acq)
+    fake.FakeAdapter.acquire_sem = drifting
+    try:
+        res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 4}}})
+    finally:
+        fake.FakeAdapter.acquire_sem = orig
+    d = res["studies"]["s"]["images"][-1]["drift_um"]
+    assert d[0] == pytest.approx(3.0, abs=0.3) and d[1] == pytest.approx(-1.5, abs=0.3)
+
+
+def test_a_grid_calibration_finds_the_pixel_size_and_the_stage_axes():
+    res, f = _done({"c": {"kind": "calibration", "calibration": {"target": "grid", "pitch_um": 50},
+                          "acquire": {"size_px": [1024, 1024], "frames": 2, "hfw_um": 400}}})
+    c = res["studies"]["c"]
+    assert c["ok"], c
+    assert abs(c["pixel_scale_error"]) < 0.002 and abs(c["grid"]["angle_deg"]) < 0.2
+    assert c["stage_x"]["scale"] == pytest.approx(1.0, abs=0.02) and abs(c["stage_x"]["angle_deg"]) < 0.5
+    assert c["stage_y"]["scale"] == pytest.approx(1.0, abs=0.02) and abs(c["stage_y"]["angle_deg"]) < 0.5
+    assert store.read("calibration.json")["grid"]["pixel_um_measured"] == c["pixel_um_measured"]
+
+
+def test_a_grid_calibration_given_twice_the_pitch_says_the_grid_is_finer():
+    res, f = _done({"c": {"kind": "calibration", "calibration": {"target": "grid", "pitch_um": 100},
+                          "acquire": {"size_px": [1024, 1024], "frames": 2, "hfw_um": 600}}})
+    c = res["studies"]["c"]
+    assert not c["ok"] and "looks like 50 µm" in c["error"]
+
+
+def test_a_grid_calibration_with_a_wrong_pitch_says_so():
+    # 30 µm: no period of the fake sample near it (the grid is 50 µm, the particles' cells 20 µm)
+    res, f = _done({"c": {"kind": "calibration", "calibration": {"target": "grid", "pitch_um": 30},
+                          "acquire": {"size_px": [1024, 1024], "frames": 2, "hfw_um": 400}}})
+    c = res["studies"]["c"]
+    assert not c["ok"] and "no 30.0 µm grid found" in c["error"]
+
+
+def test_stage_repeatability():
+    res, f = _done({"r": {"kind": "calibration", "calibration": {"target": "stage_repeatability", "repeats": 3,
+                                                                  "distance_um": 800},
+                          "acquire": {"size_px": [512, 512], "frames": 2, "hfw_um": 100}}})
+    r = res["studies"]["r"]
+    assert r["ok"] and len(r["returns"]) == 3
+    # the fake's stage error is ±2 µm each way per move: the returns scatter within that, and the analysis sees it
+    assert r["max_um"] < 6.0
+    for b in r["returns"]:
+        want = (b["read_back_um"][0] - res["studies"]["r"]["returns"][0]["read_back_um"][0], 0)
+        assert b["match"] > 12
+
+
+def test_particles_sizes_match_the_fake_sample():
+    res, f = _done({"p": {**IMG, "kind": "particles", "acquire": {"size_px": [1024, 1024], "frames": 4,
+                                                                    "hfw_um": 400},
+                          "particles": {"min_diameter_um": 2.0, "max_particles": 500}}})
+    p = res["studies"]["p"]
+    assert p["ok"], p
+    st = p["stats"]
+    # the fake's diameters: uniform 4-14 µm (touching neighbours count as one: a few up to ~20 µm)
+    assert st["count"] > 80 and 3.5 < st["min_um"] and st["max_um"] < 21.0 and 8.0 < st["median_um"] < 10.0
+    lines = (f / "p_particles.csv").read_text().splitlines()
+    assert lines[0].startswith("n,diameter_um") and len(lines) == st["count"] + 1
+    assert render.read_png_size((f / "p_outlines.png").read_bytes()) == (1024, 1024)
+    big = p["largest"][0]
+    assert big["diameter_um"] == st["max_um"] and len(big["stage_mm"]) == 2
+
+
+def test_particle_positions_are_the_sample_positions():
+    # the same particle imaged with the stage moved by 30 µm in x: its stage position stays put
+    res1, _ = _done({"p": {**IMG, "kind": "particles", "points": None, "acquire": {"size_px": [1024, 1024],
+                                                                                    "frames": 4, "hfw_um": 400}}})
+    st = fake.state()["stage"]
+    fake.set_state(stage={**st, "x_m": st["x_m"] + 30e-6})
+    res2, _ = _done({"p": {**IMG, "kind": "particles", "acquire": {"size_px": [1024, 1024], "frames": 4,
+                                                                    "hfw_um": 400}}})
+    a = {tuple(q["stage_mm"]): q["diameter_um"] for q in res1["studies"]["p"]["largest"]}
+    b = res2["studies"]["p"]["largest"]
+    hits = 0
+    for q in b:
+        near = [k for k in a if math.dist(k, q["stage_mm"]) < 0.002]
+        hits += bool(near)
+    assert hits >= 5
+
+
+def test_analysis_label_and_phase_corr_basics():
+    m = np.zeros((40, 40), bool)
+    m[2:6, 2:6] = True
+    m[10:30, 10:12] = True
+    m[10:12, 10:30] = True
+    lab, n = analysis.label(m)
+    assert n == 2 and lab[3, 3] != lab[20, 11]
+    a = fake.sem_image(256, 256, 200e-6, 0.0, 0.0, 0.0063, 0.0063, 4)
+    b = fake.sem_image(256, 256, 200e-6, 10e-6, 0.0, 0.0063, 0.0063, 4)
+    pc = analysis.phase_corr(a, b)
+    assert pc["dx"] == pytest.approx(-10 / (200 / 256), abs=0.3) and abs(pc["dy"]) < 0.3 and pc["strength"] > 20
+
+
+def test_the_question_names_the_montage_and_its_reach(monkeypatch):
+    import time
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {
+        "mt": {**IMG, "kind": "montage", "montage": {"tiles": [3, 3], "overlap": 0.1}}}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    # 3 x 3 tiles of 300 µm with 10 % overlap: steps of 270 µm, corners at (±270, ±270): 0.38 mm from the start
+    assert "a montage of 3 x 3 tiles over 0.84 x 0.84 mm centred on the start" in q and "up to 0.38 mm" in q
+    api.confirm(f.name, "no")
+    t.join(10)
+
+
+def test_too_many_tiles_are_refused_before_anything_runs():
+    v = api.validate({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [200, 200]}}})
+    assert not v["mt"]["ok"]
+
+
+def test_a_series_with_long_intervals_lets_go_of_exclusive_access_between_images(monkeypatch):
+    import time
+    seen = []
+    orig = fake.FakeAdapter.acquire_sem
+
+    def spy(self, acq):
+        seen.append(bool(fake.state()["exclusive"]["held"]))
+        return orig(self, acq)
+    monkeypatch.setattr(fake.FakeAdapter, "acquire_sem", spy)
+    held_between = []
+    orig_wait = runner.Run._wait_until
+
+    def wait(self, t_end):
+        # sample the exclusive state in the middle of the wait
+        import threading as th
+        th.Timer(max(0.0, (t_end - time.time()) / 2), lambda: held_between.append(
+            bool(fake.state()["exclusive"]["held"]))).start()
+        return orig_wait(self, t_end)
+    monkeypatch.setattr(runner.Run, "_wait_until", wait)
+    res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 2, "interval_s": 11}}})
+    assert res["studies"]["s"]["ok"] and len(res["studies"]["s"]["images"]) == 2
+    assert held_between == [False] and seen[-1] is True      # let go while waiting, held again for the image

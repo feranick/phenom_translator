@@ -35,6 +35,8 @@ import time
 import traceback
 from pathlib import Path
 
+import numpy as np
+
 from . import __version__, adapter, config, profile, store
 
 CONFIRM = ("request", "study", "never")
@@ -172,6 +174,17 @@ def sharpness(a) -> float:
     return float((gx ** 2).mean() + (gy ** 2).mean())
 
 
+def montage_offset(i: int, j: int, nx: int, ny: int, step_x: float, step_y: float) -> tuple[float, float]:
+    """Tile (i, j)'s centre as a stage offset (µm) from the montage's centre: i left to right, j top to bottom
+    (stage +y is up in the image)."""
+    return ((i - (nx - 1) / 2) * step_x, ((ny - 1) / 2 - j) * step_y)
+
+
+def plan_hfw(s: dict, prof: dict) -> float:
+    from . import plan
+    return plan.hfw_um(s.get("acquire") or {}, prof)
+
+
 class Stop(Exception):
     """The request ends early, cleanly (STOP, the door, a mode change, no confirmation): not a failure."""
 
@@ -302,18 +315,35 @@ class Run:
             self._watch_thread.join(timeout=10)
 
     # ---- confirmation ------------------------------------------------------------------------------------------
-    @staticmethod
-    def _offsets(s: dict) -> list:
-        """The stage offsets (µm from home) a study goes to."""
-        if s["kind"] == "move":
+    def _offsets(self, s: dict) -> list:
+        """The stage offsets (µm from home) a study goes to (for a montage: its tiles' centres, from the field
+        asked for; the field read back at run time may differ slightly)."""
+        k = s["kind"]
+        if k == "move":
             m = s.get("move") or {}
             return [[0.0, 0.0]] if m.get("to_home") else [[float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0))]]
+        if k == "montage":
+            from . import plan
+            nx, ny, _ = plan.montage_grid(s, self.prof)
+            fw = plan.hfw_um(s.get("acquire") or {}, self.prof)
+            w, h = (s.get("acquire") or {}).get("size_px") or [1024, 1024]
+            ov = (s.get("montage") or {}).get("overlap", 0.15)
+            return [list(montage_offset(i, j, nx, ny, fw * (1 - ov), fw * h / w * (1 - ov)))
+                    for j in range(ny) for i in range(nx)]
+        if k == "calibration":
+            c = s.get("calibration") or {}
+            d = float(c.get("distance_um", 1000.0 if c.get("target") == "stage_repeatability" else 0.0))
+            if c.get("target") == "stage_repeatability":
+                return [[d, 0.0], [0.0, 0.0]]
+            if c.get("target") == "grid":
+                fw = plan_hfw(s, self.prof)
+                return [[0.25 * fw, 0.0], [0.0, 0.25 * fw], [0.0, 0.0]]
         return [[float(x), float(y)] for x, y in (s.get("points") or [])]
 
     @staticmethod
     def _device(s: dict) -> str | None:
         """The imaging device a study needs: Sem, NavCam, or None (the overview, a move)."""
-        if s["kind"] in ("image", "focus"):
+        if s["kind"] in ("image", "focus", "montage", "series", "calibration", "particles"):
             return "Sem"
         if s["kind"] == "navcam" and not (s.get("navcam") or {}).get("overview"):
             return "NavCam"
@@ -333,6 +363,26 @@ class Run:
                     + (", which becomes the new start" if m.get("stay") else ""))
         elif k == "focus":
             what = focus or "no focus change"
+        elif k == "montage":
+            from . import plan
+            nx, ny, ext = plan.montage_grid(s, self.prof)
+            what = (f"a montage of {nx} x {ny} tiles over {ext[0] / 1000:.2f} x {ext[1] / 1000:.2f} mm centred on the "
+                    "start, stitched")
+            if "focus" in s and focus:
+                what += f", {focus}" + (f" every {f['every_n']} tiles" if f.get("every_n") else " at the first tile")
+        elif k == "series":
+            sr = s.get("series") or {}
+            what = (f"{sr.get('count', 1)} SEM images at the current spot"
+                    + (f", one every {sr['interval_s']:g} s" if sr.get("interval_s") else ", back to back")
+                    + " (drift and brightness measured)")
+        elif k == "calibration":
+            c = s.get("calibration") or {}
+            what = {"grid": f"a grid calibration (pitch {c.get('pitch_um')} µm: pixel size, rotation, stage axes)",
+                    "stage_repeatability": f"a stage repeatability test ({c.get('repeats', 5)} moves of "
+                                           f"{c.get('distance_um', 1000):g} µm there and back)"}.get(
+                c.get("target"), f"calibration {c.get('target')}")
+        elif k == "particles":
+            what = "particles in an SEM image at the current spot (sizes, shapes, positions)"
         else:
             pts = s.get("points") or []
             what = (f"{len(pts)} SEM image(s) at stage points up to "
@@ -971,6 +1021,271 @@ class Run:
             out["new_home_mm"] = [round(v * 1e3, 4) for v in self.home]
         return out
 
+    # ---- phase 3: montage, series, calibration, particles --------------------------------------------------------
+    def _prepare(self, s: dict) -> tuple[dict, dict]:
+        """Under the SEM, the setup, the field, the SED and the contrast as for an image; (setup read back, acquire)."""
+        self.need_device("Sem")
+        set_ = self.setup(s)
+        acq = self._field(s, set_)
+        self.sed_for(acq["detector"])
+        cb = self.cb_for(acq["detector"], s)
+        if cb:
+            set_["auto_contrast"] = cb
+        return set_, acq
+
+    def _field_um(self, acq: dict) -> tuple[float, float]:
+        fw = self.a.hfw()["hfw_m"] * 1e6
+        w, h = acq["size_px"]
+        return fw, fw * h / w
+
+    def run_montage(self, name: str, s: dict) -> dict:
+        from . import analysis, plan, render
+        set_, acq = self._prepare(s)
+        m = s.get("montage") or {}
+        nx, ny, _ = plan.montage_grid(s, self.prof)
+        fw, fh = self._field_um(acq)
+        ov = float(m.get("overlap", 0.15))
+        sx, sy = fw * (1 - ov), fh * (1 - ov)
+        w, h = acq["size_px"]
+        px = fw / w
+        f = s.get("focus") if "focus" in s else None
+        every = int((f or {}).get("every_n", 0))
+        order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
+        tiles, at, shots = {}, {}, []
+        self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
+        for n, (i, j) in enumerate(order):
+            x, y = montage_offset(i, j, nx, ny, sx, sy)
+            pos = self.goto(x, y)
+            focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
+            res, dt = self._acquire(acq)
+            tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
+            files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
+                                         "focus": focus})
+            if res.get("array") is not None:
+                tiles[(i, j)] = analysis.gray(res["array"])
+            at[(i, j)] = pos["at_um"]
+            shots.append({"point": n + 1, "tile": [i, j], **pos, "files": files, **({"focus": focus} if focus else {})})
+            self.state(point=n + 1, points=nx * ny)
+        out = {"ok": True, "kind": "montage", "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
+               "step_um": [round(sx, 3), round(sy, 3)], "pixel_um": round(px, 5), "setup": set_,
+               "tile_files": [p["files"].get("tiff") for p in shots]}
+        if len(tiles) != nx * ny:
+            out["warning"] = "some tiles' pixels were not readable: no mosaic (the tiles are saved)"
+            return out
+        # nominal positions (image px, rows down) from the stage positions read back
+        nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
+        t0 = time.time()
+        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=4096)
+        mosaic = st.pop("mosaic")
+        scale = st.pop("mosaic_scale")
+        ref = next(iter(tiles.values()))
+        lo, hi = float(min(t.min() for t in tiles.values())), float(max(t.max() for t in tiles.values()))
+        m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if ref.max() <= 255 else \
+            np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535).astype(np.uint16)
+        render.tiff(self.folder / f"{name}.tiff", m8)
+        render.png(self.folder / f"{name}.png", render.preview(m8, 2048))
+        side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
+                                           "mosaic_pixel_um": round(px * scale, 5)}, "tiles": shots}
+        store.write_json(self.folder / f"{name}.json", side)
+        out.update(files={"tiff": f"{name}.tiff", "png": f"{name}.png", "json": f"{name}.json"},
+                   mosaic_px=list(m8.shape[::-1]), mosaic_pixel_um=round(px * scale, 5),
+                   stitch={"measured_pairs": st["measured_pairs"], "all_pairs": st["all_pairs"],
+                           "residual_px": st["residual_px"], "seconds": round(time.time() - t0, 1)},
+                   points=shots)
+        return out
+
+    def _wait_until(self, t_end: float):
+        """Waits (checking STOP) until t_end; a long wait lets go of exclusive access so the UI is usable."""
+        long = t_end - time.time() > 10.0 and self._exclusive
+        if long:
+            self.a.exclusive_release()
+            self._exclusive = False
+        try:
+            while time.time() < t_end:
+                self.check()
+                time.sleep(min(0.25, max(0.0, t_end - time.time())))
+        finally:
+            if long:
+                self.a.exclusive_get(f"phnt: {self.id}")
+                self._exclusive = True
+        self.check()
+
+    def run_series(self, name: str, s: dict) -> dict:
+        from . import analysis
+        set_, acq = self._prepare(s)
+        sr = s.get("series") or {}
+        count, interval = int(sr.get("count", 1)), float(sr.get("interval_s", 0.0))
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        fw, _ = self._field_um(acq)
+        px = fw / acq["size_px"][0]
+        shots, first = [], None
+        self._partial = {"name": name, "kind": "series", "setup": set_, "points": shots, "of": count}
+        t0 = time.time()
+        for k in range(count):
+            if k and interval:
+                self._wait_until(t0 + k * interval)
+            res, dt = self._acquire(acq)
+            sn = f"{name}_{k + 1:03d}"
+            arr = res.get("array")
+            rec = {"index": k + 1, "t_s": round(time.time() - t0, 2), "seconds": dt}
+            if arr is not None:
+                g = analysis.gray(arr)
+                rec["mean"] = round(float(g.mean()), 3)
+                if first is None:
+                    first = g
+                    rec["drift_um"] = [0.0, 0.0]
+                else:
+                    pc = analysis.phase_corr(first, g)
+                    # the image content moved by (dx, dy) px: the sample drifted the other way in the view
+                    rec["drift_um"] = [round(-pc["dx"] * px, 4), round(pc["dy"] * px, 4)]
+                    rec["match"] = round(pc["strength"], 1)
+            rec["files"] = self._save(sn, res, {"setup": set_, "acquire": acq, **rec})
+            shots.append(rec)
+            self.state(point=k + 1, points=count)
+        out = {"ok": True, "kind": "series", "count": count, "interval_s": interval, "setup": set_, "images": shots,
+               "files": {"png": [r["files"].get("png") for r in shots if r["files"].get("png")]}}
+        if focus:
+            out["focus"] = focus
+        if len(shots) > 1 and "drift_um" in shots[-1]:
+            d = shots[-1]["drift_um"]
+            mins = max(shots[-1]["t_s"] / 60.0, 1e-9)
+            out["drift"] = {"total_um": [d[0], d[1]], "um": round(math.hypot(*d), 4),
+                            "um_per_min": round(math.hypot(*d) / mins, 4)}
+            if shots[0].get("mean"):
+                out["brightness_change"] = round(shots[-1]["mean"] / shots[0]["mean"] - 1, 4)
+        return out
+
+    def run_calibration(self, name: str, s: dict) -> dict:
+        from . import analysis
+        c = s.get("calibration") or {}
+        t = c.get("target")
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        fw, fh = self._field_um(acq)
+        px = fw / acq["size_px"][0]
+
+        def shot(tag, x, y):
+            pos = self.goto(x, y)
+            res, dt = self._acquire(acq)
+            files = self._save(f"{name}_{tag}", res, {"setup": set_, "acquire": acq, "point": pos})
+            if res.get("array") is None:
+                raise RuntimeError("the calibration needs the images' pixels, which were not readable")
+            return analysis.gray(res["array"]), pos, files
+        out = {"ok": True, "kind": "calibration", "target": t, "setup": set_, "pixel_um_reported": round(px, 6)}
+        if focus:
+            out["focus"] = focus
+        if t == "grid":
+            pitch = float(c["pitch_um"])
+            g0, p0, f0 = shot("0", 0.0, 0.0)
+            gp = analysis.grid_period(g0, pitch / px)
+            if not gp["ok"]:
+                why = (f"lines midway between them: the grid's pitch looks like {pitch / 2:g} µm"
+                       if gp.get("midway", 0) >= 0.5 else
+                       f"lines {gp['lines']} of {gp['lines_found']}, periods {gp['period_x_px']}/{gp['period_y_px']} px, "
+                       f"expected {pitch / px:.1f}")
+                raise RuntimeError(f"no {pitch} µm grid found in the image ({why}): check the pitch, the field "
+                                   "(several grid periods across) and the focus")
+            meas = pitch / gp["period_px"]
+            d = 0.25 * fw
+            gx, px_, fx = shot("x", d, 0.0)
+            gy, py_, fy = shot("y", 0.0, d)
+            ax = analysis.phase_corr(g0, gx)
+            ay = analysis.phase_corr(g0, gy)
+            # what the image saw, in stage axes: the content moved (dx, dy) px, so the stage moved (-dx, +dy) px
+            # (stage +y is up in the image); compared with the move the stage read back (its own error is not the
+            # image's): scale and the angle between them
+            def axis(pc, p):
+                seen = (-pc["dx"] * meas, pc["dy"] * meas)
+                mv = (p["at_um"][0] - p0["at_um"][0], p["at_um"][1] - p0["at_um"][1])
+                ang = math.degrees(math.atan2(mv[0] * seen[1] - mv[1] * seen[0], mv[0] * seen[0] + mv[1] * seen[1]))
+                return {"moved_um": round(math.hypot(*mv), 3), "seen_um": round(math.hypot(*seen), 3),
+                        "scale": round(math.hypot(*seen) / max(math.hypot(*mv), 1e-9), 5), "angle_deg": round(ang, 3),
+                        "match": round(pc["strength"], 1)}
+            out.update(grid={"pitch_um": pitch, **gp},
+                       pixel_um_measured=round(meas, 6), pixel_scale_error=round(px / meas - 1, 5),
+                       stage_x=axis(ax, px_), stage_y=axis(ay, py_),
+                       files={"png": [f0.get("png"), fx.get("png"), fy.get("png")]})
+            note = []
+            if abs(out["pixel_scale_error"]) > 0.02:
+                note.append(f"the reported pixel size is {out['pixel_scale_error'] * 100:+.1f} % off the grid's")
+            if abs(gp["angle_deg"]) > 1.0:
+                note.append(f"the grid is rotated {gp['angle_deg']:+.2f}° in the image")
+            if note:
+                out["notes"] = note
+        elif t == "stage_repeatability":
+            dist = float(c.get("distance_um", 1000.0))
+            reps = int(c.get("repeats", 5))
+            g0, p0, f0 = shot("home_00", 0.0, 0.0)
+            back = []
+            for r in range(reps):
+                self.goto(dist, 0.0)
+                gr, pr, fr = shot(f"home_{r + 1:02d}", 0.0, 0.0)
+                pc = analysis.phase_corr(g0, gr)
+                back.append({"repeat": r + 1, "offset_um": [round(-pc["dx"] * px, 4), round(pc["dy"] * px, 4)],
+                             "read_back_um": pr["at_um"], "match": round(pc["strength"], 1)})
+                self.state(point=r + 1, points=reps)
+            errs = [math.hypot(*b["offset_um"]) for b in back]
+            out.update(distance_um=dist, repeats=reps, returns=back,
+                       max_um=round(max(errs), 4), rms_um=round(math.sqrt(sum(e * e for e in errs) / len(errs)), 4),
+                       pixel_um=round(px, 5))
+        else:
+            raise RuntimeError(f"calibration target {t} is not run yet")
+        try:
+            cal = store.read("calibration.json")
+            cal[t] = {**{k: v for k, v in out.items() if k not in ("files", "returns", "setup")},
+                      "request": self.id, "time": time.time()}
+            store.write_json(store.path("calibration.json"), cal)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"calibration.json: {e}")
+        return out
+
+    def run_particles(self, name: str, s: dict) -> dict:
+        from . import analysis, render
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        p = s.get("particles") or {}
+        res, dt = self._acquire(acq)
+        files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
+        if res.get("array") is None:
+            raise RuntimeError("the particle analysis needs the image's pixels, which were not readable")
+        meta = res.get("meta") or {}
+        px = (meta.get("pixel_m") or [None])[0]
+        px_um = px * 1e6 if px else self._field_um(acq)[0] / acq["size_px"][0]
+        r = analysis.particles(res["array"], px_um, p.get("threshold", "auto"), float(p.get("min_diameter_um", 1.0)),
+                               bool(p.get("exclude_edge", True)), int(p.get("max_particles", 200)))
+        lab = r.pop("labels")
+        st = self.a.stage()
+        for q in r["particles"]:            # the stage position of each particle (image y down = stage -y)
+            q["stage_mm"] = [round(st["x_m"] * 1e3 + q["dx_um"] / 1000, 5), round(st["y_m"] * 1e3 - q["dy_um"] / 1000, 5)]
+            q["offset_um"] = [round((st["x_m"] - self.home[0]) * 1e6 + q["dx_um"], 3),
+                              round((st["y_m"] - self.home[1]) * 1e6 - q["dy_um"], 3)] if self.home else None
+        cols = ("n", "diameter_um", "major_um", "minor_um", "aspect", "angle_deg", "area_um2", "x_px", "y_px",
+                "stage_x_mm", "stage_y_mm")
+        lines = [",".join(cols)]
+        for n, q in enumerate(r["particles"], 1):
+            lines.append(",".join(str(v) for v in (n, q["diameter_um"], q["major_um"], q["minor_um"], q["aspect"],
+                                                   q["angle_deg"], q["area_um2"], q["x_px"], q["y_px"],
+                                                   q["stage_mm"][0], q["stage_mm"][1])))
+        (self.folder / f"{name}_particles.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        over = analysis.outline(res["array"], lab, {q["label"] for q in r["particles"]})
+        render.png(self.folder / f"{name}_outlines.png", render.preview(over, 1024))
+        for q in r["particles"]:
+            q.pop("label", None)
+        store.write_json(self.folder / f"{name}_particles.json", {"study": name, "pixel_um": px_um, **r})
+        out = {"ok": True, "kind": "particles", "setup": set_, "seconds": dt, "pixel_um": round(px_um, 5),
+               "stats": r["stats"], "threshold": r["threshold"], "dropped": {"edge": r["edge_dropped"],
+                                                                              "small": r["small_dropped"],
+                                                                              "over_max": r["more_than_max"]},
+               "largest": r["particles"][:10],
+               "files": {**files, "csv": f"{name}_particles.csv", "outlines": f"{name}_outlines.png",
+                         "particles": f"{name}_particles.json"}}
+        if focus:
+            out["focus"] = focus
+        return out
+
     def run_focus(self, name: str, s: dict) -> dict:
         self.need_device("Sem")
         set_ = self.setup(s)
@@ -1052,7 +1367,8 @@ class Run:
                 self._partial = None
                 try:
                     r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
-                         "focus": self.run_focus}[s["kind"]](name, s)
+                         "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
+                         "calibration": self.run_calibration, "particles": self.run_particles}[s["kind"]](name, s)
                 except Stop:
                     raise
                 except Exception as e:  # noqa: BLE001 - one study fails, the request goes on

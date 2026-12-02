@@ -17,11 +17,10 @@ from pathlib import Path
 from . import __version__, adapter, config, profile, runner, store
 from . import format as fmt
 
-PHASE = "2b"
-PHASE_NOTE = ("phase 2b: runs image (at the current spot or at stage points, focus, BSD or SED), navcam, move and "
-              "focus; the sample is moved under the SEM or the NavCam as a study needs. montage, series, "
-              "calibration, particles: phase 3; EDS: phase 4")
-RUNNABLE = ("image", "navcam", "move", "focus")
+PHASE = "3"
+PHASE_NOTE = ("phase 3: all kinds but EDS (phase 4): image, navcam, move, focus, montage, series, calibration (grid, "
+              "stage_repeatability), particles")
+RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles")
 
 
 def tool_status() -> dict:
@@ -279,9 +278,20 @@ def runnable(name: str, s: dict) -> list:
     kind = s.get("kind")
     if kind not in RUNNABLE:
         ph = fmt.KINDS.get(kind, {}).get("phase")
-        return [f"{name}: {kind} runs from phase {ph} (this is 2b: image, navcam, move, focus)"]
+        return [f"{name}: {kind} runs from phase {ph} (this is 3: image, navcam, move, focus, montage, series, "
+                "calibration, particles)"]
     errs = []
-    if kind in ("image", "focus"):
+    if kind == "calibration":
+        t = (s.get("calibration") or {}).get("target")
+        if t == "navcam_offset":
+            errs.append(f"{name}: calibration navcam_offset is not run yet (later in phase 3)")
+        elif t == "eds_energy":
+            errs.append(f"{name}: calibration eds_energy runs from phase 4 (EDS)")
+        elif t == "grid" and not (s.get("calibration") or {}).get("pitch_um"):
+            errs.append(f"{name}: calibration grid needs calibration.pitch_um (the grid's pitch)")
+    if kind == "particles" and s.get("eds"):
+        errs.append(f"{name}: particles with an eds block (a spectrum on each) run from phase 4: leave eds out")
+    if kind in ("image", "focus", "montage", "series", "calibration", "particles"):
         setup = s.get("setup") or {}
         for k in ("emission", "charge_reduction"):
             if k in setup:
