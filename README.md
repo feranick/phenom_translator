@@ -203,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.20 | 2b | after J0-J7 at the XL: automatic contrast after a switch to the SEM or the SED (J5, J6), the SED in the question, STOP keeps finished points |
 | 2026.12.01.19 | 2b | **phase 2b**: stage moves from the start and back, images at points, focus (autofocus, fine, fixed WD, focus curve), NavCam <-> SEM, the SED |
 | 2026.12.01.18 | 2a | fix: phnt's processes end themselves when the setup asks (`phnt-exit`); otherwise the setup offers to end them as administrator |
 | 2026.12.01.17 | 2a | fix: the setup ends phnt's processes started over SSH too (CIM), with grace times as ls6t |

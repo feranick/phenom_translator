@@ -169,3 +169,58 @@ def test_a_stage_that_is_not_homed_refuses_a_request_that_moves():
     fake.set_state(stage={"mode": "NotHomed", "x_m": 0.0, "y_m": 0.0})
     res, _ = _done({"mv": {"kind": "move", "move": {"x_um": 100}}})
     assert res["state"] == "refused" and "not homed" in res["stopped"]
+
+
+# ---- after the XL tests of 2026-12-01 (J4, J5, J6) -----------------------------------------------------------------
+
+def test_after_the_switch_to_the_sem_contrast_is_set_and_put_back():
+    # J5: the first image after NavCam -> SEM came out white
+    fake.set_state(operational_mode="LiveNavCam", contrast=0.3, brightness=0.9,
+                   sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": dict(IMG)})
+    r = res["studies"]["img"]
+    assert r["ok"] and r["setup"]["auto_contrast"] == {"contrast": 0.55, "brightness": 0.48}
+    s = fake.state()
+    assert s["auto_contrast_runs"] == 1 and (s["contrast"], s["brightness"]) == (0.3, 0.9)   # put back
+
+
+def test_the_sed_gets_its_own_contrast_and_the_question_says_so(monkeypatch):
+    # J6: the SED image with the BSD's contrast came out nearly black
+    fake.set_state(sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"1_bsd": dict(IMG), "2_sed": {**IMG, "setup": {"detector": "Sed"}}})
+    assert "auto_contrast" not in res["studies"]["1_bsd"]["setup"]           # nothing changed for the BSD
+    assert res["studies"]["2_sed"]["setup"]["auto_contrast"]["contrast"] == 0.62
+    assert fake.state()["auto_contrast_runs"] == 1
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f, t, r = _run({"sed": {**IMG, "setup": {"detector": "Sed"}}})
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "the SED is switched on for sed and off again at the end" in q and "contrast and brightness" in q
+    api.confirm(f.name, "no")
+    t.join(10)
+
+
+def test_auto_contrast_on_request_and_never_when_false():
+    res, _ = _done({"1": {**IMG, "setup": {"auto_contrast": True}}, "2": dict(IMG)})
+    assert "auto_contrast" in res["studies"]["1"]["setup"] and "auto_contrast" not in res["studies"]["2"]["setup"]
+    fake.set_state(operational_mode="LiveNavCam", auto_contrast_runs=0)
+    res, _ = _done({"img": {**IMG, "setup": {"auto_contrast": False}}})
+    assert res["studies"]["img"]["ok"] and fake.state()["auto_contrast_runs"] == 0
+
+
+def test_a_points_study_stopped_part_way_keeps_its_points_and_what_the_stop_met():
+    # J4: the request stopped at point 5 of 12 and the results showed none of them
+    fake.set_state(stage_s_per_mm=0.5)
+    f, t, r = _run({"pts": {**IMG, "points": [[2000, 0], [-2000, 0]] * 4}})
+    end = time.time() + 15
+    while not (store.read_json(f / "state.json").get("point", 0) >= 2 and r._moving) and time.time() < end:
+        time.sleep(0.005)
+    api.cancel(f.name)
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    p = res["studies"]["pts"]
+    assert res["state"] == "stopped" and p["stopped"] and 2 <= p["points_done"] < 8 and p["of"] == 8
+    assert len(p["files"]["png"]) == p["points_done"]
+    assert res["stopped_during"] == "a stage move" and res["stop_calls"]["stage stop"] == "returned"

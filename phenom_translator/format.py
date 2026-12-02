@@ -120,6 +120,8 @@ BLOCKS = {
         "detector": F("choice", "BSD (All, a segment, NorthSouth, EastWest), the SED, or Mix", choices=DETECTORS),
         "wd_mm": F("number", "working distance (focus)", unit="mm",
                    lo=lambda p: p["ranges"]["wd_mm"][0], hi=lambda p: p["ranges"]["wd_mm"][1]),
+        "auto_contrast": F("bool", "Phenom's auto contrast/brightness first (default: when the detector or device "
+                                   "changed)"),
     },
     "acquire": {
         "size_px": F("pair_int", "image size [width, height]", unit="px", default=[1024, 1024], lo=16,

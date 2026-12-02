@@ -126,7 +126,7 @@ def test_eds_grid_estimate_matches_the_measurement():
     s = {"kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [32, 32]}}
     e = plan.estimate("eds_grid", s, profile.load())
     assert 0.66 * 1024 <= e["parts_s"]["spectra"] <= 0.72 * 1024
-    assert "stage_mm_per_s" in e["assumed_timing"]
+    assert "stage_settle_s" in e["assumed_timing"] and "stage_mm_per_s" not in e["assumed_timing"]   # J4 measured it
 
 
 def test_image_estimate_matches_the_measurement():

@@ -201,6 +201,9 @@ class Run:
         self.stroke = None
         self._moving = False
         self._focusing = False
+        self._cb_detector = None     # the detector the contrast and brightness are set for
+        self._view_changed = False   # the sample went under the SEM, or the SED came on: contrast to be set again
+        self._partial = None         # a points study's finished points, kept if it is stopped
 
     # ---- state -------------------------------------------------------------------------------------------------
     def state(self, **kw):
@@ -241,6 +244,9 @@ class Run:
         self.stop_reason = reason
         self.stop.set()
         self.log(f"watchdog: {reason}")
+        during = "a stage move" if self._moving else "an autofocus" if self._focusing else None
+        if during:
+            self.results["stopped_during"] = during
         for what, on, fn in (("abort", True, lambda: self.a.abort()),
                              ("stage stop", self._moving, lambda: self.a.stage_stop()),
                              ("autofocus abort", self._focusing, lambda: self.a.autofocus_abort())):
@@ -248,8 +254,13 @@ class Run:
                 continue
             try:
                 fn()
+                if what != "abort":
+                    self.log(f"{what}: called during {during}")
+                    self.results.setdefault("stop_calls", {})[what] = "returned"
             except Exception as e:  # noqa: BLE001
                 self.log(f"{what}: {type(e).__name__}: {e}")
+                if what != "abort":
+                    self.results.setdefault("stop_calls", {})[what] = f"{type(e).__name__}: {e}"
 
     def _watch(self, every_s: float = 0.5):
         w = None
@@ -350,6 +361,16 @@ class Run:
         if need:
             names_ = " and ".join("the SEM" if d == "Sem" else "the NavCam" for d in need)
             tail.append(f"the sample is moved under {names_}" + (" and back at the end" if here else ""))
+        seds = [n for n in names if ((self.studies[n].get("setup") or {}).get("detector") in ("Sed", "Mix"))]
+        if seds:
+            try:
+                on = (self.a.sed() or {}).get("state") == "Enabled"
+            except Exception:  # noqa: BLE001
+                on = False
+            if not on:
+                tail.append("the SED is switched on for " + ", ".join(seds) + " and off again at the end")
+        if (need and "Sem" in need) or seds:
+            tail.append("contrast and brightness are set automatically there and put back at the end")
         return (f"phnt request {self.id}: " + "; ".join(parts) + ". " + "; ".join(tail)
                 + "; kV, spot, field width and WD are put back at the end. Go ahead?")
 
@@ -432,6 +453,12 @@ class Run:
                 done["sed"] = self.a.sed_disable()
             except Exception as e:  # noqa: BLE001
                 errors["sed"] = f"{type(e).__name__}: {e}"
+        if "cb" in self.changed and f.get("cb"):
+            try:
+                done["contrast_brightness"] = self.a.set_contrast_brightness(f["cb"]["contrast"],
+                                                                             f["cb"]["brightness"])
+            except Exception as e:  # noqa: BLE001
+                errors["contrast_brightness"] = f"{type(e).__name__}: {e}"
         for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("hfw_m", self.a.set_hfw),
                         ("wd_m", self.a.set_wd)):
             if key in self.changed:
@@ -485,6 +512,11 @@ class Run:
         if got not in modes:
             raise RuntimeError(f"selecting the {device} left the instrument in {got}")
         self.allowed_modes = modes
+        if device == "Sem":
+            # J5 (2026-12-01): the first image after the switch came out white: the detector's contrast and
+            # brightness are set again (cb_for) after a moment for the image to settle
+            self._view_changed = True
+            time.sleep(1.0)
 
     def goto(self, x_um: float, y_um: float) -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
@@ -527,6 +559,23 @@ class Run:
         got = self.a.sed_enable()
         if got != "Enabled":
             raise RuntimeError(f"the SED did not enable ({got})")
+        self._view_changed = True      # J6: the SED image with the BSD's contrast came out nearly black
+
+    def cb_for(self, detector: str, s: dict) -> dict | None:
+        """The Phenom's automatic contrast and brightness when what the detector sees changed (the sample just
+        went under the SEM, the SED came on, another detector than the last one), or when setup.auto_contrast asks;
+        never when it is false. Put back as found at the end."""
+        want = (s.get("setup") or {}).get("auto_contrast")
+        if want is False:
+            return None
+        if not (want or self._view_changed or detector != self._cb_detector):
+            return None
+        self.check()
+        self.changed.add("cb")
+        got = self.a.auto_contrast()
+        self.check()
+        self._cb_detector, self._view_changed = detector, False
+        return {k: round(v, 4) for k, v in got.items()}
 
     def focus(self, f: dict, s: dict) -> dict:
         """The focus block: auto (the Phenom's), fine (FineOnly), fixed_wd, curve (phnt's WD sweep), none."""
@@ -624,6 +673,9 @@ class Run:
         set_ = self.setup(s)
         acq = self._field(s, set_)
         self.sed_for(acq["detector"])
+        cb = self.cb_for(acq["detector"], s)
+        if cb:
+            set_["auto_contrast"] = cb
         f = s.get("focus") if "focus" in s else None
         pts = s.get("points") or []
         if not pts:
@@ -636,6 +688,7 @@ class Run:
             return out
         every = int((f or {}).get("every_n", 0))
         shots = []
+        self._partial = {"name": name, "kind": "image", "setup": set_, "points": shots, "of": len(pts)}
         for i, (x, y) in enumerate(pts):
             pos = self.goto(float(x), float(y))
             focus = self.focus(f, s) if f and (i == 0 or (every and i % every == 0)) else None
@@ -680,6 +733,11 @@ class Run:
         set_ = self.setup(s)
         if s.get("acquire"):
             self._field(s, set_)
+        det = (s.get("setup") or {}).get("detector", "All")
+        self.sed_for(det)
+        cb = self.cb_for(det, s)
+        if cb:
+            set_["auto_contrast"] = cb
         f = s.get("focus") or {"mode": "auto"}
         out = self.focus(f, s)
         store.write_json(self.folder / f"{name}.json", {"study": name, "setup": set_, "focus": out})
@@ -725,6 +783,7 @@ class Run:
             self.found = self.a.as_found()
             self.results["as_found"] = self.found
             self.home = list(self.found.get("stage_m") or [0.0, 0.0])
+            self._cb_detector = self.found.get("detector")
             try:
                 self.stroke = self.a.stroke()
             except Exception as e:  # noqa: BLE001 - the adapter's own check still applies
@@ -738,6 +797,7 @@ class Run:
                 self.state(state="running", study=name, index=i, of=len(names), question=None)
                 self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
                 t0 = time.time()
+                self._partial = None
                 try:
                     r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
                          "focus": self.run_focus}[s["kind"]](name, s)
@@ -751,6 +811,13 @@ class Run:
                 self.allowed_modes = ()
             final = "done"
         except Stop as e:
+            p = self._partial
+            if p and p["name"] not in self.results.get("studies", {}):
+                # J4: a points study stopped part way keeps the points it finished
+                self.results.setdefault("studies", {})[p["name"]] = {
+                    "ok": False, "kind": p["kind"], "stopped": True, "setup": p["setup"],
+                    "points": list(p["points"]), "points_done": len(p["points"]), "of": p["of"],
+                    "files": {"png": [x["files"].get("png") for x in p["points"] if x["files"].get("png")]}}
             final = ("refused" if isinstance(e, Refused) else
                      "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped")
             self.results["stopped"] = str(e)

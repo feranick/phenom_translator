@@ -57,6 +57,7 @@ DEFAULT_STATE = {
     "licenses": {f: False for f in LICENSE_FEATURES},
     "acq_time_s": 0.02, "sample_wd_m": 0.0063, "sample_tilt": [0.0, 0.0],
     "stage_s_per_mm": 0.002, "switch_s": 0.02, "stage_error_m": 5e-7, "moves": 0,
+    "contrast": 0.5, "brightness": 0.5, "auto_contrast_runs": 0,
     "features": ["XL 100 x 100 mm stage"],
     "properties": {
         "HighTension.AllMaterials": -5300.0, "HighTension.HighResolution": -10000.0, "HighTension.Analysis": -15000.0,
@@ -330,6 +331,22 @@ class FakeAdapter(Adapter):
             raise AdapterError("the SED is not allowed now (it needs high vacuum)")
         set_state(sed={"present": True, "state": "Enabled"})
         return "Enabled"
+
+    def contrast_brightness(self):
+        return {"contrast": float(self.s.get("contrast", 0.5)), "brightness": float(self.s.get("brightness", 0.5))}
+
+    def set_contrast_brightness(self, contrast, brightness):
+        set_state(contrast=float(contrast), brightness=float(brightness))
+        return self.contrast_brightness()
+
+    def auto_contrast(self):
+        s = self._ready("the automatic contrast")
+        if s["operational_mode"] not in ("LiveSem", "AcquireSemImage"):
+            raise AdapterError(f"OM_CONTEXT: the automatic contrast needs the SEM ({s['operational_mode']})")
+        sed = s["sed"].get("state") == "Enabled"
+        set_state(contrast=0.62 if sed else 0.55, brightness=0.41 if sed else 0.48,
+                  auto_contrast_runs=int(s.get("auto_contrast_runs", 0)) + 1)
+        return self.contrast_brightness()
 
     def sed_disable(self):
         sed = self.s["sed"]

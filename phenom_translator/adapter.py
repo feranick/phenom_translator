@@ -32,6 +32,7 @@ PPI_ALLOWED = {
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
     "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1,
     "AutoFocusAlgorithm": 1,
+    "GetSemContrast": 0, "GetSemBrightness": 0,
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,
@@ -238,7 +239,15 @@ class Adapter:
         st = self.stage()
         om = self.operational_mode()
         sed = self.sed()
-        return {"kv": self.high_tension()["kv"], "spot": self.spot()["value"], "hfw_m": self.hfw()["hfw_m"],
+        try:
+            cb = self.contrast_brightness()
+        except Exception:  # noqa: BLE001 - a read that fails leaves contrast and brightness unchanged at the end
+            cb = None
+        try:
+            det = self.viewing_mode().get("detector")
+        except Exception:  # noqa: BLE001
+            det = None
+        return {"cb": cb, "detector": det, "kv": self.high_tension()["kv"], "spot": self.spot()["value"], "hfw_m": self.hfw()["hfw_m"],
                 "wd_m": self.wd()["wd_m"], "stage_m": [st["x_m"], st["y_m"]],
                 "device": "Sem" if om in ("LiveSem", "AcquireSemImage") else
                           "NavCam" if om in ("LiveNavCam", "AcquireNavCamImage") else None,
@@ -272,6 +281,13 @@ class Adapter:
     def autofocus_abort(self): raise NotImplementedError
     def sed_enable(self) -> str: raise NotImplementedError
     def sed_disable(self) -> str: raise NotImplementedError
+    def contrast_brightness(self) -> dict:
+        """The SEM image's {contrast, brightness} (the live view's and the acquisitions')."""
+        raise NotImplementedError
+    def set_contrast_brightness(self, contrast: float, brightness: float) -> dict: raise NotImplementedError
+    def auto_contrast(self) -> dict:
+        """The Phenom's automatic contrast and brightness for what the detector sees now; returns the new values."""
+        raise NotImplementedError
 
     def status(self) -> dict:
         """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status."""
@@ -609,6 +625,18 @@ class PhenomAdapter(Adapter):
     def sed_disable(self):
         self._p.SemDisableSed()
         return self.sed()["state"]
+
+    def contrast_brightness(self):
+        return {"contrast": float(self._p.GetSemContrast()), "brightness": float(self._p.GetSemBrightness())}
+
+    def set_contrast_brightness(self, contrast, brightness):
+        self._p.SetSemContrast(float(contrast))
+        self._p.SetSemBrightness(float(brightness))
+        return self.contrast_brightness()
+
+    def auto_contrast(self):
+        self._p.SemAutoContrastBrightness()
+        return self.contrast_brightness()
 
     def properties(self):
         out = {}

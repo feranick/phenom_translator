@@ -34,7 +34,9 @@ image, or the Phenom's overview), `move` (the stage to an offset from the start,
 stay) and `focus` (the Phenom's autofocus, fine, a fixed WD, or a focus curve). It moves the sample under the SEM or
 the NavCam when a study needs it. Stage positions are offsets in µm from where the stage was when the request
 started; at the end the stage goes back there (unless a move stayed) and the sample under the device it was under.
-It does not do montages, series or EDS yet: say so if asked.
+An image without points is taken where the stage is (after a move or a points study, where that ended): give
+points [[0, 0]] for the start. Stage +y moves the view up in the image. Switching NavCam <-> SEM takes ~30 s each
+way. It does not do montages, series or EDS yet: say so if asked.
 Only these tools reach the instrument. Never use scripts, shell commands or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
 Workflow: study_format once (kinds, blocks, units, ranges, presets, limits); instrument status (summary.can_image,
