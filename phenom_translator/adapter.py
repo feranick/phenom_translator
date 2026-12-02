@@ -286,6 +286,9 @@ class Adapter:
         switch to the SEM; waits until the SEM reports Imaging. Returns {sem_mode_before, scan_mode_before,
         sem_mode}."""
         raise NotImplementedError
+    def set_view_detector(self, detector: str) -> str:
+        """The live view's detector (the one the automatic contrast works on); returns it read back."""
+        raise NotImplementedError
     def contrast_brightness(self) -> dict:
         """The SEM image's {contrast, brightness} (the live view's and the acquisitions')."""
         raise NotImplementedError
@@ -648,6 +651,14 @@ class PhenomAdapter(Adapter):
             time.sleep(0.2)
             mode = self.sem_mode()
         return {"sem_mode_before": before, "scan_mode_before": scan_before, "sem_mode": mode}
+
+    def set_view_detector(self, detector):
+        v = self._p.GetSemViewingMode()
+        sp = v.scanParams                      # a copy: changed, then given back
+        sp.detector = getattr(self.ppi.DetectorMode, detector)
+        v.scanParams = sp
+        self._p.SetSemViewingMode(v)
+        return self.viewing_mode().get("detector")
 
     def contrast_brightness(self):
         return {"contrast": float(self._p.GetSemContrast()), "brightness": float(self._p.GetSemBrightness())}

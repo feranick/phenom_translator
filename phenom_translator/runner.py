@@ -442,23 +442,28 @@ class Run:
             return {}
         done, errors = {}, {}
         f = self.found
-        if "device" in self.changed and f.get("device"):
-            try:
-                done["device"] = self.switch(f["device"]) if not self.stop.is_set() else \
-                    self._switch_stopped(f["device"])
-            except Exception as e:  # noqa: BLE001
-                errors["device"] = f"{type(e).__name__}: {e}"
         if "stage" in self.changed and self.home:
             try:
                 st = self.a.move_to(*self.home)
                 done["stage_m"] = [st["x_m"], st["y_m"]]
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
+        if "device" in self.changed and f.get("device"):
+            try:
+                done["device"] = self.switch(f["device"]) if not self.stop.is_set() else \
+                    self._switch_stopped(f["device"])
+            except Exception as e:  # noqa: BLE001
+                errors["device"] = f"{type(e).__name__}: {e}"
         if "sed" in self.changed and f.get("sed") in ("Disabled", "Disabling"):
             try:
                 done["sed"] = self.a.sed_disable()
             except Exception as e:  # noqa: BLE001
                 errors["sed"] = f"{type(e).__name__}: {e}"
+        if "view_detector" in self.changed and f.get("detector"):
+            try:
+                done["view_detector"] = self.a.set_view_detector(f["detector"])
+            except Exception as e:  # noqa: BLE001
+                errors["view_detector"] = f"{type(e).__name__}: {e}"
         if "cb" in self.changed and f.get("cb"):
             try:
                 done["contrast_brightness"] = self.a.set_contrast_brightness(f["cb"]["contrast"],
@@ -518,6 +523,10 @@ class Run:
             raise RuntimeError(f"selecting the {device} left the instrument in {got}")
         self.allowed_modes = modes
         self._view_changed = device == "Sem" or self._view_changed
+        if device == "Sem" and self.home is None:
+            st = self.a.stage()
+            self.home = [st["x_m"], st["y_m"]]
+            self.results["home_m"] = list(self.home)
 
     def switch(self, device: str) -> str:
         """The sample under `device`, the way the Phenom UI does it. With exclusive access held, the UI cannot start
@@ -538,6 +547,8 @@ class Run:
                 # the UI's SetSEMViewingMode turns the scan on. phnt does that itself
                 self.results.setdefault("live_scan", []).append(self.a.start_live_scan())
                 self.check()
+                # J5 (.24): the image taken at 22.7 Pa, the chamber pumping down after the switch (0.1 Pa later)
+                self.results.setdefault("vacuum_wait", []).append(self.wait_vacuum())
                 # J5 (.21): the WD was still the NavCam view's 3 mm (the sample in focus at ~10 mm): a switch through
                 # PyPhenom does not set the WD as the UI does. So: the WD last seen in focus for this holder, or a
                 # focus search; then the signal check
@@ -662,6 +673,22 @@ class Run:
         finally:
             self.hfw_safe(hfw0)
 
+    def wait_vacuum(self, timeout_s: float = 120.0) -> dict:
+        """Until the vacuum is stable again (charge reduction's target reached), up to timeout_s."""
+        t0 = time.time()
+        cr = {}
+        while time.time() - t0 < timeout_s:
+            self.check()
+            try:
+                cr = self.a.charge_reduction() or {}
+            except Exception:  # noqa: BLE001
+                return {"s": round(time.time() - t0, 1), "note": "vacuum not readable"}
+            if cr.get("stable"):
+                return {"s": round(time.time() - t0, 1), "pressure_pa": cr.get("pressure_pa")}
+            time.sleep(1.0)
+        return {"s": round(time.time() - t0, 1), "pressure_pa": cr.get("pressure_pa"),
+                "warning": f"the vacuum not stable {timeout_s:.0f} s after the switch"}
+
     def wait_signal(self, timeout_s: float = 60.0, hfw_um: float = 500.0) -> dict:
         """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
         neighbouring pixels correlate in an image of something, not in noise. A saturated frame gets the automatic
@@ -725,6 +752,8 @@ class Run:
     def goto(self, x_um: float, y_um: float) -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
         read back. Returns {target_um, at_um, error_um}."""
+        if self.home is None:
+            raise RuntimeError("no start position yet (the sample is under the NavCam): moves are made under the SEM")
         lim = self.prof["limits"]["max_move_mm"] * 1000.0
         if math.hypot(x_um, y_um) > lim + 1e-6:
             raise RuntimeError(f"({x_um}, {y_um}) µm is beyond limits.max_move_mm {lim / 1000} mm from home")
@@ -776,6 +805,11 @@ class Run:
             return None
         self.check()
         self.changed.add("cb")
+        # the automatic contrast works on the live view's detector: the view is put on the study's detector first
+        # (J6, 2026-12-01: the SED image black, its contrast set for the BSD the view was on); put back at the end
+        if detector != (self.found or {}).get("detector") or "view_detector" in self.changed:
+            self.changed.add("view_detector")
+            self.a.set_view_detector(detector)
         got = self.a.auto_contrast()
         self.check()
         self._cb_detector, self._view_changed = detector, False
@@ -924,7 +958,8 @@ class Run:
         return {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
 
     def run_move(self, name: str, s: dict) -> dict:
-        m = s.get("move") or {}
+        self.need_device("Sem")              # moves are made under the SEM (the NavCam's stage reading is not the
+        m = s.get("move") or {}             # sample's position)
         x, y = (0.0, 0.0) if m.get("to_home") else (float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0)))
         t0 = time.time()
         pos = self.goto(x, y)
@@ -991,7 +1026,10 @@ class Run:
                 self._exclusive = True
             self.found = self.a.as_found()
             self.results["as_found"] = self.found
-            self.home = list(self.found.get("stage_m") or [0.0, 0.0])
+            # under the NavCam the stage reads one fixed position, not the sample's (J5, 2026-12-01: (0.007,
+            # -0.014) mm there, (-0.107, 7.661) mm under the SEM for the same spot): the start is taken under the SEM
+            self.home = list(self.found.get("stage_m") or [0.0, 0.0]) if self.found.get("device") != "NavCam" \
+                else None
             self._cb_detector = self.found.get("detector")
             if self.found.get("device") == "Sem" and self.found.get("wd_m"):
                 try:

@@ -318,3 +318,38 @@ def test_after_a_switch_the_live_scan_is_started():
     assert ls["sem_mode_before"] == "Blank" and ls["sem_mode"] == "Imaging"
     assert res["studies"]["img"]["ok"] and "warning" not in res["sem_focus"][0]
     assert fake.state()["live_scan_starts"] == 1
+
+
+def test_a_request_from_the_navcam_takes_its_start_under_the_sem_and_returns_there_first():
+    # J5 (2026-12-01): under the NavCam the stage read (0.007, -0.014) mm, under the SEM (-0.107, 7.661) mm for the
+    # same spot: a start taken under the NavCam would have put every move ~7.7 mm off
+    fake.set_state(stage={"mode": "Rest", "x_m": -0.000107, "y_m": 0.007661}, operational_mode="LiveNavCam",
+                   sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"1_mv": {"kind": "move", "move": {"x_um": 300, "y_um": 0}}, "2_img": dict(IMG)})
+    assert res["state"] == "done" and res["home_m"] == pytest.approx([-0.000107, 0.007661], abs=1e-9)
+    assert res["studies"]["1_mv"]["error_um"] < 2
+    assert res["studies"]["2_img"]["meta"]["stage_m"][0] == pytest.approx(-0.000107 + 300e-6, abs=2e-6)
+    s = fake.state()
+    assert s["operational_mode"] == "LiveNavCam"
+    assert s["stage"]["x_m"] == pytest.approx(-0.000107, abs=2e-6)     # home again before the switch back
+
+
+def test_the_sed_study_puts_the_live_view_on_the_sed_for_the_contrast_and_back():
+    # J6 (.24, 2026-12-01): the SED image came out black: the automatic contrast had worked on the live view's
+    # detector, the BSD
+    import numpy as np
+    fake.set_state(sed={"present": True, "state": "Disabled"})
+    f, t, r = _run({"sed": {**IMG, "setup": {"detector": "Sed"}}})
+    t.join(30)
+    res = store.read_json(f / "results.json")
+    assert res["studies"]["sed"]["ok"] and res["restored"]["view_detector"] == "All"
+    assert fake.state()["viewing_mode"]["detector"] == "All"
+    Image = pytest.importorskip("PIL.Image")
+    a = np.asarray(Image.open(f / "sed.png"), dtype=float)
+    assert a.max() > 0                                                       # not black
+
+
+def test_after_the_switch_it_waits_for_the_vacuum():
+    fake.set_state(operational_mode="LiveNavCam", sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": dict(IMG)})
+    assert res["vacuum_wait"][0]["s"] >= 0 and "warning" not in res["vacuum_wait"][0]

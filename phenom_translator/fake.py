@@ -58,7 +58,7 @@ DEFAULT_STATE = {
     "acq_time_s": 0.02, "sample_wd_m": 0.0063, "sample_tilt": [0.0, 0.0],
     "stage_s_per_mm": 0.002, "switch_s": 0.02, "stage_error_m": 5e-7, "moves": 0,
     "contrast": 0.5, "brightness": 0.5, "auto_contrast_runs": 0,
-    "signal_after_switch_s": 0.0, "signal_at": 0.0,
+    "signal_after_switch_s": 0.0, "signal_at": 0.0, "navcam_stage_reads": [7.4487e-06, -1.4204e-05],
     "features": ["XL 100 x 100 mm stage"],
     "properties": {
         "HighTension.AllMaterials": -5300.0, "HighTension.HighResolution": -10000.0, "HighTension.Analysis": -15000.0,
@@ -127,7 +127,11 @@ class FakeAdapter(Adapter):
         return dict(self.s["holder"])
 
     def stage(self):
-        return dict(self.s["stage"])
+        st = dict(self.s["stage"])
+        if self.s["operational_mode"] in ("LiveNavCam", "AcquireNavCamImage") and self.s.get("navcam_stage_reads"):
+            # the XL under the NavCam reads one fixed position, not the sample's (H7, J5: (0.007, -0.014) mm)
+            st["x_m"], st["y_m"] = self.s["navcam_stage_reads"]
+        return st
 
     def stroke(self):
         return copy.deepcopy(self.s["stroke"])
@@ -245,7 +249,10 @@ class FakeAdapter(Adapter):
         det = acq.get("detector", "All")
         if det in ("Sed", "Mix") and s["sed"].get("state") != "Enabled":
             raise AdapterError(f"the SED is {s['sed'].get('state')}: enable it first")
-        if time.time() < float(s.get("signal_at", 0.0)) or s.get("sem_mode") != "Imaging":
+        black = det in ("Sed", "Mix") and s.get("cb_for_detector", s["viewing_mode"].get("detector")) not in ("Sed", "Mix")
+        if black:                                  # J6 (2026-12-01): the SED with the BSD's contrast: black
+            img = np.zeros((int(h), int(w)))
+        elif time.time() < float(s.get("signal_at", 0.0)) or s.get("sem_mode") != "Imaging":
             img = np.random.default_rng().normal(0.5, 0.15, (int(h), int(w)))       # noise only: no signal yet
         else:
             img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
@@ -355,6 +362,10 @@ class FakeAdapter(Adapter):
         set_state(sed={"present": True, "state": "Enabled"})
         return "Enabled"
 
+    def set_view_detector(self, detector):
+        set_state(viewing_mode={**self.s["viewing_mode"], "detector": detector})
+        return detector
+
     def start_live_scan(self):
         before, scan = self.s.get("sem_mode"), self.s["viewing_mode"].get("scan_mode")
         set_state(sem_mode="Imaging", viewing_mode={**self.s["viewing_mode"], "scan_mode": "Imaging"},
@@ -372,8 +383,9 @@ class FakeAdapter(Adapter):
         s = self._ready("the automatic contrast")
         if s["operational_mode"] not in ("LiveSem", "AcquireSemImage"):
             raise AdapterError(f"OM_CONTEXT: the automatic contrast needs the SEM ({s['operational_mode']})")
-        sed = s["sed"].get("state") == "Enabled"
-        set_state(contrast=0.62 if sed else 0.55, brightness=0.41 if sed else 0.48,
+        sed = s["sed"].get("state") == "Enabled" and s["viewing_mode"].get("detector") in ("Sed", "Mix")
+        set_state(contrast=0.62 if sed else 0.55, brightness=0.41 if sed else 0.48, cb_for_detector=
+                  s["viewing_mode"].get("detector"),
                   auto_contrast_runs=int(s.get("auto_contrast_runs", 0)) + 1)
         return self.contrast_brightness()
 
