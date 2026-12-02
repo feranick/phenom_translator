@@ -122,10 +122,11 @@ def test_study_format_stays_compact():
 
 
 def test_eds_grid_estimate_matches_the_measurement():
-    # 0.5 s live per point measured at 0.66-0.70 s per point with the spot move (eds_tests2, Q17; eds_tests3)
+    # 0.5 s live per point measured at 0.66-0.70 s per point with the spot move (eds_tests2, Q17; eds_tests3); since
+    # L2 (2026-12-02) phnt also waits 0.5 s after parking the beam, until the XL says how long it needs
     s = {"kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [32, 32]}}
     e = plan.estimate("eds_grid", s, profile.load())
-    assert 0.66 * 1024 <= e["parts_s"]["spectra"] <= 0.72 * 1024
+    assert (0.66 + 0.5) * 1024 <= e["parts_s"]["spectra"] <= (0.72 + 0.6) * 1024
     assert "stage_settle_s" in e["assumed_timing"] and "stage_mm_per_s" not in e["assumed_timing"]   # J4 measured it
 
 

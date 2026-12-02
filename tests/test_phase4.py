@@ -16,6 +16,7 @@ IMG = {"acquire": {"size_px": [512, 512], "frames": 1, "hfw_um": 100}}
 @pytest.fixture(autouse=True)
 def never(monkeypatch):
     monkeypatch.setenv("PHNT_CONFIRM", "never")
+    monkeypatch.setattr(runner.Run, "EDS_SETTLE_S", 0.02)          # 0.5 s on the XL
     fake.set_state(sed={"present": True, "state": "Disabled"}, hfw_m=100e-6)
 
 
@@ -258,7 +259,7 @@ def test_eds_kinds_validate_with_estimates():
                       "gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [32, 32]}},
                       "bad": {**IMG, "kind": "eds_point", "eds": {"spots": [[0.7, 0]]}}})
     assert v["pt"]["ok"] and v["gr"]["ok"] and not v["bad"]["ok"]
-    assert 10 < v["gr"]["estimate"]["minutes"] < 15            # 0.66-0.70 s per point measured (Q17)
+    assert 18 < v["gr"]["estimate"]["minutes"] < 25            # 0.66-0.70 s per point (Q17) + the 0.5 s settle (L2)
     assert any("outside the field" in e for e in v["bad"]["errors"])
 
 
@@ -284,3 +285,19 @@ def test_a_known_line_stronger_than_its_weight_is_not_another_element():
     r = eds.analyse(sp)
     assert "Se" not in [c["element"] for c in r["elements"]]
     assert any(p["is"] == "W Mz" for p in r["peaks"])
+
+
+def test_each_spot_records_the_beam_read_back():
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
+    b = res["studies"]["pt"]["spectra"][0]["beam"]
+    assert b["scan_mode"] == "Spot" and b["center"] == [0.1, -0.2] and b["size_px"] == [512, 512]
+    assert b["waited_s"] >= runner.Run.EDS_SETTLE_S
+
+
+def test_a_beam_that_does_not_park_is_refused():
+    # L2 at the XL (2026-12-02): spot spectra alike on a crystal and on carbon; if the scan mode does not read Spot,
+    # no spectrum is taken as a spot's
+    fake.set_state(spot_ignored=True)
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
+    s = res["studies"]["pt"]
+    assert not s["ok"] and "the beam is not parked: the scan mode reads Imaging" in s["error"]

@@ -1369,6 +1369,31 @@ class Run:
         if t is not None and t > 245.0:
             raise RuntimeError(f"the EDS detector is not cold yet ({t} K; it works at ~235 K)")
 
+    EDS_SETTLE_S = 0.5      # after parking the beam, before counting (the Phenom UI waits ~0.5 s, 2026-11-23)
+
+    def _park(self, x: float, y: float, size_px) -> dict:
+        """The beam parked at (x, y) for a spot spectrum, and what the Phenom reads back: the scan mode must read
+        Spot (waited for up to 3 s), then EDS_SETTLE_S more. L2 at the XL (2026-12-02): spot spectra on a crystal
+        and on bare carbon came out alike, as if the field were still scanned; the readback says what happened."""
+        t0 = time.time()
+        seen = self.a.eds_spot([x, y], size_px)
+        while seen.get("scan_mode") != "Spot" and time.time() - t0 < 3.0:
+            time.sleep(0.1)
+            seen = self.a.viewing_mode()
+        time.sleep(self.EDS_SETTLE_S)
+        try:
+            sem = self.a.sem_mode()
+        except Exception:  # noqa: BLE001 - a readback for the record only
+            sem = None
+        beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
+                "size_px": seen.get("size_px"), "sem_mode": sem, "waited_s": round(time.time() - t0, 2)}
+        if seen.get("outside"):
+            raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame")
+        if seen.get("scan_mode") != "Spot":
+            raise RuntimeError(f"the beam is not parked: the scan mode reads {seen.get('scan_mode')} after "
+                               f"{beam['waited_s']} s (asked: Spot at [{x}, {y}])")
+        return beam
+
     def _eds_view(self):
         """The live view as found, kept once (put back at the end: the scan mode, its centre and size)."""
         if "view" not in self.found:
@@ -1496,15 +1521,13 @@ class Run:
         try:
             if spots:
                 for n, (x, y) in enumerate(spots, 1):
-                    vm = self.a.eds_spot([x, y], acq["size_px"])
-                    if vm.get("outside"):
-                        raise RuntimeError(f"spot {n} [{x}, {y}] is outside the scanned frame")
+                    beam = self._park(x, y, acq["size_px"])
                     sp = self.eds_count(e["live_s"], e["repeats"])
                     tag = f"{name}_s{n:02d}"
                     o = self._spectrum_out(tag, sp, kv, e, f"{name} spot {n} [{x:+.3f}, {y:+.3f}] {kv:g} kV",
                                            {"spot": [x, y]})
                     o.pop("_result")
-                    out_spots.append({"spot": n, "at": [x, y], **o})
+                    out_spots.append({"spot": n, "at": [x, y], **o, "beam": beam})
                     self.state(point=n, points=len(spots))
             else:
                 self.a.eds_scan([0.0, 0.0], acq["size_px"])
@@ -1543,14 +1566,16 @@ class Run:
         res, files = self._spots_image(name, s, set_, acq)
         self._eds_view()
         corr = self.eds_corr(kv)
-        total, cube, counts_map, done = None, {}, np.zeros((ny, nx)), 0
+        total, cube, counts_map, done, first_beam = None, {}, np.zeros((ny, nx)), 0, None
         self._partial = {"name": name, "kind": "eds_grid", "setup": set_, "points": [], "of": nx * ny}
         found = set(e["elements"] or [])
         try:
             for j, y in enumerate(ys):
                 order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)     # snake: shorter beam jumps
                 for i in order:
-                    self.a.eds_spot([xs[i], y], acq["size_px"])
+                    beam = self._park(xs[i], y, acq["size_px"])
+                    if done == 0:
+                        first_beam = beam
                     sp = self.eds_count(e["live_s"], e["repeats"])
                     cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
                     counts_map[j, i] = float(cube[(i, j)].sum())
@@ -1598,7 +1623,7 @@ class Run:
             files["grid"] = f"{name}_grid.png"
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
                      sum_msa=o["files"]["msa"], sum_png=o["files"]["png"])
-        out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny],
+        out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny], "beam": first_beam,
                "area": [round(aw, 4), round(ah, 4)], "elements": names, "sum": {k: v for k, v in o.items()
                                                                                 if k != "files"},
                "range_per_point": {el: [round(float(maps[el].min()), 1), round(float(maps[el].max()), 1)]
@@ -1626,7 +1651,7 @@ class Run:
         spots = (s.get("eds") or {}).get("spots") or []
         try:
             if spots:
-                self.a.eds_spot(spots[0], acq["size_px"])
+                self._park(spots[0][0], spots[0][1], acq["size_px"])
             else:
                 self.a.eds_scan([0.0, 0.0], acq["size_px"])
             sp = self.eds_count(e["live_s"], e["repeats"])
@@ -1676,12 +1701,12 @@ class Run:
         try:
             for n, q in enumerate(parts[:cap], 1):
                 x, y = q["dx_um"] / fw_um, q["dy_um"] / fw_um
-                self.a.eds_spot([x, y], acq["size_px"])
+                beam = self._park(x, y, acq["size_px"])
                 sp = self.eds_count(e["live_s"], e["repeats"])
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
                 o.pop("_result")
-                q["eds"] = {"elements": o["elements"], "net_cps": o["net_cps"], "files": o["files"]}
+                q["eds"] = {"elements": o["elements"], "net_cps": o["net_cps"], "files": o["files"], "beam": beam}
                 done.append(n)
                 self.state(point=n, points=min(cap, len(parts)))
         finally:

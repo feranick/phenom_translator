@@ -402,7 +402,8 @@ class FakeAdapter(Adapter):
 
     def eds_spot(self, center, size_px=None):
         s = self._sem("the spot mode")
-        vm = {**s["viewing_mode"], "scan_mode": "Spot", "center": [float(center[0]), float(center[1])]}
+        vm = {**s["viewing_mode"], "scan_mode": "Imaging" if s.get("spot_ignored") else "Spot",
+              "center": [float(center[0]), float(center[1])]}        # spot_ignored: a Phenom that keeps scanning
         if size_px:
             vm["size_px"] = [int(size_px[0]), int(size_px[1])]
         a = vm["size_px"][1] / vm["size_px"][0]

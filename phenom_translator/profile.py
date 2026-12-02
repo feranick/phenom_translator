@@ -56,11 +56,11 @@ DEFAULT = {
                  "FastSpectrum": False, "EdsMap": False, "ResolutionMeasurement": False},
     "timing": {  # seconds; 'measured' ones from docs/discovery, 'assumed' until TESTING.md measures them
         "image_overhead_s": 0.1, "dwell_default_us": 0.21,
-        "eds_overhead_s": 0.07, "eds_real_per_live": 1.2, "spot_move_s": 0.03,
+        "eds_overhead_s": 0.07, "eds_real_per_live": 1.2, "spot_move_s": 0.6,
         "stage_mm_per_s": 15.0, "stage_settle_s": 5.0, "autofocus_s": 8.2, "navcam_s": 2.0,
         "standby_to_operational_s": 30.0},
     "timing_source": {"image_overhead_s": "measured", "dwell_default_us": "measured (2048x2048x16 in 14.3 s, 2026-12-01; 512x512x2 in 0.17 s)",
-                      "eds_overhead_s": "measured", "eds_real_per_live": "measured", "spot_move_s": "measured",
+                      "eds_overhead_s": "measured", "eds_real_per_live": "measured", "spot_move_s": "measured 0.03 s for the move; with the 0.5 s settle and the readback since 2026.12.02.13 (L2)",
                       "stage_mm_per_s": "measured roughly (18 mm moves with a 256 px image every ~1.5 s, J4 2026-12-01)",
                       "stage_settle_s": "assumed from K0/K1 (2026-12-02: 5-7 s a tile besides the image and focus, saving included; montage results now split it)", "autofocus_s": "measured (Auto at HFW 300 µm, J2 2026-12-01)",
                       "navcam_s": "assumed", "standby_to_operational_s": "instrument property"},
