@@ -1426,6 +1426,7 @@ class Run:
             raise RuntimeError(f"the EDS detector is not cold yet ({t} K; it works at ~235 K)")
 
     EDS_SETTLE_S = 0.5      # after parking the beam, before counting (the Phenom UI waits ~0.5 s, 2026-11-23)
+    EDS_SETTLE_GRID_S = 0.1  # a grid's later points
 
     def _spot_frame(self, s: dict, acq: dict):
         """The scan frame the spots are set in. "live" (default since L2, 2026-12-02): the live view's own, as the
@@ -1435,7 +1436,7 @@ class Run:
             return acq["size_px"]
         return None
 
-    def _park(self, x: float, y: float, size_px) -> dict:
+    def _park(self, x: float, y: float, size_px, settle_s: float | None = None) -> dict:
         """The beam parked at (x, y) for a spot spectrum, and what the Phenom reads back: the scan mode must read
         Spot (waited for up to 3 s), then EDS_SETTLE_S more. L2 at the XL (2026-12-02): spot spectra on a crystal
         and on bare carbon came out alike, as if the field were still scanned; the readback says what happened."""
@@ -1452,7 +1453,7 @@ class Run:
         while seen.get("scan_mode") != "Spot" and time.time() - t0 < 3.0:
             time.sleep(0.1)
             seen = self.a.viewing_mode()
-        time.sleep(self.EDS_SETTLE_S)
+        time.sleep(self.EDS_SETTLE_S if settle_s is None else settle_s)
         try:
             sem = self.a.sem_mode()
         except Exception:  # noqa: BLE001 - a readback for the record only
@@ -1519,10 +1520,15 @@ class Run:
             if method == "phenom":
                 # the XL said 'not acquiring' before the end (L2, L6, 2026-12-02: 3.4 and 4.2 s live read of 4 and 5
                 # asked, their real time = their live time): read again until the live time asked is in
-                while sp["live_s"] < 0.97 * float(live_s) and time.time() < limit:
+                # ... and give up after ~1 s without progress: on the XL the short ones had ended (L6, .23: 110
+                # reads over 22 s, the live time still 4.202 s of 5)
+                still = 0
+                while sp["live_s"] < 0.97 * float(live_s) and time.time() < limit and still < 5:
                     time.sleep(0.2)
                     rechecks += 1
+                    before = sp["live_s"]
                     sp = self.a.eds_get()
+                    still = still + 1 if sp["live_s"] <= before else 0
             sp.setdefault("meta", {})["method"] = method
             if sp["real_s"] > 2.0 * float(live_s) + 1.0:
                 raise RuntimeError(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live: it added to an "
@@ -1685,7 +1691,10 @@ class Run:
             for j, y in enumerate(ys):
                 order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)     # snake: shorter beam jumps
                 for i in order:
-                    beam = self._park(xs[i], y, self._spot_frame(s, acq))
+                    # the settle only at the first point: the beam moves a few µm between points (L4 at the XL,
+                    # 2026-12-02: 1.5 s a point at 0.5 s live, 0.6 s of it parking)
+                    beam = self._park(xs[i], y, self._spot_frame(s, acq),
+                                      None if done == 0 else self.EDS_SETTLE_GRID_S)
                     if done == 0:
                         first_beam = beam
                     sp = self.eds_count(e["live_s"], e["repeats"], e["method"])

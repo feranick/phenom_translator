@@ -401,7 +401,8 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     res = store.read_json(f / "results.json")
     if res:
         out["results"] = {n: {k: v for k, v in r.items() if k != "meta"} for n, r in res.get("studies", {}).items()}
-        for k in ("restored", "restore_errors", "stopped", "error", "confirmations", "exclusive", "watchdog"):
+        for k in ("restored", "restore_errors", "stopped", "stop", "stopped_during", "error", "confirmations",
+                  "exclusive", "watchdog"):
             if k in res:
                 out[k] = res[k]
     if st.get("state") not in runner.FINAL and st.get("pid") and not runner.pid_alive(int(st["pid"])):

@@ -394,9 +394,57 @@ def smooth(a, k: int = 3) -> np.ndarray:
 
 
 def label(mask) -> tuple[np.ndarray, int]:
-    """Connected components of a boolean mask (4-neighbours): labels 1..n, 0 for background. Each pixel starts with
-    its own index; labels spread as the minimum over neighbours, with pointer jumping (a pixel takes the label of
-    the pixel its label names), which converges in a few dozen passes even for large regions."""
+    """Connected components of a boolean mask (4-neighbours): labels 1..n in raster order of each component's first
+    pixel, 0 for background. Runs of each row are joined to the overlapping runs of the next by union-find: one pass
+    whatever the shapes (L5 at the XL, 2026-12-02: the old label spreading, a pass per pixel-step, took minutes on a
+    dense powder's winding background in a 2048 px image)."""
+    mask = np.asarray(mask, dtype=bool)
+    h, w = mask.shape
+    if not mask.any():
+        return np.zeros((h, w), dtype=np.int64), 0
+    pad = np.zeros((h, w + 2), dtype=np.int8)
+    pad[:, 1:-1] = mask
+    d = np.diff(pad, axis=1)
+    rs, cs = np.nonzero(d == 1)            # run starts (row, col), in raster order
+    _, ce = np.nonzero(d == -1)            # run ends (exclusive), same order
+    nr = len(rs)
+    parent = list(range(nr))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    # the runs of each row: [first, last) indices
+    row_first = np.searchsorted(rs, np.arange(h + 1))
+    rs_l, cs_l, ce_l, rf = rs.tolist(), cs.tolist(), ce.tolist(), row_first.tolist()
+    for r in range(h - 1):
+        i, i1, j, j1 = rf[r], rf[r + 1], rf[r + 1], rf[r + 2]
+        while i < i1 and j < j1:
+            if cs_l[i] < ce_l[j] and cs_l[j] < ce_l[i]:      # overlap: one component
+                a, b = find(i), find(j)
+                if a != b:
+                    if a < b:
+                        parent[b] = a
+                    else:
+                        parent[a] = b
+            if ce_l[i] <= ce_l[j]:
+                i += 1
+            else:
+                j += 1
+    roots = np.array([find(k) for k in range(nr)], dtype=np.int64)
+    # the root is each component's first run in raster order: number the roots in that order
+    uniq, num = np.unique(roots, return_inverse=True)
+    lens = (ce - cs).astype(np.int64)
+    flat = np.zeros(h * w, dtype=np.int64)
+    starts = rs.astype(np.int64) * w + cs
+    idx = np.repeat(starts - np.concatenate([[0], np.cumsum(lens)[:-1]]), lens) + np.arange(int(lens.sum()))
+    flat[idx] = np.repeat(num + 1, lens)
+    return flat.reshape(h, w), int(len(uniq))
+
+
+def _label_slow(mask) -> tuple[np.ndarray, int]:
+    """The label spreading used before 2026.12.02.24 (kept for the tests that compare the two)."""
     mask = np.asarray(mask, dtype=bool)
     h, w = mask.shape
     big = h * w + 1

@@ -459,6 +459,11 @@ class FakeAdapter(Adapter):
         self._eds_until = self._eds_t0 + sp["real_s"] * float(s.get("eds_time_scale", 0.02))
         # eds_early_done (a fraction): the XL's 'not acquiring' before the spectrum's end (L2, L6 at the XL,
         # 2026-12-02: spectra read at 3.4 and 4.2 s live of 4 and 5 asked, their real time = their live time)
+        if s.get("eds_ends_short"):         # the XL's carbon spots: ended at ~85 % of the live time asked, real = live
+            k = float(s["eds_ends_short"])
+            sp = dict(sp, counts=np.floor(sp["counts"] * k), live_s=round(sp["live_s"] * k, 3))
+            sp["real_s"] = sp["live_s"]
+            self._eds = sp
         frac = s.get("eds_early_done")
         self._eds_said_done = (self._eds_t0 + float(frac) * (self._eds_until - self._eds_t0)) if frac else None
         set_state(spectra=int(s.get("spectra", 0)) + 1)

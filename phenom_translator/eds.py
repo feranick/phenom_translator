@@ -213,7 +213,9 @@ def peaks(spec: dict, bg=None, z_min: float = 6.0, e_min: float = 200.0, corr=No
         bg = background(y, e, mn)
     net = y - bg
     disp = float(spec["ev_per_ch"])
-    e_max = min(float(e[-1]), float(spec.get("kv") or 30.0) * 1000.0)
+    # not in the last 1.5 keV under the beam's energy, where the background falls to nothing and its fit leaves
+    # bumps (L4 at the XL, 2026-12-02: 'unidentified 14.0 keV' at 15 kV); no line is excited usefully there
+    e_max = min(float(e[-1]), float(spec.get("kv") or 30.0) * 1000.0 - 1500.0)
     half = np.maximum(1, np.round(0.6 * fwhm(e, mn) / disp)).astype(int)
     cn, cy = np.concatenate([[0.0], np.cumsum(net)]), np.concatenate([[0.0], np.cumsum(y)])
     n = len(y)
@@ -495,7 +497,8 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                 e_p, tol = p["energy_ev"], _tol(p["energy_ev"], mn)
                 # on the shoulder of a much larger peak a residual is the fit's own error (the line shape), not an
                 # element (a W spectrum gave 'Si' beside W M)
-                if any(abs(q["energy_ev"] - e_p) < float(fwhm(e_p, mn)) and q["area"] > 10 * p["area"]
+                # (within 1.5 FWHM: L6 at the XL, .23: Rb La 81 eV below a W M peak 100 x larger, 1.0 FWHM away)
+                if any(abs(q["energy_ev"] - e_p) < 1.5 * float(fwhm(e_p, mn)) and q["area"] > 10 * p["area"]
                        for q in all_pk):
                     continue
                 # on a line of an element already there, a residual is that line's strength misjudged by the

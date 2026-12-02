@@ -464,6 +464,7 @@ def test_stop_records_when_and_where_it_took_effect():
     st = res["stop"]
     assert st["point"] == 2 and st["after_sent_s"] < 1.0, st
     assert res["studies"]["pt"]["points_done"] == 2
+    assert api.study_status(f.name)["stop"]["point"] == 2        # shown by study_status too (.23 kept it in the file only)
 
 
 def test_weak_w_m_on_carbon_is_w_not_sr():
@@ -496,3 +497,39 @@ def test_the_calibration_leaves_out_a_line_on_a_stronger_ones_tail():
     assert any(k["line"] == "Lb2" for k in cal["skipped"]) and cal["rms_ev"] < 5
     la = {n: e for n, e, _ in eds.lines_for("W")["L"]["lines"]}
     assert abs(la["La2"] - 8335.2) < 1
+
+
+def test_a_spectrum_that_ended_short_is_not_read_for_long():
+    # L6 at the XL (2026.12.02.23): a carbon spot ended at 4.202 s live of 5 (real = live); 110 reads over 22 s
+    fake.set_state(eds_ends_short=0.84)
+    t0 = time.time()
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
+    sp = res["studies"]["pt"]["spectra"][0]
+    assert sp.get("short") and sp.get("read_again", 0) <= 6 and time.time() - t0 < 20, sp
+
+
+def test_label_is_fast_and_gives_the_same_labels():
+    # L5 at the XL (2026-12-02): the old label spreading took many minutes on a dense powder's 2048 px image
+    from phenom_translator import analysis as A
+    rng = np.random.default_rng(3)
+    for k in range(30):
+        m = rng.random((rng.integers(1, 50), rng.integers(1, 50))) < rng.uniform(0.1, 0.9)
+        a, na = A.label(m)
+        b, nb = A._label_slow(m)
+        assert na == nb and np.array_equal(a, b), k
+    n = 2048
+    yy, xx = np.mgrid[0:n, 0:n]
+    img = np.zeros((n, n), bool)
+    for _ in range(600):
+        cx, cy, r = rng.integers(0, n), rng.integers(0, n), rng.integers(8, 60)
+        img |= (xx - cx) ** 2 + (yy - cy) ** 2 < r * r
+    t0 = time.time()
+    A.label(~img)
+    A.label(img)
+    assert time.time() - t0 < 5.0
+
+
+def test_no_peak_is_sought_near_the_beam_energy():
+    # L4 at the XL (2026-12-02): 'unidentified 14.0 keV' at 15 kV, a bump of the background's fit
+    sp = fake.eds_spectrum({"W": 0.6, "C": 0.35, "O": 0.05}, 15, 30.0, seed=2, rate_cps=19000.0)
+    assert all(p["energy_ev"] <= 13500 for p in eds.peaks(sp))
