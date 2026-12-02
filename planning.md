@@ -545,7 +545,7 @@ entries at its end).
 3. ~~Phase 1~~ (2026.11.23.1): read-only adapter, fake XL, profile, study format,
    validation, estimates, CLI, MCP server. **At the XL: TESTING.md T0–T6** (install into Python 3.12, status in Standby and live, status while the
    Phenom UI acquires, discover and import the profile, the PPI simulator, the Claude app).
-4. **Phase 2a done** (written 2026.12.01.5; H0–H8 passed at the XL 2026-12-01). **Phase 2b written (2026.12.01.19)**: move, points, focus (auto, fine, fixed_wd, curve), NavCam <-> SEM, the SED; TESTING J0–J7. Earlier: **Phase 2a written (2026.12.01.5)**: requests, the runner, the lock, the Yes (chat; the tkinter panel, which
+4. **Phase 2a done** (written 2026.12.01.5; H0–H8 passed at the XL 2026-12-01). **Phase 2b done** (written 2026.12.01.19; J0-J7 passed at the XL with .25, 2026-12-01): move, points, focus (auto, fine, fixed_wd, curve), NavCam <-> SEM, the SED; TESTING J0–J7. Earlier: **Phase 2a written (2026.12.01.5)**: requests, the runner, the lock, the Yes (chat; the tkinter panel, which
    also shows the SEM's state live, as Nicola asked 2026-12-01), exclusive access, the watchdog, settings put back,
    `image` at the current spot and `navcam`; TESTING H0–H8 at the XL. Decided 2026-12-01: the Yes and STOP in the
    chat by default, the panel optional (Q23); 2a without any sample movement, 2b after it is tested.

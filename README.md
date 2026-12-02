@@ -21,7 +21,7 @@ does not have), anything that changes the instrument's calibration, alignment, p
 |---|---|---|
 | 1 | Read the instrument (read only), machine profile from discovery, study format, validation and estimates, CLI, MCP server, fake XL | **done** |
 | 2a | Requests (a runner in the background, one at a time), the operator's Yes (chat, or the panel), STOP, the watchdog, settings put back; `image` at the current spot, `navcam`; the operator panel (tkinter) | **done**: tested at the XL, H0–H8 (2026-12-01) |
-| 2b | `move` (from the start, back, or a new start), `image` at points, `focus` (autofocus, fine, fixed WD, phnt's focus curve), NavCam <-> SEM as a study needs, the SED | **written** (2026.12.01.19), to test at the XL (TESTING J0–J7) |
+| 2b | `move` (from the start, back, or a new start), `image` at points, `focus` (autofocus, fine, fixed WD, phnt's focus curve), NavCam <-> SEM as a study needs, the SED | **done**: tested at the XL, J0–J7 (2026.12.01.25) |
 | 3 | `montage` (phnt's own stitching), `series`, `calibration`, `particles` | |
 | 4 | `eds_point`, `eds_grid`, particles with EDS | |
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
