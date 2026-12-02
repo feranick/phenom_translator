@@ -306,3 +306,15 @@ def test_the_search_keeps_every_field_inside_the_range_at_its_wd():
     res, _ = _done({"img": dict(IMG)})
     assert res["studies"]["img"]["ok"], res["studies"]["img"]
     assert res["sem_focus"][0]["wd_mm"] == pytest.approx(s["sample_wd_m"] * 1e3, abs=0.06)
+
+
+def test_after_a_switch_the_live_scan_is_started():
+    # J5 (.23, 2026-12-01): still noise after the switch: the SEM stays Blank (no scan) until the viewing mode is
+    # set to Imaging, which the UI does and a switch through PyPhenom does not
+    fake.set_state(operational_mode="LiveNavCam", sem_mode="Blank", wd_m=0.003,
+                   sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": dict(IMG)})
+    ls = res["live_scan"][0]
+    assert ls["sem_mode_before"] == "Blank" and ls["sem_mode"] == "Imaging"
+    assert res["studies"]["img"]["ok"] and "warning" not in res["sem_focus"][0]
+    assert fake.state()["live_scan_starts"] == 1

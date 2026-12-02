@@ -534,9 +534,13 @@ class Run:
             got = self.a.select_device(device)
             self.check()
             if device == "Sem":
-                # J5 (.21, 2026-12-01): the beam was on, but the WD was still the NavCam view's 3 mm (the sample in
-                # focus at ~10 mm): a switch through PyPhenom does not set the WD as the UI does. So: the WD last
-                # seen in focus for this holder, or a coarse focus search; then the signal check
+                # J5 (.23, 2026-12-01): still no signal: a switch through PyPhenom leaves the SEM Blank (no scan);
+                # the UI's SetSEMViewingMode turns the scan on. phnt does that itself
+                self.results.setdefault("live_scan", []).append(self.a.start_live_scan())
+                self.check()
+                # J5 (.21): the WD was still the NavCam view's 3 mm (the sample in focus at ~10 mm): a switch through
+                # PyPhenom does not set the WD as the UI does. So: the WD last seen in focus for this holder, or a
+                # focus search; then the signal check
                 self.results.setdefault("sem_focus", []).append(self.sem_focus_after_switch())
                 self.results.setdefault("signal_wait", []).append(self.wait_signal())
         finally:

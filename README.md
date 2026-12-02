@@ -203,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.24 | 2b | fix: after a switch to the SEM, phnt starts the live scan itself (`SetSemViewingMode` Imaging), as the UI does (J5) |
 | 2026.12.01.23 | 2b | fix: field widths in the focus search kept inside the range at each WD (J5); the question names the focus step |
 | 2026.12.01.22 | 2b | fix: after a switch to the SEM, the WD remembered for the holder or found by a focus search (J5: the image at the NavCam's WD 3 mm) |
 | 2026.12.01.21 | 2b | fix: exclusive access let go during NavCam <-> SEM so the Phenom can start the live scan (J5: no signal); phnt waits for the image to show the sample |

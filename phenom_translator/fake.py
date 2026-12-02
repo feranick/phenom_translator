@@ -245,7 +245,7 @@ class FakeAdapter(Adapter):
         det = acq.get("detector", "All")
         if det in ("Sed", "Mix") and s["sed"].get("state") != "Enabled":
             raise AdapterError(f"the SED is {s['sed'].get('state')}: enable it first")
-        if time.time() < float(s.get("signal_at", 0.0)):
+        if time.time() < float(s.get("signal_at", 0.0)) or s.get("sem_mode") != "Imaging":
             img = np.random.default_rng().normal(0.5, 0.15, (int(h), int(w)))       # noise only: no signal yet
         else:
             img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
@@ -324,7 +324,9 @@ class FakeAdapter(Adapter):
         time.sleep(float(self.s.get("switch_s", 0.02)))
         set_state(operational_mode="LiveSem" if device == "Sem" else "LiveNavCam")
         if device == "NavCam":   # the XL reads WD 3 mm under the NavCam, and a switch back keeps it (J5)
-            set_state(wd_m=0.003)
+            set_state(wd_m=0.003, sem_mode="Blank")
+        if device == "Sem":      # a switch through PyPhenom leaves the SEM Blank: no scan until the viewing mode
+            set_state(sem_mode="Blank")   # is set to Imaging (J5 with .23)
         if device == "Sem":   # the XL (J5, 2026-12-01): no image signal for a while after the sample arrives, and
             # none at all while someone holds exclusive access (the UI cannot start the live scan)
             held = (self.s.get("exclusive") or {}).get("held")
@@ -352,6 +354,12 @@ class FakeAdapter(Adapter):
             raise AdapterError("the SED is not allowed now (it needs high vacuum)")
         set_state(sed={"present": True, "state": "Enabled"})
         return "Enabled"
+
+    def start_live_scan(self):
+        before, scan = self.s.get("sem_mode"), self.s["viewing_mode"].get("scan_mode")
+        set_state(sem_mode="Imaging", viewing_mode={**self.s["viewing_mode"], "scan_mode": "Imaging"},
+                  live_scan_starts=int(self.s.get("live_scan_starts", 0)) + 1)
+        return {"sem_mode_before": before, "scan_mode_before": scan, "sem_mode": "Imaging"}
 
     def contrast_brightness(self):
         return {"contrast": float(self.s.get("contrast", 0.5)), "brightness": float(self.s.get("brightness", 0.5))}

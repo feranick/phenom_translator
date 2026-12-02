@@ -32,7 +32,7 @@ PPI_ALLOWED = {
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
     "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1,
     "AutoFocusAlgorithm": 1,
-    "GetSemContrast": 0, "GetSemBrightness": 0,
+    "GetSemContrast": 0, "GetSemBrightness": 0, "SemViewingMode": 1, "ScanMode": 1,
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,
@@ -281,6 +281,11 @@ class Adapter:
     def autofocus_abort(self): raise NotImplementedError
     def sed_enable(self) -> str: raise NotImplementedError
     def sed_disable(self) -> str: raise NotImplementedError
+    def start_live_scan(self) -> dict:
+        """The SEM's live scan on (SetSemViewingMode with the scan mode Imaging), as the Phenom UI does after a
+        switch to the SEM; waits until the SEM reports Imaging. Returns {sem_mode_before, scan_mode_before,
+        sem_mode}."""
+        raise NotImplementedError
     def contrast_brightness(self) -> dict:
         """The SEM image's {contrast, brightness} (the live view's and the acquisitions')."""
         raise NotImplementedError
@@ -625,6 +630,24 @@ class PhenomAdapter(Adapter):
     def sed_disable(self):
         self._p.SemDisableSed()
         return self.sed()["state"]
+
+    def start_live_scan(self):
+        import time
+        before = self.sem_mode()
+        v = self._p.GetSemViewingMode()
+        scan_before = short(v.scanMode)
+        if before != "Imaging" or scan_before != "Imaging":
+            try:
+                v.scanMode = self.ppi.ScanMode.Imaging
+                self._p.SetSemViewingMode(v)
+            except (AttributeError, TypeError):
+                self._p.SetSemViewingMode(self.ppi.SemViewingMode(self.ppi.ScanMode.Imaging, v.scanParams))
+        end = time.monotonic() + 30.0
+        mode = self.sem_mode()
+        while mode != "Imaging" and time.monotonic() < end:
+            time.sleep(0.2)
+            mode = self.sem_mode()
+        return {"sem_mode_before": before, "scan_mode_before": scan_before, "sem_mode": mode}
 
     def contrast_brightness(self):
         return {"contrast": float(self._p.GetSemContrast()), "brightness": float(self._p.GetSemBrightness())}
