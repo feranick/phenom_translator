@@ -67,6 +67,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenGuide
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 
+!define MUI_CUSTOMFUNCTION_ABORT PhntAbort
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
@@ -166,22 +167,76 @@ FunctionEnd
   ${Loop}
 !macroend
 
+; The previous version's folder moved aside, not deleted in place: a file deleted while something still has it open
+; (Windows Defender scanning it, a phnt the Claude app started again over SSH a moment before) stays "delete
+; pending", and the new file of the same name cannot be written ("Error opening file for writing: ...\_bz2.pyd",
+; 2026-12-02, Retry worked a moment later). Moved aside, the new files go to fresh paths; the old ones are deleted
+; afterwards, and what cannot be yet at the next installation.
+!macro MoveAside NAME
+  ${If} ${FileExists} "$INSTDIR\${NAME}\*.*"
+    StrCpy $1 0
+    ${Do}
+      ClearErrors
+      Rename "$INSTDIR\${NAME}" "$INSTDIR\.old\${NAME}-$3"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      IntOp $1 $1 + 1
+      ${If} $1 == 4
+      ${OrIf} $1 == 12
+        !insertmacro EndPhnt                       ; a phnt started again meanwhile (the Claude app reconnecting)
+      ${EndIf}
+      ${If} $1 > 20
+        DetailPrint "${NAME} could not be moved aside: deleted in place"
+        RMDir /r "$INSTDIR\${NAME}"
+        ${ExitDo}
+      ${EndIf}
+      Sleep 500
+    ${Loop}
+  ${EndIf}
+!macroend
+
+; While the files are replaced, phnt-installing in the folder: a phnt started meanwhile (the Claude app reconnects
+; over SSH as soon as its server ends, and that Python held the files being written) ends at once, on importing the
+; package, before it loads anything else (from 2026.12.02.9 on; older ones are ended by EndPhnt again). Removed when
+; the files are in, and if the installation fails or is cancelled; ignored when older than 15 minutes.
+Function RemoveMarker
+  Delete "$INSTDIR\phnt-installing"
+FunctionEnd
+
+Function .onInstFailed
+  Call RemoveMarker
+FunctionEnd
+
+Function PhntAbort                                  ; MUI's own .onUserAbort calls it (MUI_CUSTOMFUNCTION_ABORT)
+  Call RemoveMarker
+FunctionEnd
+
 ; ------------------------------------------------------------------------------------------------ sections
 
 Section "phnt (required)" SecCore
   SectionIn RO
+  CreateDirectory "$INSTDIR"
+  FileOpen $0 "$INSTDIR\phnt-installing" w
+  FileWrite $0 "phnt ${VERSION} is being installed$\r$\n"
+  FileClose $0
   !insertmacro EndPhnt
   !insertmacro WaitUnlocked
   SetOutPath "$INSTDIR"
-  DetailPrint "Removing the previous version's program files (your profile and results are kept)"
-  RMDir /r "$INSTDIR\python"
-  RMDir /r "$INSTDIR\bin"
-  RMDir /r "$INSTDIR\docs"
-  RMDir /r "$INSTDIR\examples"
+  DetailPrint "Moving the previous version's program files aside (your profile and results are kept)"
+  RMDir /r "$INSTDIR\.old"
+  CreateDirectory "$INSTDIR\.old"
+  System::Call "kernel32::GetTickCount() i .r3"
+  !insertmacro MoveAside python
+  !insertmacro MoveAside bin
+  !insertmacro MoveAside docs
+  !insertmacro MoveAside examples
   Delete "$SMSTARTUP\phnt panel.lnk"                 ; the log-in options are set again by this installation's ticks
   Delete "$SMSTARTUP\phnt panel (browser).lnk"
   Delete "$SMSTARTUP\phnt panel (network).lnk"
   File /r "${STAGEFILES}"
+  Call RemoveMarker
+  RMDir /r "$INSTDIR\.old"                         ; what is still held stays until the next installation
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\phnt" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\phnt" "Version" "${VERSION}"
@@ -308,6 +363,8 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\docs"
   RMDir /r "$INSTDIR\examples"
+  RMDir /r "$INSTDIR\.old"
+  Delete "$INSTDIR\phnt-installing"
   Delete "$INSTDIR\install.log"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

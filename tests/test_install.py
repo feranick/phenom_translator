@@ -86,7 +86,14 @@ def test_build_script_matches_the_package_and_the_nsis_script():
         assert (ROOT / "installer" / "bin" / launcher).exists(), launcher
     assert "phenom_translator.winsetup install" in nsi and "phenom_translator.winsetup uninstall" in nsi
     # phnt's own processes are ended before files are replaced, in the installer and the uninstaller (2026-12-01)
-    assert nsi.count("!insertmacro EndPhnt") == 2 and (ROOT / "installer" / "phnt-end.ps1").exists()
+    # (and again while a folder cannot be moved aside: a phnt the Claude app started again, 2026-12-02)
+    assert nsi.count("!insertmacro EndPhnt") == 3 and (ROOT / "installer" / "phnt-end.ps1").exists()
+    # the previous files moved aside, not deleted in place (delete-pending files blocked the new ones: _bz2.pyd);
+    # phnt-installing while the files are replaced, removed after and on failure or cancel
+    assert all(f"!insertmacro MoveAside {d}" in nsi for d in ("python", "bin", "docs", "examples"))
+    assert nsi.index('FileOpen $0 "$INSTDIR\\phnt-installing" w') < nsi.index("!insertmacro EndPhnt\n  !insertmacro WaitUnlocked")
+    assert 'File /r "${STAGEFILES}"\n  Call RemoveMarker' in nsi
+    assert "Function .onInstFailed" in nsi and "!define MUI_CUSTOMFUNCTION_ABORT PhntAbort" in nsi
     ps1 = (ROOT / "installer" / "phnt-end.ps1").read_text(encoding="utf-8")
     assert "instrument.lock" in ps1 and "'installer'" in ps1 and "Stop-Process" in ps1
     # found through CIM, which reads the path of processes started over SSH (Get-Process could not: they were missed)
