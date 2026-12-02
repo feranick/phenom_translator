@@ -473,6 +473,9 @@ class FakeAdapter(Adapter):
 
     def line_energy(self, element, line):
         from . import eds
+        from .adapter import PYPHENOM_LINE
+        if line not in PYPHENOM_LINE:                     # as PyPhenom: only the lines it names
+            return None
         for d in eds.lines_for(element).values():
             for nm, e, _ in d["lines"]:
                 if nm == line:

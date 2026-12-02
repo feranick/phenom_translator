@@ -574,7 +574,8 @@ def _locate(y, e, ref, lines, mn, span: float = 50.0):
 
 
 def calibrate(spec: dict, elements, min_z: float = 10.0) -> dict:
-    """The axis from known elements: each main line (Ka, La, Ma) excited (overvoltage >= 1.2), inside the spectrum
+    """The axis from known elements: each main line (Ka, La, Ma), and each other line of its family resolved from it
+    (weight >= 0.08: Kb, Lb, Lb2, Lg1), excited (overvoltage >= 1.2), inside the spectrum
     and clearly there (z >= min_z) is located (the net counts' centroid over +-0.5 FWHM, three times, from the
     table's energy); then true = offset + gain x axis by least squares over two or more lines spread over >= 1 keV,
     else an offset only. Returns {offset_ev, gain, lines: [{element, line, table_ev, axis_ev, residual_ev}], ...}."""
@@ -587,27 +588,31 @@ def calibrate(spec: dict, elements, min_z: float = 10.0) -> dict:
     pts, skipped = [], []
     for el in elements:
         for fam, d in lines_for(el).items():
-            nm, le, _ = d["lines"][0]
-            if not (e[0] + 100 < le < min(e[-1], kv * 1000.0) - 100) or _excited(d["edge_ev"], kv) < 1.2:
-                continue
-            # what the peak's centre should read: the lines within half a FWHM of the main one, by weight (Ka1 with
-            # Ka2; La with Lb in light elements)
-            near_ = [(x, w) for _, x, w in d["lines"] if abs(x - le) <= 0.5 * float(fwhm(le, mn))]
-            le = sum(x * w for x, w in near_) / sum(w for _, w in near_)
-            # only a line no other element's (or this one's other) line crowds: within 1.5 FWHM
-            crowd = [f"{o} {n2}" for o in elements for f2, d2 in lines_for(o).items() for n2, x2, w2 in d2["lines"]
-                     if w2 >= 0.1 and abs(x2 - le) <= 1.5 * float(fwhm(le, mn)) and abs(x2 - le) > 0.5 *
-                     float(fwhm(le, mn)) and _excited(d2["edge_ev"], kv) >= 1.05]
-            if crowd:
-                skipped.append({"element": el, "line": nm, "overlaps": crowd[:3]})
-                continue
-            c = _locate(y, e, le, d["lines"], mn)
-            f = float(fwhm(le, mn))
-            sel = (e >= c - 0.6 * f) & (e <= c + 0.6 * f)
-            z = float(net[sel].sum() / math.sqrt(y[sel].sum() + 1.0))
-            if z >= min_z:
-                pts.append({"element": el, "line": nm, "table_ev": round(le, 1), "axis_ev": round(c, 1),
-                            "z": round(z, 1)})
+            main_ev = d["lines"][0][1]
+            # the main line, and the family's other lines resolved from it (L1 at the XL, 2026-12-02: W La and O Ka
+            # alone, while W Lb, Lb2 and Lg1 stood clear up to 11.3 keV); each still has to be uncrowded and clear
+            for nm, le, w0 in d["lines"]:
+                if nm != d["lines"][0][0] and (w0 < 0.08 or abs(le - main_ev) <= 0.5 * float(fwhm(main_ev, mn))):
+                    continue
+                if not (e[0] + 100 < le < min(e[-1], kv * 1000.0) - 100) or _excited(d["edge_ev"], kv) < 1.2:
+                    continue
+                # what the peak's centre should read: the lines within half a FWHM of this one, by weight (Ka1 with
+                # Ka2; La with Lb in light elements)
+                f = float(fwhm(le, mn))
+                near_ = [(x, w) for _, x, w in d["lines"] if abs(x - le) <= 0.5 * f]
+                le = sum(x * w for x, w in near_) / sum(w for _, w in near_)
+                # only a line no other element's (or this one's other) line crowds: within 1.5 FWHM
+                crowd = [f"{o} {n2}" for o in elements for f2, d2 in lines_for(o).items() for n2, x2, w2 in d2["lines"]
+                         if w2 >= 0.1 and 0.5 * f < abs(x2 - le) <= 1.5 * f and _excited(d2["edge_ev"], kv) >= 1.05]
+                if crowd:
+                    skipped.append({"element": el, "line": nm, "overlaps": crowd[:3]})
+                    continue
+                c = _locate(y, e, le, d["lines"], mn)
+                sel = (e >= c - 0.6 * f) & (e <= c + 0.6 * f)
+                z = float(net[sel].sum() / math.sqrt(y[sel].sum() + 1.0))
+                if z >= min_z:
+                    pts.append({"element": el, "line": nm, "table_ev": round(le, 1), "axis_ev": round(c, 1),
+                                "z": round(z, 1)})
     if not pts:
         return {"ok": False, "error": "none of the elements' main lines is clearly in the spectrum", "lines": []}
     def solve(use):

@@ -79,6 +79,10 @@ PPI_FORBIDDEN = {
     "GenerateSysInfo", "MultiStageSetCenterCalib", "MultiStageSetSampleRadius", "Unload",
 }
 
+# phnt's line names as PyPhenom's Spectroscopy.Line names them (L1 at the XL, 2026-12-02: asked as 'Ka', 'La', 'Ma',
+# every LineEnergy lookup failed and the comparison came back empty). M2-N4 has no PyPhenom name.
+PYPHENOM_LINE = {"Ka": "Ka1", "Ka2": "Ka2", "Kb": "Kb1", "La": "La1", "Lb": "Lb1", "Lb2": "Lb2", "Lg1": "Lg1",
+                 "Ll": "Ll1", "Ma": "Ma1", "Mb": "Mb", "Mz": "Mz1", "Mg": "Mg1"}
 LICENSE_FEATURES = ("Spectroscopy", "Stitching", "ParticleMetric", "RoughnessReconstruction", "AsbestosDetection",
                     "LiveVideo", "FastSpectrum", "EdsMap", "ResolutionMeasurement")
 HEALTH_FLAGS = ("DoorOpen", "ElectronicsOK", "ImageEngineOK", "NavCamOK", "OpticsOK", "SampleOK", "SourceOK",
@@ -798,11 +802,15 @@ class PhenomAdapter(Adapter):
                 "meta": meta}
 
     def line_energy(self, element, line):
+        name = PYPHENOM_LINE.get(line)
+        if name is None:
+            return None
         try:
             S = self.ppi.Spectroscopy
-            return float(S.LineEnergy(getattr(S.Element, element), getattr(S.Line, line)))
+            v = float(S.LineEnergy(getattr(S.Element, element), getattr(S.Line, name)))
         except Exception:  # noqa: BLE001 - not in PyPhenom's table: the caller says so
             return None
+        return v * 1000.0 if 0 < v < 100 else v        # keV or eV: eV out
 
     def properties(self):
         out = {}

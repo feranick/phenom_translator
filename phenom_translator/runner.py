@@ -1725,11 +1725,13 @@ class Run:
         table = []
         for el in els:
             for fam, d in eds.lines_for(el).items():
-                nm, le, _ = d["lines"][0]
-                pp = self.a.line_energy(el, nm)
-                if pp is not None:
-                    table.append({"line": f"{el} {nm}", "phnt_ev": le, "pyphenom_ev": round(pp, 1),
-                                  "diff_ev": round(pp - le, 1)})
+                for nm, le, w in d["lines"]:
+                    if le > kv * 1000.0:
+                        continue
+                    pp = self.a.line_energy(el, nm)
+                    if pp is not None:
+                        table.append({"line": f"{el} {nm}", "phnt_ev": round(le, 1), "pyphenom_ev": round(pp, 1),
+                                      "diff_ev": round(pp - le, 1)})
         out = {"ok": bool(cal.get("ok")), "kind": "calibration", "target": "eds_energy", "setup": set_, "kv": kv,
                "elements": els, "calibration": cal, "before": before, "spectrum": o, "line_table": table}
         if cal.get("ok"):

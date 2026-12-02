@@ -406,3 +406,24 @@ def test_a_w_crystal_is_not_given_s_or_sb():
         assert got == {"W", "O"}, (seed, got)
         # a peak found at 2.28 keV is W's own
         assert all(p["is"] == "W M2N4" for p in r["peaks"] if abs(p["energy_ev"] - 2275) < 40), (seed, r["peaks"])
+
+
+def test_the_energy_calibration_uses_every_resolved_line():
+    # L1 at the XL (2026.12.02.21, W on carbon): W La and O Ka only (two points: rms 0.0 means nothing), while W Lb,
+    # Lb2 and Lg1 stood clear up to 11.3 keV
+    sp = fake.eds_spectrum({"W": 0.6, "C": 0.35, "O": 0.05}, 15, 30.0, seed=2, rate_cps=19000.0)
+    cal = eds.calibrate(sp, ["W", "C", "O"])
+    used = {p["element"] + " " + p["line"] for p in cal["lines"] if p["used"]}
+    assert {"W La", "W Lb", "W Lg1"} <= used and len(used) >= 4, used
+    assert abs(cal["offset_ev"] - 12.0) < 3 and abs(cal["gain"] - 1.0) < 0.001 and cal["rms_ev"] < 5, cal
+
+
+def test_the_line_table_asks_pyphenom_by_its_own_line_names():
+    # L1: phnt asked LineEnergy for 'Ka', 'La', 'Ma'; PyPhenom names them Ka1, La1, Ma1: the table came back empty
+    from phenom_translator.adapter import PYPHENOM_LINE
+    assert PYPHENOM_LINE["La"] == "La1" and PYPHENOM_LINE["Ma"] == "Ma1" and "M2N4" not in PYPHENOM_LINE
+    res, f = _done({"cal": {**IMG, "kind": "calibration", "calibration": {"target": "eds_energy",
+                                                                          "elements": ["W", "C", "O"]},
+                            "eds": {"live_s": 2}}})
+    names = {r["line"] for r in res["studies"]["cal"]["line_table"]}
+    assert {"W La", "W Lb", "W Ma", "C Ka", "O Ka"} <= names and "W M2N4" not in names
