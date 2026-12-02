@@ -530,6 +530,10 @@ class Run:
             got = self.a.select_device(device)
             self.check()
             if device == "Sem":
+                # J5 (.21, 2026-12-01): the beam was on, but the WD was still the NavCam view's 3 mm (the sample in
+                # focus at ~10 mm): a switch through PyPhenom does not set the WD as the UI does. So: the WD last
+                # seen in focus for this holder, or a coarse focus search; then the signal check
+                self.results.setdefault("sem_focus", []).append(self.sem_focus_after_switch())
                 self.results.setdefault("signal_wait", []).append(self.wait_signal())
         finally:
             if held:
@@ -537,6 +541,107 @@ class Run:
                 self._exclusive = True
                 self.log("exclusive access taken again")
         return got
+
+    # ---- the WD after a switch to the SEM -------------------------------------------------------------------------
+    MEMORY = "sem_focus.json"
+
+    def _holder_id(self) -> str:
+        try:
+            return str((self.a.holder() or {}).get("id") or "unknown")
+        except Exception:  # noqa: BLE001
+            return "unknown"
+
+    def remember_wd(self, wd_m: float, how: str):
+        """The WD at which the sample on this holder was in focus under the SEM (PHNT_HOME/sem_focus.json)."""
+        lo, hi = self.prof["ranges"]["wd_mm"]
+        if not (lo <= wd_m * 1e3 <= hi):
+            return
+        mem = store.read(self.MEMORY)
+        mem[self._holder_id()] = {"wd_m": wd_m, "how": how, "request": self.id, "time": time.time()}
+        store.write_json(store.path(self.MEMORY), mem)
+
+    def sem_focus_after_switch(self) -> dict:
+        wd_now = self.a.wd()["wd_m"]
+        mem = store.read(self.MEMORY).get(self._holder_id())
+        if mem and mem.get("wd_m"):
+            if abs(wd_now - mem["wd_m"]) > 0.1e-3:
+                self.changed.add("wd_m")
+                self.a.set_wd(mem["wd_m"])
+            c = self._detail()
+            if c is None or c > 0.3:
+                return {"from": "memory", "wd_mm": round(mem["wd_m"] * 1e3, 4), "was_mm": round(wd_now * 1e3, 4),
+                        "seen": mem.get("how"), "corr": c}
+            out = self.focus_search(wd_now)   # another sample height on this holder: search after all
+            out["memory_mm"] = round(mem["wd_m"] * 1e3, 4)
+            return out
+        return self.focus_search(wd_now)
+
+    def _detail(self, hfw_um: float = 500.0):
+        """One small frame over a wide field: the correlation of neighbouring pixels (detail), or None."""
+        import numpy as np
+        hfw0 = self.a.hfw()["hfw_m"]
+        self.changed.add("hfw_m")
+        self.a.set_hfw(hfw_um * 1e-6)
+        try:
+            img = self.a.acquire_sem({"size_px": [256, 256], "frames": 2}).get("array")
+        finally:
+            self.a.set_hfw(hfw0)
+        if img is None:
+            return None
+        a = np.asarray(img, dtype=float)
+        a = a.mean(axis=-1) if a.ndim == 3 else a
+        if a.std() < 1e-6:
+            return None
+        return float(np.corrcoef(a[:, :-1].ravel(), a[:, 1:].ravel())[0, 1])
+
+    def focus_search(self, wd_now: float) -> dict:
+        """No WD known for this holder: three sweeps of small frames, each scored by its detail: the widest field
+        at WD 2-20 mm in 0.5 mm steps (a wide field keeps detail over a deep focus), then a 500 µm field ±0.75 mm in
+        0.1 mm steps, then 300 µm ±0.15 mm in 0.025 mm steps. No clear peak in the first: the WD left as it was,
+        with a warning. The field put back after."""
+        import numpy as np
+        t0 = time.time()
+        lo, hi = self.prof["ranges"]["wd_mm"]
+        hfw0 = self.a.hfw()["hfw_m"]
+        self.changed.update({"wd_m", "hfw_m"})
+
+        def sweep(wds, hfw_m, px):
+            out = []
+            for wd in wds:
+                self.check()
+                self.a.set_wd(wd)
+                self.a.set_hfw(hfw_m)
+                img = self.a.acquire_sem({"size_px": [px, px], "frames": 1}).get("array")
+                if img is None:
+                    raise RuntimeError("the focus search needs the images' pixels, which were not readable")
+                a = np.asarray(img, dtype=float)
+                out.append(sharpness(a.mean(axis=-1) if a.ndim == 3 else a))
+            return out
+
+        def around(c, half, step):
+            return [w for w in (c + d * 1e-3 for d in np.arange(-half, half + 1e-9, step)) if lo <= w * 1e3 <= hi]
+        try:
+            wide = (self.a.hfw().get("range_m") or [0, 877e-6])[1]
+            coarse = [w * 1e-3 for w in np.arange(max(lo, 2.0), min(hi, 20.0) + 1e-9, 0.5)]
+            sc = sweep(coarse, wide, 128)
+            i = int(np.argmax(sc))
+            peak = sc[i] / max(float(np.median(sc)), 1e-12)
+            if peak < 1.1:
+                self.a.set_wd(wd_now)
+                return {"from": "search", "warning": f"no clear focus between {coarse[0] * 1e3:.1f} and "
+                        f"{coarse[-1] * 1e3:.1f} mm (peak/median {peak:.2f}): the WD left at {wd_now * 1e3:.2f} mm",
+                        "seconds": round(time.time() - t0, 1)}
+            mid = around(coarse[i], 0.75, 0.1)
+            sm = sweep(mid, 500e-6, 256)
+            fine = around(mid[int(np.argmax(sm))], 0.15, 0.025)
+            sf = sweep(fine, 300e-6, 256)
+            got = self.a.set_wd(fine[int(np.argmax(sf))])
+            self.remember_wd(got, "focus search after a switch")
+            return {"from": "search", "wd_mm": round(got * 1e3, 4), "was_mm": round(wd_now * 1e3, 4),
+                    "peak_over_median": round(peak, 2), "frames": len(coarse) + len(mid) + len(fine),
+                    "seconds": round(time.time() - t0, 1)}
+        finally:
+            self.a.set_hfw(hfw0)
 
     def wait_signal(self, timeout_s: float = 60.0, hfw_um: float = 500.0) -> dict:
         """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
@@ -685,6 +790,10 @@ class Run:
         if not lo <= got * 1000.0 <= hi:
             raise RuntimeError(f"the focus ended at WD {got * 1000:.3f} mm, outside {lo}-{hi} mm")
         out.update(wd_mm=round(got * 1000.0, 4), seconds=round(time.time() - t0, 2))
+        try:
+            self.remember_wd(got, f"focus {mode}")
+        except Exception as e:  # noqa: BLE001
+            self.log(f"sem_focus memory: {e}")
         return out
 
     def focus_curve(self, f: dict, s: dict):
@@ -865,6 +974,11 @@ class Run:
             self.results["as_found"] = self.found
             self.home = list(self.found.get("stage_m") or [0.0, 0.0])
             self._cb_detector = self.found.get("detector")
+            if self.found.get("device") == "Sem" and self.found.get("wd_m"):
+                try:
+                    self.remember_wd(self.found["wd_m"], "as found under the SEM")
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"sem_focus memory: {e}")
             try:
                 self.stroke = self.a.stroke()
             except Exception as e:  # noqa: BLE001 - the adapter's own check still applies

@@ -203,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.01.22 | 2b | fix: after a switch to the SEM, the WD remembered for the holder or found by a focus search (J5: the image at the NavCam's WD 3 mm) |
 | 2026.12.01.21 | 2b | fix: exclusive access let go during NavCam <-> SEM so the Phenom can start the live scan (J5: no signal); phnt waits for the image to show the sample |
 | 2026.12.01.20 | 2b | after J0-J7 at the XL: automatic contrast after a switch to the SEM or the SED (J5, J6), the SED in the question, STOP keeps finished points |
 | 2026.12.01.19 | 2b | **phase 2b**: stage moves from the start and back, images at points, focus (autofocus, fine, fixed WD, focus curve), NavCam <-> SEM, the SED |

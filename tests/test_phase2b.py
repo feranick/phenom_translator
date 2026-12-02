@@ -1,5 +1,6 @@
 """Phase 2b on the fake XL: moves from the home spot and back, points, focus (auto, fine, fixed WD, curve), the
 sample moved under the SEM or the NavCam and back, the SED, STOP during a move, the limits."""
+import json
 import math
 import threading
 import time
@@ -233,7 +234,8 @@ def test_after_the_switch_it_waits_for_the_image_signal_before_the_contrast():
     t.join(30)
     res = store.read_json(f / "results.json")
     w = res["signal_wait"][0]
-    assert res["studies"]["img"]["ok"] and w["s"] >= 1.3 and w["checks"] >= 2 and w["corr"] > 0.3
+    assert res["studies"]["img"]["ok"] and w["corr"] > 0.3
+    assert res["sem_focus"][0]["seconds"] + w["s"] >= 1.3        # the delay passed in the search and the wait
     assert fake.state()["hfw_m"] == pytest.approx(2e-5)                  # the field put back
 
 
@@ -256,3 +258,40 @@ def test_exclusive_access_is_let_go_for_the_switch_and_taken_again(capsys):
     assert res["exclusive"] and not fake.state()["exclusive"]["held"]          # released at the end
     log = capsys.readouterr().out
     assert "exclusive access let go for the switch to the Sem" in log and "exclusive access taken again" in log
+
+
+def test_after_the_switch_the_wd_is_found_by_a_search_then_remembered_for_the_holder():
+    # J5 (.21, 2026-12-01): the image was taken at the NavCam view's WD 3 mm (the sample in focus at ~10 mm)
+    s = fake.state()
+    fake.set_state(operational_mode="LiveNavCam", wd_m=0.003, sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": dict(IMG)})
+    sf = res["sem_focus"][0]
+    assert sf["from"] == "search" and sf["wd_mm"] == pytest.approx(s["sample_wd_m"] * 1e3, abs=0.06)
+    assert res["signal_wait"][0]["corr"] > 0.3 and "warning" not in res["signal_wait"][0]
+    assert fake.state()["wd_m"] == pytest.approx(0.003)                   # the NavCam view's WD put back
+    # next time: from memory, no search
+    fake.set_state(operational_mode="LiveNavCam", wd_m=0.003)
+    res, _ = _done({"img": dict(IMG)})
+    assert res["sem_focus"][0]["from"] == "memory"
+    assert res["sem_focus"][0]["wd_mm"] == pytest.approx(sf["wd_mm"], abs=1e-3)
+
+
+def test_a_request_that_starts_under_the_sem_remembers_the_operators_focus():
+    fake.set_state(wd_m=0.0101)
+    _done({"img": dict(IMG)})
+    from phenom_translator import runner as rn
+    mem = store.read(rn.Run.MEMORY)
+    assert list(mem.values())[0]["wd_m"] == pytest.approx(0.0101) and "as found" in list(mem.values())[0]["how"]
+
+
+def test_a_wrong_remembered_wd_falls_back_to_the_search():
+    from phenom_translator import runner as rn
+    hid = str(fake.state()["holder"].get("id") or "unknown")
+    store.write_json(store.path(rn.Run.MEMORY), {hid: {"wd_m": 0.015, "how": "an older sample"}})
+    s = fake.state()
+    fake.set_state(operational_mode="LiveNavCam", wd_m=0.003, sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": dict(IMG)})
+    assert "sem_focus" in res, json.dumps({k: res.get(k) for k in ("state", "stopped", "error", "studies")})[:900]
+    sf = res["sem_focus"][0]
+    assert sf["from"] == "search" and sf["memory_mm"] == 15.0
+    assert sf["wd_mm"] == pytest.approx(s["sample_wd_m"] * 1e3, abs=0.06)

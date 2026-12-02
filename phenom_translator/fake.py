@@ -313,6 +313,8 @@ class FakeAdapter(Adapter):
         set_state(operational_mode="SelectingSem" if device == "Sem" else "SelectingNavCam")
         time.sleep(float(self.s.get("switch_s", 0.02)))
         set_state(operational_mode="LiveSem" if device == "Sem" else "LiveNavCam")
+        if device == "NavCam":   # the XL reads WD 3 mm under the NavCam, and a switch back keeps it (J5)
+            set_state(wd_m=0.003)
         if device == "Sem":   # the XL (J5, 2026-12-01): no image signal for a while after the sample arrives, and
             # none at all while someone holds exclusive access (the UI cannot start the live scan)
             held = (self.s.get("exclusive") or {}).get("held")
