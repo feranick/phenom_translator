@@ -1442,7 +1442,7 @@ class Run:
         c = store.read(self.CALIBRATION).get(f"{float(kv):.1f}")
         return {"offset_ev": c["offset_ev"], "gain": c["gain"]} if c else None
 
-    def eds_count(self, live_s: float, repeats: int) -> dict:
+    def eds_count(self, live_s: float, repeats: int, method: str = "phenom") -> dict:
         """repeats spectra of live_s each (clear, start, wait, get), summed; each checked to be a fresh spectrum
         (its real time about the live time asked: a running total would be a multiple, Q21). STOP is acted on when
         the spectrum in progress ends (nothing stops one early, Q19)."""
@@ -1453,7 +1453,7 @@ class Run:
             t0 = time.time()
             self._counting = True
             try:
-                self.a.eds_start(float(live_s))
+                self.a.eds_start(float(live_s), method)
                 limit = time.time() + 3.0 * float(live_s) + 15.0
                 while self.a.eds_acquiring():
                     if time.time() > limit:
@@ -1462,6 +1462,7 @@ class Run:
             finally:
                 self._counting = False
             sp = self.a.eds_get()
+            sp.setdefault("meta", {})["method"] = method
             if sp["real_s"] > 2.0 * float(live_s) + 1.0:
                 raise RuntimeError(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live: it added to an "
                                    "earlier one (not cleared); refused")
@@ -1490,6 +1491,7 @@ class Run:
     def _eds_settings(self, s: dict) -> dict:
         e = s.get("eds") or {}
         return {"live_s": float(e.get("live_s", 2.0)), "repeats": int(e.get("repeats", 1)),
+                "method": e.get("method") or "phenom",
                 "elements": e.get("elements") or None}
 
     def _spectrum_out(self, tag: str, sp: dict, kv: float, e: dict, title: str, extra: dict | None = None) -> dict:
@@ -1515,6 +1517,7 @@ class Run:
             out["could_also_be"] = amb
         if r.get("axis"):
             out["axis"] = r["axis"]
+        out["method"] = (sp.get("meta") or {}).get("method", "phenom")
         if sp.get("stability"):
             out["stability"] = sp["stability"]
         out["_result"] = r
@@ -1559,7 +1562,7 @@ class Run:
             if spots:
                 for n, (x, y) in enumerate(spots, 1):
                     beam = self._park(x, y, self._spot_frame(s, acq))
-                    sp = self.eds_count(e["live_s"], e["repeats"])
+                    sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                     beam["after"] = self._unpark(s, acq)
                     tag = f"{name}_s{n:02d}"
                     o = self._spectrum_out(tag, sp, kv, e, f"{name} spot {n} [{x:+.3f}, {y:+.3f}] {kv:g} kV",
@@ -1569,7 +1572,7 @@ class Run:
                     self.state(point=n, points=len(spots))
             else:
                 self.a.eds_scan([0.0, 0.0], acq["size_px"])
-                sp = self.eds_count(e["live_s"], e["repeats"])
+                sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                 o = self._spectrum_out(f"{name}_field", sp, kv, e, f"{name} field {kv:g} kV")
                 o.pop("_result")
                 out_spots.append({"spot": None, "at": "field", **o})
@@ -1615,7 +1618,7 @@ class Run:
                     beam = self._park(xs[i], y, self._spot_frame(s, acq))
                     if done == 0:
                         first_beam = beam
-                    sp = self.eds_count(e["live_s"], e["repeats"])
+                    sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                     self._unpark(s, acq)
                     cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
                     counts_map[j, i] = float(cube[(i, j)].sum())
@@ -1694,7 +1697,7 @@ class Run:
                 self._park(spots[0][0], spots[0][1], self._spot_frame(s, acq))
             else:
                 self.a.eds_scan([0.0, 0.0], acq["size_px"])
-            sp = self.eds_count(e["live_s"], e["repeats"])
+            sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
         finally:
             try:
                 self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
@@ -1748,7 +1751,7 @@ class Run:
                     q["eds"] = {"skipped": f"outside the scan frame (|y| {abs(y):.3f} > {half_h:.3f})"}
                     continue
                 beam = self._park(x, y, self._spot_frame(s, acq))
-                sp = self.eds_count(e["live_s"], e["repeats"])
+                sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                 self._unpark(s, acq)
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})

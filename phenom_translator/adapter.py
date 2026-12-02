@@ -44,6 +44,9 @@ PPI_ALLOWED = {
     "GetPropertyBool": 0, "GetPropertyString": 0, "GetSemViewingMode": 0, "SemGetBlankBeamState": 0,
     "IsAcquiringSpectrum": 0, "Connected": 0, "RequiresLogin": 0, "GetCurrentUser": 0,
     "SemIsSupportedScan": 0,
+    # EDS counting methods compared at the XL (L2, 2026-12-02: spot spectra came out as the field's): the
+    # synchronous Phenom-level call, and the detector's own start / status / spectrum
+    "AcquireSpectrum": 1, "Start": 1, "IsAcquiring": 1,
     # tier 1: imaging and EDS (phase 2 and 4)
     "GetExclusiveAccess": 1, "ReleaseExclusiveAccess": 1, "SetHFW": 1, "SetSemWD": 1, "SemAutoFocus": 1,
     "SemAbortAutoFocus": 1, "SemAutoContrastBrightness": 1, "SemAutoStigmate": 1, "SemAbortAutoStigmate": 1,
@@ -307,7 +310,7 @@ class Adapter:
     def eds_scan(self, center=(0.0, 0.0), size_px=None) -> dict:
         """Back to the live field scan (Imaging) at center (and size_px): after spots, and at a request's end."""
         raise NotImplementedError
-    def eds_start(self, live_s: float):
+    def eds_start(self, live_s: float, method: str = "phenom"):
         """A new spectrum: the pulse processor's spectrum cleared (else it adds to the last: Q21), then counting for
         live_s of live time. A spectrum cannot be stopped early (Q19): keep live_s short."""
         raise NotImplementedError
@@ -718,16 +721,45 @@ class PhenomAdapter(Adapter):
     def eds_scan(self, center=(0.0, 0.0), size_px=None):
         return self._viewing("Imaging", center, size_px)
 
-    def eds_start(self, live_s):
+    def eds_start(self, live_s, method: str = "phenom"):
+        self._method = method
         self._p.Spectrometer.ClearSpectrum()
-        self._p.StartAcquireSpectrum(float(live_s), self.ppi.EdsTimeType.LiveTime)
+        if method == "phenom":
+            self._p.StartAcquireSpectrum(float(live_s), self.ppi.EdsTimeType.LiveTime)
+        elif method == "sync":
+            # blocks for the spectrum (~4 s more than its time: round 1); it ends by itself
+            self._sync = self._p.AcquireSpectrum(float(live_s), self.ppi.EdsTimeType.LiveTime)
+        elif method == "detector":
+            # the pulse processor alone, for a real time (it has no live-time stop); counts what the beam does
+            import time as _t
+            self._det_t0 = _t.time()
+            self._p.Spectrometer.Start(float(live_s) * 1.08)
+        else:
+            raise AdapterError(f"unknown EDS method {method!r}")
 
     def eds_acquiring(self):
+        m = getattr(self, "_method", "phenom")
+        if m == "sync":
+            return False
+        if m == "detector":
+            return bool(self._p.Spectrometer.IsAcquiring())
         return bool(self._p.IsAcquiringSpectrum())
 
     def eds_get(self):
         import numpy as np
-        a = self._p.GetSpectrum()
+        m = getattr(self, "_method", "phenom")
+        if m == "detector":
+            sp = self._p.Spectrometer.GetSpectrum()
+            st = self._p.Spectrometer.GetStatus()
+            real = float(getattr(st, "realTime", 0.0) or 0.0)
+            live = float(getattr(st, "accumulationTime", 0.0) or 0.0) or real
+            md = self._p.GetSpectrum().metadata          # kV, resolution and angles: the last Phenom-level spectrum's
+            return {"counts": np.asarray(list(sp.data), dtype=float), "offset_ev": float(sp.offset),
+                    "ev_per_ch": float(sp.dispersion), "live_s": live, "real_s": real,
+                    "kv": abs(float(md.highTension)) / 1000.0, "mn_fwhm_ev": _num(getattr(md, "resolution", None)),
+                    "meta": {"method": "detector", "status": {k: _num(getattr(st, k, None)) for k in
+                             ("realTime", "accumulationTime", "fastCount", "slowCount")}}}
+        a = self._sync if m == "sync" else self._p.GetSpectrum()
         sp, md = a.spectrum, a.metadata
         meta = {}
         for k, name in (("workingDistance", "wd_m"), ("elevationAngle", "elevation_rad"), ("azimuthAngle",

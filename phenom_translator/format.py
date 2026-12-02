@@ -186,14 +186,13 @@ BLOCKS = {
         "exclude_edge": F("bool", "drop particles cut by the image edge", default=True),
     },
     "eds": {
-        "live_s": F("number", "live time per spectrum (a spectrum cannot be stopped early, so keep it short and "
-                    "use repeats)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
+        "live_s": F("number", "live time per spectrum (cannot be stopped early: keep short)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
         "repeats": F("int", "spectra per point, summed (also a stability check)", default=1, lo=1, hi=100),
         "elements": F("elements", "elements to look for (default: identify from the spectrum)"),
         "spots": F("pairs", "spots: fractions of the field width, +x right, +y down (none: the field)"),
         "max_spots": F("int", "particles: spectra on at most this many", default=50, lo=1, hi=10000),
-        "spot_frame": F("enum", "spots' scan frame: live (16:9, |y| <= 0.28) or image", default="live",
-                        choices=("live", "image")),
+        "spot_frame": F("enum", "spot frame (16:9 live)", default="live", choices=("live", "image")),
+        "method": F("enum", "counting call", default="phenom", choices=("phenom", "sync", "detector")),
     },
     "eds_grid": {
         "grid": F("pair_int", "points [nx, ny]", lo=2, hi=256),

@@ -432,7 +432,7 @@ class FakeAdapter(Adapter):
         w, h = vm.get("size_px") or [960, 540]
         return composition_of_field(x, y, hfw, hfw * h / w)
 
-    def eds_start(self, live_s):
+    def eds_start(self, live_s, method="phenom"):
         s = self._sem("an EDS spectrum")
         if s.get("eds_busy"):
             raise AdapterError("the spectrometer is in use: is another application using it?")

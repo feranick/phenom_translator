@@ -347,3 +347,11 @@ def test_the_beam_is_unparked_right_after_each_spot():
     # L2 at the XL: a runner that died with the beam parked left the Phenom locked in 'analysis mode'
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2], [0.2, 0.1]]}}})
     assert all(sp["beam"]["after"]["scan_mode"] == "Imaging" for sp in res["studies"]["pt"]["spectra"])
+
+
+@pytest.mark.parametrize("method", ["phenom", "sync", "detector"])
+def test_each_counting_method_gives_a_spectrum(method):
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]],
+                                                               "method": method}}})
+    sp = res["studies"]["pt"]["spectra"][0]
+    assert res["studies"]["pt"]["ok"] and sp["method"] == method and sp["counts"] > 1000
