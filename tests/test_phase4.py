@@ -262,3 +262,15 @@ def test_eds_kinds_validate_with_estimates():
     assert v["pt"]["ok"] and v["gr"]["ok"] and not v["bad"]["ok"]
     assert 10 < v["gr"]["estimate"]["minutes"] < 15            # 0.66-0.70 s per point measured (Q17)
     assert any("outside the field" in e for e in v["bad"]["errors"])
+
+
+def test_tungsten_minor_lines_are_not_other_elements():
+    # L0 at the XL (2026-12-02): W M-zeta (1.38 keV) was named Se L and W L-beta2 (9.96 keV) Ge K; and a large
+    # peak's misfit shoulder must not become an element (Si beside W M)
+    for seed in (1, 2, 3, 4, 5):
+        got, r = _ids({"W": 0.6, "C": 0.35, "O": 0.05}, seed=seed)
+        assert {"W", "C"} <= set(got) <= {"W", "C", "O"}, (seed, got)
+        named = {p["is"] for p in r["peaks"]}
+        assert not {"Se La", "Ge Ka"} & named
+    lw = {n: e for d in eds.lines_for("W").values() for n, e, _ in d["lines"]}
+    assert lw["Mz"] == 1384 and lw["Lb2"] == 9962 and lw["Lg1"] == 11286

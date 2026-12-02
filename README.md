@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.8 | 4 | EDS: the heavier elements' weaker lines (W M-zeta and L-beta2 were named Se and Ge in L0); background lift outside peaks |
 | 2026.12.02.7 | 4 | particles: Otsu by default, `threshold: "low"` for rough particles on banded backgrounds (tungsten at the XL) |
 | 2026.12.02.6 | 4 | K2-K4 passed; particles: bands removed, threshold halfway to Otsu's, holes filled (K5); drift spread fix; question in µm |
 | 2026.12.02.5 | 4 | **phase 4**: EDS spectra over the field or at spots, element maps from spot grids, EDS on particles, the energy calibration; phnt's own peak analysis (no quantification) |

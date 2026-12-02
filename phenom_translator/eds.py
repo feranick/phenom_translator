@@ -67,6 +67,23 @@ _T = {
     "U": (92, 98439, None, 13615, 17220, 3171),
 }
 SYMBOLS = tuple(_T)
+
+# the heavier elements' weaker L and M lines (eV; Bearden): L-l, L-beta2, L-gamma1; M-zeta, M-gamma. At the XL
+# (L0, tungsten, 2026-12-02) W M-zeta (1.38 keV) was taken for Se L and W L-beta2 (9.96 keV) for Ge K without them.
+# Elements not listed get them from their La by ratios interpolated in Z.
+_EXTRA = {
+    "Mo": {"Ll": 2016, "Lb2": 2518, "Lg1": 2623}, "Pd": {"Ll": 2503, "Lb2": 3172, "Lg1": 3328},
+    "Ag": {"Ll": 2634, "Lb2": 3348, "Lg1": 3520}, "Cd": {"Ll": 2767, "Lb2": 3528, "Lg1": 3717},
+    "Sn": {"Ll": 3045, "Lb2": 3905, "Lg1": 4131}, "Ba": {"Ll": 3954, "Lb2": 5157, "Lg1": 5531},
+    "Hf": {"Ll": 6960, "Lb2": 9347, "Lg1": 10515, "Mz": 1280}, "Ta": {"Ll": 7173, "Lb2": 9652, "Lg1": 10895,
+                                                                      "Mz": 1330},
+    "W": {"Ll": 7387, "Lb2": 9962, "Lg1": 11286, "Mz": 1384, "Mg": 2035},
+    "Pt": {"Ll": 8268, "Lb2": 11250, "Lg1": 12942, "Mz": 1602, "Mg": 2304},
+    "Au": {"Ll": 8494, "Lb2": 11585, "Lg1": 13382, "Mz": 1660, "Mg": 2410},
+    "Pb": {"Ll": 9185, "Lb2": 12623, "Lg1": 14765, "Mz": 1840, "Mg": 2654},
+    "Bi": {"Ll": 9420, "Lb2": 12980, "Lg1": 15248, "Mz": 1900, "Mg": 2735},
+}
+_WEIGHT = {"Ll": 0.04, "Lb2": 0.2, "Lg1": 0.08, "Mz": 0.05, "Mg": 0.05}
 Z = {s: v[0] for s, v in _T.items()}
 
 # elements an SEM sample usually holds: a small preference when two fit a peak equally
@@ -94,11 +111,20 @@ def lines_for(el: str) -> dict:
     if la:
         r = _interp_ratio(z, [(20, 1.0), (29, 1.003), (42, 1.099), (47, 1.123), (74, 1.215), (79, 1.227),
                               (82, 1.235), (92, 1.26)])
-        ls = [("La", float(la), 1.0)] + ([("Lb", float(lb), 0.55)] if lb and lb - la > 15 else [])
+        ls = [("La", float(la), 1.0)] + ([("Lb", float(lb), 0.45 if z >= 40 else 0.55)] if lb and lb - la > 15
+                                         else [])
+        if z >= 40:
+            ex = _EXTRA.get(el) or {
+                "Ll": la * _interp_ratio(z, [(42, 0.879), (50, 0.884), (74, 0.880), (82, 0.871)]),
+                "Lb2": la * _interp_ratio(z, [(42, 1.098), (50, 1.134), (74, 1.186), (82, 1.196)]),
+                "Lg1": la * _interp_ratio(z, [(42, 1.144), (50, 1.199), (74, 1.344), (82, 1.399)])}
+            ls += [(n, float(ex[n]), _WEIGHT[n]) for n in ("Ll", "Lb2", "Lg1") if n in ex]
         out["L"] = {"lines": ls, "edge_ev": float(la) * max(r, 1.005)}
     if ma:
         r = _interp_ratio(z, [(72, 1.02), (79, 1.04), (82, 1.06), (92, 1.12)])
-        out["M"] = {"lines": [("Ma", float(ma), 1.0), ("Mb", float(ma) * 1.037, 0.6)], "edge_ev": float(ma) * r}
+        ex = _EXTRA.get(el) or {"Mz": ma * 0.78, "Mg": ma * 1.146}
+        out["M"] = {"lines": [("Ma", float(ma), 1.0), ("Mb", float(ma) * 1.037, 0.6)] +
+                    [(n, float(ex[n]), _WEIGHT[n]) for n in ("Mz", "Mg") if n in ex], "edge_ev": float(ma) * r}
     return out
 
 
@@ -154,9 +180,16 @@ def background(y, e, mn_fwhm_ev: float = 130.0, width: float = 1.5) -> np.ndarra
     # SNIP clips to the noise's valleys: lifted by the running median of what is left (over +-2 FWHM, where peaks
     # take less than half the window)
     r = y - bg
+    # only channels outside peaks count (a large peak's own counts lifted the background under it: W M, L0)
+    quiet = r < 3.0 * np.sqrt(bg + 1.0)
     half = np.maximum(2, np.round(2.0 * fwhm(e, mn_fwhm_ev) / disp)).astype(int)
     grid = np.arange(0, n, 4)
-    med = np.array([np.median(r[max(0, i - half[i]):min(n, i + half[i] + 1)]) for i in grid])
+    med = []
+    for i in grid:
+        a, b = max(0, i - half[i]), min(n, i + half[i] + 1)
+        q = r[a:b][quiet[a:b]]
+        med.append(float(np.median(q)) if q.size >= 3 else 0.0)
+    med = np.array(med)
     # the lift is the noise's bias, a fraction of its spread: capped there so that crowded peaks (L lines of the
     # transition metals) do not lift the background into themselves
     return bg + np.clip(np.interp(np.arange(n), grid, med), 0.0, 1.5 * np.sqrt(bg + 1.0))
@@ -427,6 +460,11 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
             add = None
             for p in extra:
                 e_p, tol = p["energy_ev"], _tol(p["energy_ev"], mn)
+                # on the shoulder of a much larger peak a residual is the fit's own error (the line shape), not an
+                # element (a W spectrum gave 'Si' beside W M)
+                if any(abs(q["energy_ev"] - e_p) < float(fwhm(e_p, mn)) and q["area"] > 10 * p["area"]
+                       for q in all_pk):
+                    continue
                 best = None
                 for el in SYMBOLS:
                     if el in names or el in NOT_PROPOSED:
