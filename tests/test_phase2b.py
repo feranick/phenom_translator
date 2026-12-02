@@ -295,3 +295,14 @@ def test_a_wrong_remembered_wd_falls_back_to_the_search():
     sf = res["sem_focus"][0]
     assert sf["from"] == "search" and sf["memory_mm"] == 15.0
     assert sf["wd_mm"] == pytest.approx(s["sample_wd_m"] * 1e3, abs=0.06)
+
+
+def test_the_search_keeps_every_field_inside_the_range_at_its_wd():
+    # J5 (.22, 2026-12-01): "SetSEMHFW: 0.000711612 out of range, Max 0.000664973": the field put back after the
+    # search was too wide for the WD then
+    s = fake.state()
+    fake.set_state(operational_mode="LiveNavCam", wd_m=0.003, hfw_m=0.00071,
+                   sed={"present": True, "state": "Disabled"})
+    res, _ = _done({"img": dict(IMG)})
+    assert res["studies"]["img"]["ok"], res["studies"]["img"]
+    assert res["sem_focus"][0]["wd_mm"] == pytest.approx(s["sample_wd_m"] * 1e3, abs=0.06)

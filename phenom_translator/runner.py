@@ -362,6 +362,10 @@ class Run:
         if need:
             names_ = " and ".join("the SEM" if d == "Sem" else "the NavCam" for d in need)
             tail.append(f"the sample is moved under {names_}" + (" and back at the end" if here else ""))
+            if "Sem" in need:
+                known = (store.read(self.MEMORY).get(self._holder_id()) or {}).get("wd_m")
+                tail.append(f"under the SEM the WD is set to {known * 1e3:.2f} mm (last in focus on this holder)"
+                            if known else "under the SEM phnt searches for focus (small fast images, ~40 s)")
         seds = [n for n in names if ((self.studies[n].get("setup") or {}).get("detector") in ("Sed", "Mix"))]
         if seds:
             try:
@@ -576,16 +580,27 @@ class Run:
             return out
         return self.focus_search(wd_now)
 
+    def hfw_safe(self, hfw_m: float) -> float:
+        """A field width kept inside the range the Phenom gives now: the largest field shrinks as the WD grows (J5,
+        .22: "SetSEMHFW ... 0.000711612 out of range, Max 0.000664973" after the focus search moved the WD)."""
+        try:
+            r = self.a.hfw().get("range_m")
+        except Exception:  # noqa: BLE001
+            r = None
+        if r:
+            hfw_m = min(max(hfw_m, r[0] * 1.001), r[1] * 0.999)
+        return self.a.set_hfw(hfw_m)
+
     def _detail(self, hfw_um: float = 500.0):
         """One small frame over a wide field: the correlation of neighbouring pixels (detail), or None."""
         import numpy as np
         hfw0 = self.a.hfw()["hfw_m"]
         self.changed.add("hfw_m")
-        self.a.set_hfw(hfw_um * 1e-6)
+        self.hfw_safe(hfw_um * 1e-6)
         try:
             img = self.a.acquire_sem({"size_px": [256, 256], "frames": 2}).get("array")
         finally:
-            self.a.set_hfw(hfw0)
+            self.hfw_safe(hfw0)
         if img is None:
             return None
         a = np.asarray(img, dtype=float)
@@ -610,7 +625,7 @@ class Run:
             for wd in wds:
                 self.check()
                 self.a.set_wd(wd)
-                self.a.set_hfw(hfw_m)
+                self.hfw_safe(hfw_m)
                 img = self.a.acquire_sem({"size_px": [px, px], "frames": 1}).get("array")
                 if img is None:
                     raise RuntimeError("the focus search needs the images' pixels, which were not readable")
@@ -641,7 +656,7 @@ class Run:
                     "peak_over_median": round(peak, 2), "frames": len(coarse) + len(mid) + len(fine),
                     "seconds": round(time.time() - t0, 1)}
         finally:
-            self.a.set_hfw(hfw0)
+            self.hfw_safe(hfw0)
 
     def wait_signal(self, timeout_s: float = 60.0, hfw_um: float = 500.0) -> dict:
         """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
@@ -652,11 +667,11 @@ class Run:
         hfw0 = self.a.hfw()["hfw_m"]
         lo, hi = self.a.hfw().get("range_m") or (0, hfw_um * 1e-6)
         self.changed.add("hfw_m")
-        self.a.set_hfw(min(hi, max(lo, hfw_um * 1e-6)))
+        self.hfw_safe(min(hi, max(lo, hfw_um * 1e-6)))
         try:
             return self._wait_signal(t0, timeout_s)
         finally:
-            self.a.set_hfw(hfw0)
+            self.hfw_safe(hfw0)
 
     def _wait_signal(self, t0, timeout_s) -> dict:
         import numpy as np

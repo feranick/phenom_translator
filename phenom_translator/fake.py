@@ -132,8 +132,18 @@ class FakeAdapter(Adapter):
     def stroke(self):
         return copy.deepcopy(self.s["stroke"])
 
+    def _hfw_range(self):
+        """The largest field grows with the WD, as on the XL (755 µm at WD 3.9 mm, 877 at 6.3, 1098 at 10.5: a
+        near-straight line; J5 with .22 failed on it)."""
+        lo, hi = self.s["hfw_range_m"]
+        if not self.s.get("hfw_scales_with_wd", True):
+            return [lo, hi]
+        f = (0.64 + 0.057 * float(self.s["wd_m"]) * 1e3) / (0.64 + 0.057 * 6.3)     # exactly 1 at WD 6.3 mm
+        f = round(f, 9)
+        return [lo, hi if f == 1.0 else hi * max(0.3, f)]
+
     def hfw(self):
-        return {"hfw_m": self.s["hfw_m"], "range_m": list(self.s["hfw_range_m"])}
+        return {"hfw_m": self.s["hfw_m"], "range_m": self._hfw_range()}
 
     def high_tension(self):
         lo, hi = sorted(abs(v) / 1000.0 for v in self.s["high_tension_range_v"])
@@ -197,7 +207,7 @@ class FakeAdapter(Adapter):
         return self.s["spot"]
 
     def set_hfw(self, hfw_m):
-        lo, hi = self.s["hfw_range_m"]
+        lo, hi = self._hfw_range()
         if not lo <= hfw_m <= hi * (1 + 1e-9):
             raise AdapterError(f"HFW {hfw_m * 1e6:.1f} µm out of range [{lo * 1e6:.2f}, {hi * 1e6:.1f}] µm")
         set_state(hfw_m=float(hfw_m))

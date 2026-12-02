@@ -49,7 +49,8 @@ def test_profile_default_writes_once():
 
 def test_proposal_keeps_the_widest_field_and_records_the_wd():
     # 2026-11-23: the largest field was 755 µm at WD 3.9 mm, 877 µm at 6.3 mm
-    fake.set_state(hfw_range_m=[2.4714285714285713e-06, 0.0007552813427069298], wd_m=0.0039)
+    fake.set_state(hfw_range_m=[2.4714285714285713e-06, 0.0007552813427069298], wd_m=0.0039,
+                   hfw_scales_with_wd=False)
     r = api.instrument("discover")
     prop = json.loads(open(r["proposal"]).read())
     assert prop["ranges"]["hfw_um"] == [2.47, 877.0]
