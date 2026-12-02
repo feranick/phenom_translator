@@ -383,7 +383,7 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     q.pack(fill="x", **pad)
     buttons = tk.Frame(root)
     buttons.pack(fill="x", padx=8, pady=8)
-    state = {"request": None}
+    state = {"request": None, "key": None, "asked": time.monotonic()}
     # No first and apart from Yes, each with its own colour and words: they were easy to mix up (2026-12-01, H6)
     no = tk.Button(buttons, text="No, do not run", width=14, bg="#e8e8e8", takefocus=0,
                    command=lambda: src.answer(state["request"], False))

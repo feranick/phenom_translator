@@ -203,6 +203,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.3 | 3 | fix: the tkinter panel crashed on opening (02.2) |
 | 2026.12.02.2 | 3 | the panel's Yes waits 2 s and takes only a click; montage false-overlap check by leave-one-out; per-tile timings; per-move time from K0/K1 |
 | 2026.12.02.1 | 3 | montage after K0: false overlap matches rejected, the detector's shading taken out when the overlaps confirm it |
 | 2026.12.01.26 | 3 | **phase 3**: montage (stitched by phnt), series (drift, brightness), calibration (grid, stage repeatability), particles |
