@@ -141,3 +141,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-02, 2026.12.02.8: L0 on tungsten: the spectrum and the machinery right; W's weaker lines named Se and Ge: the table gains L-l, L-beta2, L-gamma1, M-zeta, M-gamma; the background lift from quiet channels only.
 - 2026-12-02, 2026.12.02.9: the installer's 'Error opening file for writing: _bz2.pyd' (the Claude app restarting phnt over SSH mid-update; delete-pending files): folders moved aside, a phnt-installing marker that makes a phnt started meanwhile end at once.
 - 2026-12-02, 2026.12.02.10-.11: .10 added the workflow's marker check (Nicola) with `__version__` still .9; .11 sets the version again.
+- 2026-12-02, 2026.12.02.12: L0 again: the peaks right; Se still listed from W M-zeta's residual: residuals on known lines are not new elements.

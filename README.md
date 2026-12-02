@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.12 | 4 | EDS: a residual on a known element's line is not another element (W M-zeta as Se) |
 | 2026.12.02.11 | 4 | the version in step with the tags again (.10 carried `__version__` .9); no change to phnt |
 | 2026.12.02.9 | 4 | installer: old files moved aside, and phnt does not start while its files are replaced (the `_bz2.pyd` error) |
 | 2026.12.02.8 | 4 | EDS: the heavier elements' weaker lines (W M-zeta and L-beta2 were named Se and Ge in L0); background lift outside peaks |

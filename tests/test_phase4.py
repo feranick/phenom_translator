@@ -223,15 +223,13 @@ def test_a_warm_detector_is_refused():
 
 
 def test_stop_during_a_spectrum_waits_for_it_and_keeps_the_spots_done():
-    fake.set_state(eds_time_scale=0.25)             # 1 s live: ~0.27 s here
-    spots = [[0.0, 0.0], [0.1, 0.1], [0.2, 0.2], [-0.2, 0.1], [-0.1, -0.2], [0.3, -0.3]]
+    fake.set_state(eds_time_scale=1.0)              # 1 s live: ~1.06 s here, as on the XL
+    spots = [[0.0, 0.0], [0.1, 0.1], [0.2, 0.2], [-0.2, 0.1]]
     f, t, r = _run({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": spots}}})
-    end = time.time() + 20
-    while not r._counting and time.time() < end:
+    end = time.time() + 30
+    while not (r._counting and len(r._partial.get("points") or []) >= 1) and time.time() < end:
         time.sleep(0.005)
-    time.sleep(0.4)
-    while not r._counting and time.time() < end:
-        time.sleep(0.005)
+    time.sleep(0.2)                                 # inside the second spectrum
     api.cancel(f.name)
     t.join(30)
     res = store.read_json(f / "results.json")
@@ -274,3 +272,15 @@ def test_tungsten_minor_lines_are_not_other_elements():
         assert not {"Se La", "Ge Ka"} & named
     lw = {n: e for d in eds.lines_for("W").values() for n, e, _ in d["lines"]}
     assert lw["Mz"] == 1384 and lw["Lb2"] == 9962 and lw["Lg1"] == 11286
+
+
+def test_a_known_line_stronger_than_its_weight_is_not_another_element():
+    # L0 at the XL, 2026.12.02.11: W M-zeta (1.38 keV) stronger than the table's weight; the residual named Se L
+    sp = fake.eds_spectrum({"W": 0.6, "C": 0.35, "O": 0.05}, 15, 4.0, seed=1)
+    e = eds.energies(sp)
+    s = float(eds.fwhm(1384, sp["mn_fwhm_ev"])) / 2.3548
+    sp["counts"] = sp["counts"] + np.random.default_rng(1).poisson(
+        600 * np.exp(-0.5 * ((e - (1384 - 12)) / s) ** 2) * sp["ev_per_ch"] / (s * math.sqrt(2 * math.pi)))
+    r = eds.analyse(sp)
+    assert "Se" not in [c["element"] for c in r["elements"]]
+    assert any(p["is"] == "W Mz" for p in r["peaks"])

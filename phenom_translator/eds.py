@@ -465,6 +465,11 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                 if any(abs(q["energy_ev"] - e_p) < float(fwhm(e_p, mn)) and q["area"] > 10 * p["area"]
                        for q in all_pk):
                     continue
+                # on a line of an element already there, a residual is that line's strength misjudged by the
+                # table's weights, not another element (L0 at the XL: W M-zeta stronger than its weight, named Se)
+                if any(abs(le - e_p) <= tol for el in names for d in lines_for(el).values()
+                       for _, le, _ in d["lines"]):
+                    continue
                 best = None
                 for el in SYMBOLS:
                     if el in names or el in NOT_PROPOSED:
