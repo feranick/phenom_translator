@@ -18,8 +18,7 @@ from . import __version__, adapter, config, profile, runner, store
 from . import format as fmt
 
 PHASE = "4"
-PHASE_NOTE = ("phase 4: image, navcam, move, focus, montage, series, calibration (grid, stage_repeatability, "
-              "eds_energy), particles (with EDS on each), eds_point, eds_grid; navcam_offset later")
+PHASE_NOTE = "phase 4: every kind; calibration navcam_offset later"
 RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
             "eds_grid")
 

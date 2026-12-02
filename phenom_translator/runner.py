@@ -1387,6 +1387,14 @@ class Run:
 
     EDS_SETTLE_S = 0.5      # after parking the beam, before counting (the Phenom UI waits ~0.5 s, 2026-11-23)
 
+    def _spot_frame(self, s: dict, acq: dict):
+        """The scan frame the spots are set in. "live" (default since L2, 2026-12-02): the live view's own, as the
+        Phenom UI's spots (which parked: C 79 %, O 21 % on carbon) while phnt's, set in the image's 1024 x 1024
+        frame, read back Spot yet gave the field's spectrum. "image": the study's image size (2026.12.02.5-.14)."""
+        if ((s.get("eds") or {}).get("spot_frame") or "live") == "image":
+            return acq["size_px"]
+        return None
+
     def _park(self, x: float, y: float, size_px) -> dict:
         """The beam parked at (x, y) for a spot spectrum, and what the Phenom reads back: the scan mode must read
         Spot (waited for up to 3 s), then EDS_SETTLE_S more. L2 at the XL (2026-12-02): spot spectra on a crystal
@@ -1402,10 +1410,14 @@ class Run:
         except Exception:  # noqa: BLE001 - a readback for the record only
             sem = None
         beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
-                "size_px": seen.get("size_px"), "sem_mode": sem, "waited_s": round(time.time() - t0, 2)}
+                "size_px": seen.get("size_px"), "supported": seen.get("supported"), "sem_mode": sem,
+                "waited_s": round(time.time() - t0, 2)}
         beam["live_view"] = self._live_view()
-        if seen.get("outside"):
-            raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame")
+        fw, fh = (seen.get("size_px") or [1, 1])[:2]
+        if seen.get("outside") or abs(y) > 0.5 * fh / fw + 1e-9 or abs(x) > 0.5 + 1e-9:
+            raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame ({fw} x {fh}: |y| up to "
+                               f"{0.5 * fh / fw:.3f} of the width); keep spots inside it, or eds.spot_frame: "
+                               "\"image\"")
         if seen.get("scan_mode") != "Spot":
             raise RuntimeError(f"the beam is not parked: the scan mode reads {seen.get('scan_mode')} after "
                                f"{beam['waited_s']} s (asked: Spot at [{x}, {y}])")
@@ -1550,7 +1562,7 @@ class Run:
         try:
             if spots:
                 for n, (x, y) in enumerate(spots, 1):
-                    beam = self._park(x, y, acq["size_px"])
+                    beam = self._park(x, y, self._spot_frame(s, acq))
                     sp = self.eds_count(e["live_s"], e["repeats"])
                     beam["after"] = {"scan_mode": self.a.viewing_mode().get("scan_mode"), "live_view": self._live_view()}
                     if (beam.get("live_view") or {}).get("parked") is False or \
@@ -1573,7 +1585,7 @@ class Run:
                 out_spots.append({"spot": None, "at": "field", **o})
         finally:
             try:
-                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001 - put back at the end in any case (restore)
                 self.log(f"scan mode: {ex}")
         if res.get("array") is not None and spots:
@@ -1593,9 +1605,10 @@ class Run:
         e = self._eds_settings(s)
         g = s.get("eds_grid") or {}
         nx, ny = (int(v) for v in g.get("grid", [8, 8]))
-        w, h = acq["size_px"]
+        frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
+        w, h = frame
         aw, ah = g.get("area") or [1.0, h / w]
-        ah = min(float(ah), h / w)
+        ah = min(float(ah), h / w)                # the spots stay inside the scan frame (16:9 for the live one)
         xs = [(-aw / 2 + (i + 0.5) * aw / nx) for i in range(nx)]
         ys = [(-ah / 2 + (j + 0.5) * ah / ny) for j in range(ny)]
         kv = self.a.high_tension()["kv"]
@@ -1609,7 +1622,7 @@ class Run:
             for j, y in enumerate(ys):
                 order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)     # snake: shorter beam jumps
                 for i in order:
-                    beam = self._park(xs[i], y, acq["size_px"])
+                    beam = self._park(xs[i], y, self._spot_frame(s, acq))
                     if done == 0:
                         first_beam = beam
                     sp = self.eds_count(e["live_s"], e["repeats"])
@@ -1623,7 +1636,7 @@ class Run:
                     self.state(point=done, points=nx * ny)
         finally:
             try:
-                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
         # the elements: from the sum of all points (or those given), then each point fitted with them
@@ -1687,13 +1700,13 @@ class Run:
         spots = (s.get("eds") or {}).get("spots") or []
         try:
             if spots:
-                self._park(spots[0][0], spots[0][1], acq["size_px"])
+                self._park(spots[0][0], spots[0][1], self._spot_frame(s, acq))
             else:
                 self.a.eds_scan([0.0, 0.0], acq["size_px"])
             sp = self.eds_count(e["live_s"], e["repeats"])
         finally:
             try:
-                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
         sp["kv"] = sp.get("kv") or kv
@@ -1734,10 +1747,16 @@ class Run:
         self._eds_ready()
         self._eds_view()
         done = []
+        frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
+        half_h = 0.5 * frame[1] / frame[0]
         try:
             for n, q in enumerate(parts[:cap], 1):
                 x, y = q["dx_um"] / fw_um, q["dy_um"] / fw_um
-                beam = self._park(x, y, acq["size_px"])
+                if abs(y) > half_h:
+                    # outside the live scan frame (16:9): the beam cannot be parked there
+                    q["eds"] = {"skipped": f"outside the scan frame (|y| {abs(y):.3f} > {half_h:.3f})"}
+                    continue
+                beam = self._park(x, y, self._spot_frame(s, acq))
                 sp = self.eds_count(e["live_s"], e["repeats"])
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
@@ -1747,15 +1766,17 @@ class Run:
                 self.state(point=n, points=min(cap, len(parts)))
         finally:
             try:
-                self.a.eds_scan([0.0, 0.0], acq["size_px"])
+                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
         groups = {}
         for q in parts[:cap]:
-            if q.get("eds"):
+            if (q.get("eds") or {}).get("elements") is not None:
                 key = "+".join(q["eds"]["elements"][:3]) or "none"
                 groups[key] = groups.get(key, 0) + 1
-        return {"spectra": len(done), "of": len(parts), "by_main_elements": dict(sorted(groups.items(),
+        skipped = sum(1 for q in parts[:cap] if (q.get("eds") or {}).get("skipped"))
+        return {"spectra": len(done), "of": len(parts), "outside_frame": skipped,
+                "by_main_elements": dict(sorted(groups.items(),
                                                                                        key=lambda kv_: -kv_[1]))}
 
     def run_focus(self, name: str, s: dict) -> dict:

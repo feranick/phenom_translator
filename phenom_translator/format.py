@@ -190,9 +190,10 @@ BLOCKS = {
                     "use repeats)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
         "repeats": F("int", "spectra per point, summed (also a stability check)", default=1, lo=1, hi=100),
         "elements": F("elements", "elements to look for (default: identify from the spectrum)"),
-        "spots": F("pairs", "beam spots in the current field, fractions of the field width, +x right, +y down "
-                   "(default: one spectrum over the scanned field)"),
+        "spots": F("pairs", "spots: fractions of the field width, +x right, +y down (none: the field)"),
         "max_spots": F("int", "particles: spectra on at most this many", default=50, lo=1, hi=10000),
+        "spot_frame": F("enum", "spots' scan frame: live (16:9, |y| <= 0.28) or image", default="live",
+                        choices=("live", "image")),
     },
     "eds_grid": {
         "grid": F("pair_int", "points [nx, ny]", lo=2, hi=256),

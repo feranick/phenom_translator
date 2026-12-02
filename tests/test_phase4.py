@@ -137,7 +137,7 @@ def test_spot_spectra_see_the_material_under_each_spot():
     fake.set_state(hfw_m=100e-6)
     want = {}
     for x in np.linspace(-0.45, 0.45, 31):
-        for y in np.linspace(-0.45, 0.45, 31):
+        for y in np.linspace(-0.27, 0.27, 19):         # inside the live view's 16:9 frame
             m = _spot_material(x, y)
             if m not in want:
                 want[m] = [round(float(x), 4), round(float(y), 4)]
@@ -183,9 +183,11 @@ def test_particles_get_a_spectrum_each():
                                                                      "hfw_um": 100},
                            "eds": {"live_s": 1, "max_spots": 6}}})
     p = res["studies"]["pa"]
-    assert p["ok"] and p["eds"]["spectra"] == min(6, p["stats"]["count"])
-    for q in p["largest"][:p["eds"]["spectra"]]:
-        assert q["eds"]["elements"][0] in ("Fe", "Ni"), q["eds"]
+    assert p["ok"] and p["eds"]["spectra"] + p["eds"]["outside_frame"] == min(6, p["stats"]["count"])
+    assert p["eds"]["spectra"] >= 1
+    for q in p["largest"][:6]:
+        if not q["eds"].get("skipped"):
+            assert q["eds"]["elements"][0] in ("Fe", "Ni"), q["eds"]
     csv = (f / p["files"]["csv"]).read_text().splitlines()
     assert csv[0].endswith(",elements") and (" Ni" in csv[1] or "Fe" in csv[1] or "Ni" in csv[1])
 
@@ -290,8 +292,17 @@ def test_a_known_line_stronger_than_its_weight_is_not_another_element():
 def test_each_spot_records_the_beam_read_back():
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
     b = res["studies"]["pt"]["spectra"][0]["beam"]
-    assert b["scan_mode"] == "Spot" and b["center"] == [0.1, -0.2] and b["size_px"] == [512, 512]
+    # in the live view's frame (L2: the image's 1024 x 1024 one read back Spot, yet the beam scanned)
+    assert b["scan_mode"] == "Spot" and b["center"] == [0.1, -0.2] and b["size_px"] == [960, 540]
     assert b["waited_s"] >= runner.Run.EDS_SETTLE_S
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]],
+                                                               "spot_frame": "image"}}})
+    assert res["studies"]["pt"]["spectra"][0]["beam"]["size_px"] == [512, 512]
+
+
+def test_a_spot_outside_the_live_frame_is_refused_clearly():
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.0, 0.4]]}}})
+    assert "outside the scanned frame (960 x 540" in res["studies"]["pt"]["error"]
 
 
 def test_a_beam_that_does_not_park_is_refused():
