@@ -453,18 +453,6 @@ class FakeAdapter(Adapter):
         return {**self.s["spectrometer"], "acquiring": bool(self.s["spectrometer"].get("acquiring")) or
                 self.eds_acquiring()}
 
-    def live_view_structure(self):
-        from .adapter import structure
-        s = self.s
-        vm = s["viewing_mode"]
-        w, h = vm.get("size_px") or [960, 540]
-        w, h = min(w, 256), min(h, 256)
-        if vm.get("scan_mode") == "Spot":
-            img = np.full((h, w), 120.0) + np.random.default_rng().normal(0, 8, (h, w))
-        else:
-            img = sem_image(w, h, s["hfw_m"], s["stage"]["x_m"], s["stage"]["y_m"], s["wd_m"], s["wd_m"], 1)
-        return structure(img)
-
     def eds_acquiring(self):
         return time.monotonic() < getattr(self, "_eds_until", 0.0)
 

@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.16 | 4 | fix: EDS spots could hang the runner (the live-image check removed); the beam unparked after each spot; spots validated against the live frame |
 | 2026.12.02.15 | 4 | EDS spots in the live view's frame, as the Phenom UI's (L2: phnt's in the image's frame did not park the beam) |
 | 2026.12.02.14 | 4 | EDS spots: the live view's structure tells whether the beam is parked; a Yes read while Windows held the file is no longer a No |
 | 2026.12.02.13 | 4 | EDS spots: the beam's parking read back and required, 0.5 s settle (L2: spots alike on W and on carbon) |

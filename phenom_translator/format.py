@@ -421,7 +421,8 @@ def _cross_checks(kind, s, prof, errors, warnings):
         if kind == "calibration" and (s.get("calibration") or {}).get("target") != "eds_energy":
             warnings.append("eds block ignored: only calibration target eds_energy uses it")
         view = rng.get("live_view_px") or [960, 540]
-        a = (size[1] / size[0]) if acq.get("size_px") else view[1] / view[0]
+        # spots are set in the live view's frame (16:9) unless spot_frame is "image" (L2, 2026-12-02)
+        a = (size[1] / size[0]) if eds.get("spot_frame") == "image" and acq.get("size_px") else view[1] / view[0]
         for i, (x, y) in enumerate(spots):
             if abs(x) > 0.5 or abs(y) > 0.5 * a + 1e-9:
                 errors.append(f"eds.spots[{i}] = [{x}, {y}] is outside the field: |x| <= 0.5, |y| <= {0.5 * a:.3f} "

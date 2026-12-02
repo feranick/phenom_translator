@@ -1412,7 +1412,6 @@ class Run:
         beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
                 "size_px": seen.get("size_px"), "supported": seen.get("supported"), "sem_mode": sem,
                 "waited_s": round(time.time() - t0, 2)}
-        beam["live_view"] = self._live_view()
         fw, fh = (seen.get("size_px") or [1, 1])[:2]
         if seen.get("outside") or abs(y) > 0.5 * fh / fw + 1e-9 or abs(x) > 0.5 + 1e-9:
             raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame ({fw} x {fh}: |y| up to "
@@ -1423,17 +1422,14 @@ class Run:
                                f"{beam['waited_s']} s (asked: Spot at [{x}, {y}])")
         return beam
 
-    PARKED_MAX = 0.03       # the live view's structure under a parked beam (one point everywhere): at most this
-
-    def _live_view(self) -> dict | None:
-        """The live view's structure now, with a verdict: parked (near uniform) or scanning (the sample shows)."""
+    def _unpark(self, s: dict, acq: dict) -> dict:
+        """The scan back to Imaging right after a spot spectrum, not only at the end: a runner that dies with the
+        beam parked leaves the Phenom in 'analysis mode', its UI locked and every change refused ('SEM busy') until
+        the Phenom software is restarted (L2, 2026-12-02)."""
         try:
-            v = self.a.live_view_structure()
-        except Exception as e:  # noqa: BLE001 - a diagnostic: its failure must not stop the study
+            return {"scan_mode": self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq)).get("scan_mode")}
+        except Exception as e:  # noqa: BLE001 - tried again by the finally and by restore
             return {"error": f"{type(e).__name__}: {e}"}
-        st = v.get("structure")
-        v["parked"] = None if st is None else bool(st <= self.PARKED_MAX)
-        return v
 
     def _eds_view(self):
         """The live view as found, kept once (put back at the end: the scan mode, its centre and size)."""
@@ -1564,13 +1560,7 @@ class Run:
                 for n, (x, y) in enumerate(spots, 1):
                     beam = self._park(x, y, self._spot_frame(s, acq))
                     sp = self.eds_count(e["live_s"], e["repeats"])
-                    beam["after"] = {"scan_mode": self.a.viewing_mode().get("scan_mode"), "live_view": self._live_view()}
-                    if (beam.get("live_view") or {}).get("parked") is False or \
-                            (beam["after"].get("live_view") or {}).get("parked") is False:
-                        beam["warning"] = ("the live view still shows the sample (structure "
-                                           f"{(beam.get('live_view') or {}).get('structure')}): the beam may not "
-                                           "have been parked; this spectrum may be the field's")
-                        self.log(f"{name} spot {n}: {beam['warning']}")
+                    beam["after"] = self._unpark(s, acq)
                     tag = f"{name}_s{n:02d}"
                     o = self._spectrum_out(tag, sp, kv, e, f"{name} spot {n} [{x:+.3f}, {y:+.3f}] {kv:g} kV",
                                            {"spot": [x, y]})
@@ -1626,6 +1616,7 @@ class Run:
                     if done == 0:
                         first_beam = beam
                     sp = self.eds_count(e["live_s"], e["repeats"])
+                    self._unpark(s, acq)
                     cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
                     counts_map[j, i] = float(cube[(i, j)].sum())
                     total = dict(sp, counts=cube[(i, j)].copy()) if total is None else \
@@ -1758,6 +1749,7 @@ class Run:
                     continue
                 beam = self._park(x, y, self._spot_frame(s, acq))
                 sp = self.eds_count(e["live_s"], e["repeats"])
+                self._unpark(s, acq)
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
                 o.pop("_result")

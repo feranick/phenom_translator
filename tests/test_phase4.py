@@ -314,12 +314,6 @@ def test_a_beam_that_does_not_park_is_refused():
     assert not s["ok"] and "the beam is not parked: the scan mode reads Imaging" in s["error"]
 
 
-def test_the_live_view_says_whether_the_beam_is_parked():
-    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
-    b = res["studies"]["pt"]["spectra"][0]["beam"]
-    assert b["live_view"]["parked"] is True and b["after"]["scan_mode"] == "Spot" and "warning" not in b
-
-
 def test_a_yes_read_while_still_being_written_is_not_a_no(monkeypatch):
     # L2 at the XL: answer.json read empty for a moment (Windows) ended the request as 'answered No (None)'
     monkeypatch.setenv("PHNT_CONFIRM", "request")
@@ -341,3 +335,15 @@ def test_a_yes_read_while_still_being_written_is_not_a_no(monkeypatch):
     t.join(30)
     res = real(f / "results.json")
     assert calls["n"] > 3 and res["confirmations"][-1]["answer"] == "yes" and res["studies"]["pt"]["ok"]
+
+
+def test_spots_beyond_the_live_frame_are_refused_at_validation():
+    v = api.validate({"a": {**IMG, "kind": "eds_point", "eds": {"spots": [[0.0, 0.35]]}},
+                      "b": {**IMG, "kind": "eds_point", "eds": {"spots": [[0.0, 0.35]], "spot_frame": "image"}}})
+    assert not v["a"]["ok"] and any("|y| <= 0.281" in e for e in v["a"]["errors"]) and v["b"]["ok"]
+
+
+def test_the_beam_is_unparked_right_after_each_spot():
+    # L2 at the XL: a runner that died with the beam parked left the Phenom locked in 'analysis mode'
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2], [0.2, 0.1]]}}})
+    assert all(sp["beam"]["after"]["scan_mode"] == "Imaging" for sp in res["studies"]["pt"]["spectra"])
