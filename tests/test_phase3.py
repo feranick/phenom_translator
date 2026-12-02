@@ -367,7 +367,7 @@ def test_particles_with_shaded_sides_and_scan_bands():
         img[inside] = shade[inside] + rng.normal(0, 18, inside.sum())                    # rough surfaces
         truth.append(2 * r * px)
     img += rng.normal(0, 6, img.shape)
-    r = analysis.particles(img, px, min_diameter_um=10)
+    r = analysis.particles(img, px, threshold="low", min_diameter_um=10)
     got = sorted(p["diameter_um"] for p in r["particles"])
     assert len(got) == 5, got
     for g, t in zip(got, sorted(truth)):

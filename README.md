@@ -204,6 +204,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.7 | 4 | particles: Otsu by default, `threshold: "low"` for rough particles on banded backgrounds (tungsten at the XL) |
 | 2026.12.02.6 | 4 | K2-K4 passed; particles: bands removed, threshold halfway to Otsu's, holes filled (K5); drift spread fix; question in µm |
 | 2026.12.02.5 | 4 | **phase 4**: EDS spectra over the field or at spots, element maps from spot grids, EDS on particles, the energy calibration; phnt's own peak analysis (no quantification) |
 | 2026.12.02.4 | 3 | after K2: one autofocus after a switch for a field under 200 µm; drift measured on binned, low-passed frames |

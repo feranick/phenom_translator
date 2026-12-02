@@ -480,19 +480,24 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
               max_particles: int = 200) -> dict:
     """Bright particles of a BSD image (K5 at the XL, 2026-12-02: rough agglomerates on carbon, with bright scan
     bands across the background, came out as fragments). The image smoothed over about half the smallest particle;
-    each row's background level (its 10th percentile, a running median over ~30 rows) taken out, which removes the
-    bands; a threshold halfway between the background's level and Otsu's (a particle's shaded side sits between),
-    or a fraction of the range; small holes filled; connected regions. Sizes: the equivalent circle diameter, the
+    with "low", each row's background level (its 10th percentile, a running median over ~30 rows) taken out, which
+    removes the bands; a threshold: "auto" Otsu's (bright, clean particles: tungsten, which a lower one merged into chains and
+    joined to charging streaks), "low" halfway between the background's level and Otsu's (rough particles whose
+    shaded sides sit between), or a fraction of the range; small holes filled; connected regions. Sizes: the equivalent circle diameter, the
     major and minor axes (from the second moments). Positions: pixels from the image centre (x right, y down). The
     largest first."""
     a = gray(img)
     k = max(3, min(15, int(0.5 * min_diameter_um / pixel_um) | 1))
     s = smooth(a, k)
-    rp = np.percentile(s, 10, axis=1)
-    rpm = np.array([np.median(rp[max(0, i - 15):i + 16]) for i in range(len(rp))])
-    s = s - rpm[:, None] + float(np.median(rpm))
+    if threshold == "low":
+        # the scan's bands out (a grid's bars running across the field would go too: only with "low")
+        rp = np.percentile(s, 10, axis=1)
+        rpm = np.array([np.median(rp[max(0, i - 15):i + 16]) for i in range(len(rp))])
+        s = s - rpm[:, None] + float(np.median(rpm))
     lo, hi = float(s.min()), float(s.max())
     if threshold in (None, "auto"):
+        t = otsu(s)
+    elif threshold == "low":
         t_o = otsu(s)
         b = s[s <= t_o]
         level = float(np.median(b)) if b.size else lo

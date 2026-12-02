@@ -179,8 +179,8 @@ BLOCKS = {
         "elements": F("elements", "the elements present, for eds_energy"),
     },
     "particles": {
-        "threshold": F("number_or_preset", "BSD threshold (0–1 of the range) or auto", default="auto", lo=0.0,
-                       hi=1.0, choices=("auto",)),
+        "threshold": F("number_or_preset", "auto (Otsu's), low (halfway to the background: rough particles with "
+                       "shaded sides), or 0–1 of the range", default="auto", lo=0.0, hi=1.0, choices=("auto", "low")),
         "min_diameter_um": F("number", "smallest particle kept", unit="µm", default=1.0, lo=0.0, hi=100000.0),
         "max_particles": F("int", "at most this many (the largest first)", default=200, lo=1, hi=100000),
         "exclude_edge": F("bool", "drop particles cut by the image edge", default=True),
