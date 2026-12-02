@@ -1522,7 +1522,8 @@ class Run:
         out = {"elements": sorted({f["element"] for f in det}, key=lambda el: -max(
                    f["net"] for f in det if f["element"] == el)),
                "net_cps": {f"{f['element']} {f['family']}": f["cps"] for f in det},
-               "counts": r["counts"], "live_s": r["live_s"], "dead_time": r["dead_time"],
+               "counts": r["counts"], "live_s": r["live_s"], "real_s": round(float(sp.get("real_s") or 0.0), 3),
+               "dead_time": r["dead_time"],
                "unidentified_kev": [round(p["energy_ev"] / 1000, 3) for p in r["peaks"] if p.get("is") == "unidentified"],
                "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json"}}
         amb = {c["element"]: c["alternatives"] for c in r["elements"] if c.get("alternatives")}

@@ -377,3 +377,12 @@ def test_each_counting_method_gives_a_spectrum(method):
                                                                "method": method}}})
     sp = res["studies"]["pt"]["spectra"][0]
     assert res["studies"]["pt"]["ok"] and sp["method"] == method and sp["counts"] > 1000
+
+
+def test_spot_titles_and_times_read_right():
+    # L2 (2026-12-02): the plot titles showed '?' for the spot's brackets; the real time beside the live time
+    from phenom_translator import render
+    assert all(ch in render._FONT for ch in "l2_spots spot 2 [-0.339, -0.051] 15 kV")
+    res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
+    sp = res["studies"]["pt"]["spectra"][0]
+    assert sp["real_s"] >= sp["live_s"] > 0
