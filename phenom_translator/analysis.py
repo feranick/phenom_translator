@@ -260,15 +260,96 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
             # repeats from tile to tile would otherwise pass for shading
             if after < 0.7 * before:
                 tiles, flat_used = ft, True
+    # each tile's own brightness matched to its neighbours' where they overlap (2026-12-03: the 100-tile penny
+    # mosaic showed tile-sized bright and dark patches after the flat field)
+    gains = None
+    if len(tiles) >= 2:
+        gm = gain_match(tiles, pos, (h, w))
+        if gm:
+            gt = {k: np.asarray(v, dtype=float) * gm[k] for k, v in tiles.items()}
+            before, after = seam_mismatch(tiles, pos, (h, w)), seam_mismatch(gt, pos, (h, w))
+            if after < 0.9 * before:
+                tiles = gt
+                gains = [round(min(gm.values()), 3), round(max(gm.values()), 3)]
     if f > 1:
         small = {k: shrink(v, f) for k, v in tiles.items()}
         mosaic = blend(small, {k: (v[0] / f, v[1] / f) for k, v in pos.items()}, small[keys[0]].shape)
     else:
         mosaic = blend(tiles, pos, (h, w))
-    return {"mosaic_scale": f, "flat_field": flat_used, "rejected_pairs": sum(1 for p in pairs if p.get("rejected")), "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
+    return {"mosaic_scale": f, "flat_field": flat_used, "gains": gains, "tiles": tiles, "pos": pos,
+            "rejected_pairs": sum(1 for p in pairs if p.get("rejected")), "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
             "pairs": pairs, "mosaic": mosaic,
             "residual_px": round(max((r for r, p in zip(res, pairs) if p["measured"]), default=0.0), 3),
             "measured_pairs": sum(1 for p in pairs if p["measured"]), "all_pairs": len(pairs)}
+
+
+def gain_match(tiles: dict, pos: dict, tile_hw: tuple) -> dict:
+    """A brightness gain per tile that makes neighbouring tiles agree where they overlap: the log of each overlap's
+    mean ratio, solved by least squares for all tiles together (their geometric mean held at 1). {} when no two tiles
+    overlap enough."""
+    h, w = tile_hw
+    keys = sorted(tiles)
+    idx = {k: n for n, k in enumerate(keys)}
+    rows, rhs = [], []
+    for k in keys:
+        for nb in ((k[0] + 1, k[1]), (k[0], k[1] + 1)):
+            if nb not in tiles:
+                continue
+            dx, dy = int(round(pos[nb][0] - pos[k][0])), int(round(pos[nb][1] - pos[k][1]))
+            x0, x1 = max(0, dx), min(w, w + dx)
+            y0, y1 = max(0, dy), min(h, h + dy)
+            if x1 - x0 < 8 or y1 - y0 < 8:
+                continue
+            ma = float(gray(tiles[k])[y0:y1, x0:x1].mean())
+            mb = float(gray(tiles[nb])[y0 - dy:y1 - dy, x0 - dx:x1 - dx].mean())
+            if ma <= 1e-9 or mb <= 1e-9:
+                continue
+            r = np.zeros(len(keys))
+            r[idx[k]], r[idx[nb]] = 1.0, -1.0       # g_a - g_b = log(mb / ma): a * e^g_a matches b * e^g_b
+            rows.append(r)
+            rhs.append(math.log(mb / ma))
+    if not rows:
+        return {}
+    rows.append(np.full(len(keys), 1.0))
+    rhs.append(0.0)
+    g = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
+    return {k: float(math.exp(g[idx[k]])) for k in keys}
+
+
+def blend_to(tiles: dict, pos: dict, tile_hw: tuple, lo: float, hi: float, dtype=np.uint16,
+             rows: int = 1024) -> np.ndarray:
+    """The mosaic at the tiles' own resolution, as blend() makes it, scaled lo..hi to the range of dtype; built a
+    band of rows at a time, so that the memory needed is the output and one band (a 100-tile mosaic of 1024 px
+    tiles is about 9000 px square)."""
+    h, w = tile_hw
+    xs = [p[0] for p in pos.values()]
+    ys = [p[1] for p in pos.values()]
+    x0, y0 = math.floor(min(xs)), math.floor(min(ys))
+    W = int(math.ceil(max(xs) - x0)) + w
+    H = int(math.ceil(max(ys) - y0)) + h
+    top = float(np.iinfo(dtype).max)
+    ramp = np.outer(np.minimum(np.arange(h) + 1, np.arange(h)[::-1] + 1),
+                    np.minimum(np.arange(w) + 1, np.arange(w)[::-1] + 1)).astype(np.float32)
+    at = {k: (int(round(pos[k][0] - x0)), int(round(pos[k][1] - y0))) for k in tiles}
+    out = np.zeros((H, W), dtype)
+    span = max(hi - lo, 1e-9)
+    for s0 in range(0, H, rows):
+        s1 = min(H, s0 + rows)
+        acc = np.zeros((s1 - s0, W), np.float32)
+        ws = np.zeros((s1 - s0, W), np.float32)
+        for k, img in tiles.items():
+            x, y = at[k]
+            a0, a1 = max(y, s0), min(y + h, s1)
+            if a0 >= a1:
+                continue
+            g = np.asarray(img, dtype=np.float32)
+            g = g.mean(axis=-1) if g.ndim == 3 else g
+            r_ = ramp[a0 - y:a1 - y]
+            acc[a0 - s0:a1 - s0, x:x + w] += g[a0 - y:a1 - y] * r_
+            ws[a0 - s0:a1 - s0, x:x + w] += r_
+        band = acc / np.maximum(ws, 1e-9)
+        out[s0:s1] = np.clip((band - lo) / span * top, 0, top).astype(dtype)
+    return out
 
 
 def _crop_pair(a, b, sx, sy):

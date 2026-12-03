@@ -156,7 +156,7 @@ on this instrument; benchmarks with known answers come with each phase.
 `phnt-mcp` (stdio; `--http 8772` for HTTP). It answers the handshake at once and reads the instrument only when a
 tool asks. Tools: `study_format`, `validate_studies`, `instrument` (status, discover); from 2a `run_studies` (returns
 at once with the request id), `study_status` (the state; `awaiting_confirmation` with the question the person
-answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG), `panel_access` (a one-time link to the network panel and the certificate's
+answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG, and where it lies on the stage), `panel_access` (a one-time link to the network panel and the certificate's
 fingerprint, when the person asks); from phase 5 `holder_map` (the holder's socket codes and centres),
 `survey_format`, `validate_survey`, `start_survey` (the operator's one Yes for a whole survey), `survey_status`
 (per stub: studies, minutes against the estimate, time left) and `end_survey` (puts back what was found); inside a
@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.5 | 5 | Montages also at full resolution, tile brightness matched; a point picked on an image gone to (`move.image`, `at`); a montage in 3D (`_3d.html`, `_relief.png`) from brightness or the BSD's topography |
 | 2026.12.03.4 | 5 | The WD search picks the focus over the signal's trend (the BSD's signal rising toward short WD had drawn it there) |
 | 2026.12.03.3 | 5 | A stub's first arrival always searches the WD; the arrival check's sharpness bars raised (0.45 / 0.35) |
 | 2026.12.03.2 | 5 | From the second survey: contrast set again after a kV change and on arrival, a failed arrival's WD not kept, arrival focus from the overview field (sharpest kept), low-vacuum warning on particle spectra |

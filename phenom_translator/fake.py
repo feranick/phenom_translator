@@ -544,6 +544,11 @@ def sem_image(w, h, hfw_m, x0, y0, wd_m, focus_wd_m, frames, detector="All", hdr
     img[inside] = 0.92
     if detector == "Sed":
         img = 0.5 + 0.6 * (img - np.roll(img, 1, axis=1))
+    elif detector in ("NorthSouth", "EastWest"):
+        # opposite BSD segments' difference follows the slope; here the bright features stand up (height =
+        # brightness): NorthSouth (top minus bottom) +dz/dv, EastWest (right minus left) -dz/du (relief.py)
+        ax = 0 if detector == "NorthSouth" else 1
+        img = 0.5 + (1.0 if ax == 0 else -1.0) * np.gradient(img, axis=ax)
     sigma_px = abs(wd_m - focus_wd_m) * 0.03 / px            # defocus blur, as a fraction of the WD error
     if sigma_px > 0.3:
         fy = np.fft.fftfreq(h)[:, None]

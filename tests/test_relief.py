@@ -1,0 +1,148 @@
+"""2026.12.03.5 on the fake XL: a montage's full-resolution mosaic, its tiles' brightness matched, where an image
+lies on the stage (a point picked on it gone to), and a montage's 3D relief from brightness or from the BSD's
+NorthSouth and EastWest images."""
+import math
+import threading
+
+import numpy as np
+import pytest
+
+from phenom_translator import analysis, api, fake, images, relief, render, runner, store
+
+IMG = {"acquire": {"size_px": [256, 256], "frames": 2, "hfw_um": 200}}
+
+
+@pytest.fixture(autouse=True)
+def never(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    fake.set_state(sed={"present": True, "state": "Disabled"}, stage_error_m=1e-6)
+
+
+def _done(studies):
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    t.join(120)
+    return store.read_json(f / "results.json"), f
+
+
+def _bump(n=128):
+    y, x = np.mgrid[:n, :n]
+    return np.exp(-((x - 70) ** 2 + (y - 50) ** 2) / (2 * 12.0 ** 2)) + 0.4 * np.exp(-((x - 30) ** 2 + (y - 90) ** 2) / 200.0)
+
+
+def test_slopes_integrate_back_to_the_surface():
+    z = _bump()
+    gy, gx = np.gradient(z)
+    r = relief.integrate(gx, gy)
+    assert np.corrcoef(r.ravel(), z.ravel())[0, 1] > 0.99
+
+
+def test_the_difference_images_give_raised_features_raised():
+    z = _bump()
+    gy, gx = np.gradient(z)
+    ns, ew = 0.5 + gy, 0.5 - gx            # NorthSouth follows +dz/dv, EastWest -dz/du (relief.SIGN_*)
+    h = relief.from_slopes(ns, ew, n=128)
+    assert h[50, 70] > 0.9 and h[5, 5] < 0.3
+
+
+def test_the_fake_xls_difference_images_follow_its_relief():
+    args = (256, 256, 200e-6, 0.0, 0.0, 6e-3, 6e-3, 64)
+    a = fake.sem_image(*args, detector="All", seed=1)
+    ns = fake.sem_image(*args, detector="NorthSouth", seed=2)
+    ew = fake.sem_image(*args, detector="EastWest", seed=3)
+    zs, zb = relief.from_slopes(ns, ew, n=128), relief.from_brightness(a, n=128, r=2)
+    assert np.corrcoef(zs.ravel(), zb.ravel())[0, 1] > 0.5
+
+
+def test_tile_gains_are_matched_on_their_overlaps():
+    rng = np.random.default_rng(0)
+    big = 100 + 50 * rng.random((200, 300))
+    big = analysis.shrink(np.kron(big, np.ones((2, 2))), 1)
+    tiles = {(0, 0): big[:, :240], (1, 0): big[:, 160:400] * 1.3}
+    pos = {(0, 0): (0.0, 0.0), (1, 0): (160.0, 0.0)}
+    g = analysis.gain_match(tiles, pos, (400, 240))
+    assert g[(0, 0)] / g[(1, 0)] == pytest.approx(1.3, rel=0.01)
+    assert g[(0, 0)] * g[(1, 0)] == pytest.approx(1.0, rel=1e-6)
+
+
+def test_the_full_resolution_blend_is_the_blend_in_bands():
+    rng = np.random.default_rng(1)
+    tiles = {(i, j): rng.random((64, 80)) * 200 for i in range(3) for j in range(2)}
+    pos = {(i, j): (i * 68.0 + j, j * 54.0 - i) for i in range(3) for j in range(2)}
+    ref = analysis.blend(tiles, pos, (64, 80))
+    got = analysis.blend_to(tiles, pos, (64, 80), 0.0, 200.0, np.uint16, rows=17)
+    assert got.shape == ref.shape
+    assert np.abs(got / 65535.0 * 200.0 - ref).max() < 0.01
+
+
+def test_a_montage_gives_its_full_resolution_mosaic_geometry_and_3d_page(monkeypatch):
+    monkeypatch.setattr(runner, "MOSAIC_MAX_PX", 300)
+    home = dict(fake.state()["stage"])
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [3, 2], "overlap": 0.15}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert m["mosaic_px"][0] <= 300 and m["files"]["full_tiff"] == "mt_full.tiff"
+    fw, fh = m["full_res"]["px"]
+    assert fw > 600 and fh > 400
+    assert (f / "mt_full.tiff").stat().st_size > fw * fh            # 8-bit, uncompressed
+    g = m["geometry"]
+    assert g["extent_um"][0] == pytest.approx(fw * m["pixel_um"], rel=1e-3)
+    # the mosaic is centred on the start
+    cx, cy = images.point_mm(g, [0.5, 0.5])
+    assert math.dist((cx, cy), (home["x_m"] * 1e3, home["y_m"] * 1e3)) < 0.004
+    rel = m["relief"]
+    assert rel["source"] == "brightness" and (f / "mt_relief.png").exists()
+    html = (f / "mt_3d.html").read_text(encoding="utf-8")
+    assert "<canvas" in html and "webgl" in html and 'src="http' not in html and "data:image/png;base64," in html
+    side = store.read_json(f / "mt.json")
+    assert side["montage"]["geometry"] == g
+    # the geometry for a chat: the same for the mosaic's relief picture
+    assert "fractions" in api.image_where(f.name, "mt_relief")
+
+
+def test_no_relief_and_no_full_resolution_when_asked(monkeypatch):
+    monkeypatch.setattr(runner, "MOSAIC_MAX_PX", 300)
+    res, f = _done({"mt": {**IMG, "kind": "montage",
+                           "montage": {"tiles": [2, 2], "relief": "none", "full_res": False}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert "relief" not in m and "full_tiff" not in m["files"] and not (f / "mt_3d.html").exists()
+
+
+def test_a_topography_montage_takes_the_difference_images():
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "relief": "topography"}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert m["relief"]["source"] == "topography"
+    assert (f / "mt_t01_01_northsouth.tiff").exists() and (f / "mt_t02_02_eastwest.tiff").exists()
+    assert "relative" in m["relief"]["note"]
+
+
+def test_a_point_picked_on_an_image_is_gone_to():
+    home = dict(fake.state()["stage"])
+    res, f = _done({"im": {**IMG, "kind": "image"}})
+    g = res["studies"]["im"]["geometry"]
+    assert g["extent_um"] == pytest.approx([200.0, 200.0], rel=1e-3)
+    res2, f2 = _done({"go": {"kind": "move", "move": {"image": f"{f.name}/im", "at": [0.75, 0.25]}}})
+    mv = res2["studies"]["go"]
+    assert mv["ok"], mv
+    # a quarter of the field right of the centre and a quarter up (image y down is stage -y)
+    assert mv["target_um"] == pytest.approx([50.0 + (g["top_left_mm"][0] + 0.1 - home["x_m"] * 1e3) * 1e3,
+                                             50.0 + (g["top_left_mm"][1] - 0.1 - home["y_m"] * 1e3) * 1e3], abs=0.5)
+    assert mv["from_image"]["at"] == [0.75, 0.25]
+
+
+def test_a_picked_point_is_checked_before_the_request():
+    res, f = _done({"im": {**IMG, "kind": "image"}})
+    ok = api.validate({"go": {"kind": "move", "move": {"image": f"{f.name}/im", "at": [0.5, 0.5]}}})
+    assert ok["go"]["ok"], ok
+    bad = api.validate({"go": {"kind": "move", "move": {"image": f"{f.name}/nothing", "at": [0.5, 0.5]}}})
+    assert not bad["go"]["ok"] and "no image 'nothing'" in " ".join(bad["go"]["errors"])
+    half = api.validate({"go": {"kind": "move", "move": {"image": f"{f.name}/im"}}})
+    assert not half["go"]["ok"] and "go together" in " ".join(half["go"]["errors"])
+    out = api.validate({"go": {"kind": "move", "move": {"image": f"{f.name}/im", "at": [1.5, 0.5]}}})
+    assert not out["go"]["ok"]
+    assert "top-left" in api.image_where(f.name, "im")

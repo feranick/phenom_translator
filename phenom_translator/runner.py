@@ -250,6 +250,10 @@ def trend_peak(wds, scores, deg: int = 2) -> tuple[int, float]:
     return int(i), float(r[i])
 
 
+MOSAIC_MAX_PX = 4096    # the montage's single image (<name>.tiff/.png) at most this on its longer side
+FULL_MAX_PX = 16000     # a full-resolution mosaic larger than this (on its longer side) is not made: 16-bit, 512 MB
+
+
 def montage_offset(i: int, j: int, nx: int, ny: int, step_x: float, step_y: float) -> tuple[float, float]:
     """Tile (i, j)'s centre as a stage offset (µm) from the montage's centre: i left to right, j top to bottom
     (stage +y is up in the image)."""
@@ -444,6 +448,8 @@ class Run:
         elif k == "move":
             m = s.get("move") or {}
             what = ("the stage back to the start" if m.get("to_home") else
+                    f"the stage to the point ({m['at'][0]:.3f}, {m['at'][1]:.3f}) of image {m['image']}"
+                    if m.get("image") else
                     f"the stage to ({m.get('x_um', 0)}, {m.get('y_um', 0)}) µm from the start"
                     + (", which becomes the new start" if m.get("stay") else ""))
         elif k == "focus":
@@ -453,6 +459,8 @@ class Run:
             nx, ny, ext = plan.montage_grid(s, self.prof)
             what = (f"a montage of {nx} x {ny} tiles over {ext[0] / 1000:.2f} x {ext[1] / 1000:.2f} mm centred on the "
                     "start, stitched")
+            if (s.get("montage") or {}).get("relief") == "topography":
+                what += ", each tile also with the BSD's NorthSouth and EastWest images (for its 3D relief)"
             if "focus" in s and focus:
                 what += f", {focus}" + (f" every {f['every_n']} tiles" if f.get("every_n") else " at the first tile")
         elif k == "series":
@@ -1349,8 +1357,11 @@ class Run:
         if not pts:
             focus = self.focus(f, s) if f else None
             res, dt = self._acquire(acq)
-            files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt, "focus": focus})
-            out = {"ok": True, "kind": "image", "files": files, "setup": set_, "seconds": dt, "meta": res.get("meta")}
+            geo = self._image_geometry(res, acq)
+            files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt, "focus": focus,
+                                           **({"geometry": geo} if geo else {})})
+            out = {"ok": True, "kind": "image", "files": files, "setup": set_, "seconds": dt, "meta": res.get("meta"),
+                   **({"geometry": geo} if geo else {})}
             if focus:
                 out["focus"] = focus
             return out
@@ -1362,7 +1373,9 @@ class Run:
             focus = self.focus(f, s) if f and (i == 0 or (every and i % every == 0)) else None
             res, dt = self._acquire(acq)
             pn = f"{name}_p{i + 1:02d}"
-            files = self._save(pn, res, {"setup": set_, "acquire": acq, "seconds": dt, "point": pos, "focus": focus})
+            geo = self._image_geometry(res, acq)
+            files = self._save(pn, res, {"setup": set_, "acquire": acq, "seconds": dt, "point": pos, "focus": focus,
+                                         **({"geometry": geo} if geo else {})})
             shots.append({"point": i + 1, **pos, "files": files, "seconds": dt,
                           **({"focus": focus} if focus else {})})
             self.state(point=i + 1, points=len(pts))
@@ -1387,9 +1400,19 @@ class Run:
         self.need_device("Sem")              # moves are made under the SEM (the NavCam's stage reading is not the
         m = s.get("move") or {}             # sample's position)
         x, y = (0.0, 0.0) if m.get("to_home") else (float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0)))
+        picked = None
+        if m.get("image"):
+            # a point picked on an image: its stage position from the image's geometry, as an offset from home
+            from . import images
+            req, img = str(m["image"]).split("/", 1)
+            g = images.geometry(req, img)
+            X, Y = images.point_mm(g, m["at"])
+            x, y = round((X * 1e-3 - self.home[0]) * 1e6, 2), round((Y * 1e-3 - self.home[1]) * 1e6, 2)
+            picked = {"image": m["image"], "at": list(m["at"]), "stage_mm": [round(X, 4), round(Y, 4)]}
         t0 = time.time()
         pos = self.goto(x, y)
-        out = {"ok": True, "kind": "move", **pos, "seconds": round(time.time() - t0, 2)}
+        out = {"ok": True, "kind": "move", **pos, "seconds": round(time.time() - t0, 2),
+               **({"from_image": picked} if picked else {})}
         if m.get("stay") and not m.get("to_home"):
             st = self.a.stage()
             self.home = [st["x_m"], st["y_m"]]
@@ -1419,6 +1442,24 @@ class Run:
     COARSE_WD_UM = 200.0
     PREPARED = ("image", "montage", "series", "calibration", "particles", "eds_point", "eds_grid")
 
+    def _image_geometry(self, res: dict, acq: dict) -> dict | None:
+        """Where an image lies on the stage (images.py): its centre from the image's own stage reading (or the
+        stage's), its field from the pixel size."""
+        try:
+            meta = res.get("meta") or {}
+            st = meta.get("stage_m")
+            if not st:
+                s_ = self.a.stage()
+                st = [s_["x_m"], s_["y_m"]]
+            w, h = acq["size_px"]
+            pm = (meta.get("pixel_m") or [None])[0]
+            fw = pm * 1e6 * w if pm else self._field_um(acq)[0]
+            fh = fw * h / w
+            return {"top_left_mm": [round(st[0] * 1e3 - fw / 2000.0, 5), round(st[1] * 1e3 + fh / 2000.0, 5)],
+                    "extent_um": [round(fw, 3), round(fh, 3)]}
+        except Exception:  # noqa: BLE001 - the image is the result; its geometry is a convenience
+            return None
+
     def _field_um(self, acq: dict) -> tuple[float, float]:
         fw = self.a.hfw()["hfw_m"] * 1e6
         w, h = acq["size_px"]
@@ -1437,6 +1478,8 @@ class Run:
         f = s.get("focus") if "focus" in s else None
         every = int((f or {}).get("every_n", 0))
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
+        relief_src = m.get("relief", "brightness")
+        topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
         tiles, at, shots = {}, {}, []
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
         spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0}     # where a tile's time goes (K1: the
@@ -1454,6 +1497,16 @@ class Run:
                                          "focus": focus})
             if res.get("array") is not None:
                 tiles[(i, j)] = analysis.gray(res["array"])
+            if topo is not None:
+                # the BSD's two difference images of the same field (its slopes), for the 3D relief
+                for det, got in topo.items():
+                    r2, _ = self._acquire({**acq, "detector": det})
+                    try:
+                        self.a.save(r2, self.folder / f"{tn}_{det.lower()}.tiff")
+                    except Exception as e:  # noqa: BLE001 - kept in memory for the relief
+                        self.log(f"{tn} {det}: TIFF not saved ({type(e).__name__}: {e})")
+                    if r2.get("array") is not None:
+                        got[(i, j)] = analysis.gray(r2["array"])
             t.append(time.time())
             secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent)}
             for k in spent:
@@ -1474,10 +1527,11 @@ class Run:
         t0 = time.time()
         # a measured overlap may differ from the stage's read-back by at most 10 µm (the stage's own error: a few µm)
         # and an overlap is judged false only beyond 3 µm (or 3 px) from what the others and the stage give
-        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=4096, max_shift_px=10.0 / px,
+        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=MOSAIC_MAX_PX, max_shift_px=10.0 / px,
                              tolerance_px=max(3.0, 3.0 / px))
         mosaic = st.pop("mosaic")
         scale = st.pop("mosaic_scale")
+        used, pos = st.pop("tiles"), st.pop("pos")
         ref = next(iter(tiles.values()))
         lo, hi = float(min(t.min() for t in tiles.values())), float(max(t.max() for t in tiles.values()))
         m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if ref.max() <= 255 else \
@@ -1508,17 +1562,85 @@ class Run:
                     "and more frames before choosing regions (2026-12-03, the paper at 5.3 kV)")
         except Exception as e:  # noqa: BLE001 - the mosaic is the result
             out.setdefault("warnings", []).append(f"no contact sheet: {type(e).__name__}: {e}")
+        files = {"tiff": f"{name}.tiff", "png": f"{name}.png", "json": f"{name}.json"}
+        # where the mosaic lies on the stage: its top-left corner from tile (0, 0)'s centre (read back) and the fitted
+        # positions; a point on any copy of it is gone to by its fractions (images.py)
+        xs, ys = [p_[0] for p_ in pos.values()], [p_[1] for p_ in pos.values()]
+        x0, y0 = math.floor(min(xs)), math.floor(min(ys))
+        full_wh = [int(math.ceil(max(xs) - x0)) + w, int(math.ceil(max(ys) - y0)) + h]
+        a0 = at[(0, 0)]
+        tl_um = (a0[0] + (x0 - w / 2) * px, a0[1] - (y0 - h / 2) * px)
+        geo = {"top_left_mm": [round(self.home[0] * 1e3 + tl_um[0] / 1000.0, 5),
+                               round(self.home[1] * 1e3 + tl_um[1] / 1000.0, 5)],
+               "extent_um": [round(full_wh[0] * px, 3), round(full_wh[1] * px, 3)]}
+        out["geometry"] = geo
+        # the mosaic at the tiles' own resolution, beside the one capped at 4096 px (2026-12-03: the 100-tile penny
+        # mosaic was 9000 px across at full resolution, its single image 3006 px)
+        if scale > 1 and m.get("full_res", True):
+            if max(full_wh) <= FULL_MAX_PX:
+                try:
+                    t1 = time.time()
+                    full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type)
+                    render.tiff(self.folder / f"{name}_full.tiff", full)
+                    files["full_tiff"] = f"{name}_full.tiff"
+                    out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.time() - t1, 1)}
+                    del full
+                except MemoryError:
+                    out.setdefault("warnings", []).append("no full-resolution mosaic: not enough memory (the tiles "
+                                                          "are saved)")
+            else:
+                out.setdefault("warnings", []).append(
+                    f"no full-resolution mosaic: {full_wh[0]} x {full_wh[1]} px is over {FULL_MAX_PX} px (the tiles "
+                    "are saved)")
+        if relief_src != "none":
+            try:
+                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src)
+                files.update(rel.pop("files"))
+                out["relief"] = rel
+            except Exception as e:  # noqa: BLE001 - the mosaic is the result
+                out.setdefault("warnings", []).append(f"no 3D relief: {type(e).__name__}: {e}")
         side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
                                            "mosaic_pixel_um": round(px * scale, 5)}, "tiles": shots}
         store.write_json(self.folder / f"{name}.json", side)
-        out.update(files={"tiff": f"{name}.tiff", "png": f"{name}.png", "json": f"{name}.json"},
+        out.update(files=files,
                    mosaic_px=list(m8.shape[::-1]), mosaic_pixel_um=round(px * scale, 5),
                    stitch={"measured_pairs": st["measured_pairs"], "all_pairs": st["all_pairs"],
                            "rejected_pairs": st["rejected_pairs"], "residual_px": st["residual_px"],
-                           "flat_field": st["flat_field"],
+                           "flat_field": st["flat_field"], "tile_gains": st.get("gains"),
                            "seconds": round(time.time() - t0, 1)},
                    points=shots)
         return out
+
+    def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source) -> dict:
+        """The montage's 3D relief: heights from its brightness, or from the BSD's NorthSouth and EastWest mosaics
+        (placed where the tiles were stitched); <name>_relief.png (the mosaic lit by its heights, to look at) and
+        <name>_3d.html (to turn in a browser; nothing loaded from the network)."""
+        from . import analysis, relief, render
+        t0 = time.time()
+        h, w = tile_hw
+        if source == "topography":
+            if not topo or any(len(v) != len(pos) for v in topo.values()):
+                raise RuntimeError("the NorthSouth or EastWest images of some tiles were not readable")
+            xs = [p_[0] for p_ in pos.values()]
+            ys = [p_[1] for p_ in pos.values()]
+            f = max(1, math.ceil(max(max(xs) - min(xs) + w, max(ys) - min(ys) + h) / 1024))
+            sp = {k: (v[0] / f, v[1] / f) for k, v in pos.items()}
+            mos = {}
+            for det, got in topo.items():
+                small = {k: analysis.shrink(v, f) for k, v in got.items()}
+                mos[det] = analysis.blend(small, sp, next(iter(small.values())).shape)
+            z = relief.from_slopes(mos["NorthSouth"], mos["EastWest"], n=relief.SHADE_GRID)
+        else:
+            z = relief.from_brightness(m8, n=relief.SHADE_GRID)
+        pv = relief.shaded(m8, z, extent_um)
+        render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
+        html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source)
+        (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
+        return {"source": source, "files": {"relief_png": f"{name}_relief.png", "html": f"{name}_3d.html"},
+                "html_mb": round(len(html) / 1e6, 2), "seconds": round(time.time() - t0, 1),
+                "note": ("heights from the NorthSouth and EastWest images, relative (not calibrated)"
+                         if source == "topography" else
+                         "heights from the brightness: a shaded-relief picture, not a measurement")}
 
     def _wait_until(self, t_end: float):
         """Waits (checking STOP) until t_end; a long wait lets go of exclusive access so the UI is usable."""

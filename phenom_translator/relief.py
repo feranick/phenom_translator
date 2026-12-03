@@ -1,0 +1,255 @@
+"""relief.py — a montage in 3D: a height map, a shaded-relief picture, and a page that turns it in a browser.
+
+The heights come from one of
+  brightness   the mosaic's brightness, smoothed: a picture, not a measurement (backscatter brightness mixes the
+               composition and the crust with the slope)
+  topography   the BSD's NorthSouth and EastWest difference images, which follow the surface's slope, integrated
+               over the whole mosaic (Frankot–Chellappa): relative heights, the scale is not calibrated
+
+  from_brightness(mosaic)       heights 0–1 on a grid of at most GRID points a side
+  from_slopes(ns, ew)           the same from the two difference mosaics
+  shaded(texture, z)            the mosaic lit from the north-west by its heights (a PNG to look at)
+  page(texture, z, ...)         one HTML file, with no other files and nothing loaded from the network (the
+                                instrument PC may be offline): drag to turn, wheel to zoom, sliders for the height
+                                and the light
+
+numpy and the standard library only, as render.py.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import math
+
+import numpy as np
+
+from . import render
+
+GRID = 256            # height points a side in the page (256 x 256: 16-bit indices, WebGL 1 everywhere)
+SHADE_GRID = 512      # for the shaded PNG
+# the difference images' signs: NorthSouth is the top two BSD segments minus the bottom two, EastWest the right two
+# minus the left two (PyPhenom's DetectorMode). A face tilted towards the top of the image sends more electrons up:
+# NorthSouth follows +dz/dv (v down the image) and EastWest -dz/du. To be checked on the XL on a raised feature (the
+# penny's digits): if the relief comes out sunk, or as a saddle, these are the signs to change
+SIGN_NS = 1.0
+SIGN_EW = -1.0
+
+
+def _gray(a) -> np.ndarray:
+    a = np.asarray(a, dtype=float)
+    return a.mean(axis=-1) if a.ndim == 3 else a
+
+
+def _fit(a, n: int) -> np.ndarray:
+    """At most n points on the longer side (block means)."""
+    return np.asarray(render.preview(_gray(a), n), dtype=float)
+
+
+def smooth(a, r: int) -> np.ndarray:
+    """A box filter of half-width r, twice (close to a Gaussian), edges by reflection."""
+    a = np.asarray(a, dtype=float)
+    if r < 1:
+        return a.copy()
+    for _ in range(2):
+        for ax in (0, 1):
+            p = np.pad(a, [(r + 1, r) if i == ax else (0, 0) for i in range(2)], mode="reflect")
+            c = np.cumsum(p, axis=ax)
+            hi = np.take(c, np.arange(2 * r + 1, p.shape[ax]), axis=ax)
+            lo = np.take(c, np.arange(0, p.shape[ax] - 2 * r - 1), axis=ax)
+            a = (hi - lo) / (2 * r + 1)
+    return a
+
+
+def _unit(z) -> np.ndarray:
+    lo, hi = np.percentile(z, 0.5), np.percentile(z, 99.5)
+    return np.clip((z - lo) / max(hi - lo, 1e-12), 0.0, 1.0)
+
+
+def from_brightness(mosaic, n: int = GRID, r: int = 1) -> np.ndarray:
+    return _unit(smooth(_fit(mosaic, n), r))
+
+
+def integrate(gx, gy) -> np.ndarray:
+    """The surface whose slopes are gx = dz/du (along the rows) and gy = dz/dv (down the columns), least squares in
+    Fourier space (Frankot–Chellappa), the slopes mirrored first so that the edges do not wrap round."""
+    gx, gy = np.asarray(gx, float), np.asarray(gy, float)
+    h, w = gx.shape
+    GX = np.block([[gx, -gx[:, ::-1]], [gx[::-1, :], -gx[::-1, ::-1]]])
+    GY = np.block([[gy, gy[:, ::-1]], [-gy[::-1, :], -gy[::-1, ::-1]]])
+    H, W = GX.shape
+    wx = 2 * np.pi * np.fft.fftfreq(W)[None, :]
+    wy = 2 * np.pi * np.fft.fftfreq(H)[:, None]
+    d = wx ** 2 + wy ** 2
+    d[0, 0] = 1.0
+    Z = (-1j * wx * np.fft.fft2(GX) - 1j * wy * np.fft.fft2(GY)) / d
+    Z[0, 0] = 0.0
+    return np.real(np.fft.ifft2(Z))[:h, :w]
+
+
+def from_slopes(ns, ew, n: int = GRID) -> np.ndarray:
+    """Heights 0–1 from the NorthSouth and EastWest mosaics (same size): each made zero-mean and brought to a common
+    scale (the Phenom sets each one's contrast itself), then integrated."""
+    a, b = _fit(ns, n), _fit(ew, n)
+    s = max(float(np.std(a)), float(np.std(b)), 1e-12)
+    gy = SIGN_NS * (a - np.median(a)) / s
+    gx = SIGN_EW * (b - np.median(b)) / s
+    return _unit(integrate(gx, gy))
+
+
+def _resample(z, shape) -> np.ndarray:
+    """Bilinear, to shape (rows, cols)."""
+    h, w = z.shape
+    yi = np.linspace(0, h - 1, shape[0])
+    xi = np.linspace(0, w - 1, shape[1])
+    t = np.array([np.interp(xi, np.arange(w), row) for row in z])
+    return np.array([np.interp(yi, np.arange(h), col) for col in t.T]).T
+
+
+def hillshade(z, extent_um, exaggeration: float = 0.08, az_deg: float = 315.0, alt_deg: float = 40.0) -> np.ndarray:
+    """Lambert shading 0–1 of heights z (0–1) spread over extent_um, z's full range standing exaggeration x the
+    width; the light from az_deg (clockwise from the top of the image) at alt_deg above the surface."""
+    h, w = z.shape
+    du, dv = extent_um[0] / max(w - 1, 1), extent_um[1] / max(h - 1, 1)
+    zz = z * exaggeration * extent_um[0]
+    gv, gu = np.gradient(zz, dv, du)
+    az, alt = math.radians(az_deg), math.radians(alt_deg)
+    lx, ly, lz = math.sin(az) * math.cos(alt), -math.cos(az) * math.cos(alt), math.sin(alt)    # ly: v points down
+    nrm = np.sqrt(gu ** 2 + gv ** 2 + 1.0)
+    return np.clip((-gu * lx - gv * ly + lz) / nrm, 0.0, 1.0)
+
+
+def shaded(texture, z, extent_um, max_px: int = 1536) -> np.ndarray:
+    """The mosaic (8-bit grey) multiplied by its relief's shading: a picture of the 3D view from above."""
+    t = render.to_u8(render.preview(_gray(texture), max_px)).astype(float)
+    # gentle: the heights' small bumps (noise, for brightness heights) are not to emboss the picture
+    sh = _resample(hillshade(smooth(z, 2), extent_um, exaggeration=0.03), t.shape)
+    sh = sh / max(float(np.median(sh)), 1e-6)
+    return np.clip(t * (0.45 + 0.55 * sh), 0, 255).astype(np.uint8)
+
+
+def page(texture, z, extent_um, title: str, source: str, note: str = "") -> str:
+    """The viewer: one HTML page, the mosaic and the heights inside it."""
+    t = render.to_u8(render.preview(_gray(texture), 1536))
+    png = base64.b64encode(render.png_bytes(t)).decode("ascii")
+    zg = _fit(z, GRID) if max(z.shape) > GRID else np.asarray(z, float)
+    zh, zw = zg.shape
+    hb = base64.b64encode(np.clip(np.round(_unit(zg) * 255), 0, 255).astype(np.uint8).tobytes()).decode("ascii")
+    cfg = {"w_mm": extent_um[0] / 1000.0, "h_mm": extent_um[1] / 1000.0, "zw": zw, "zh": zh, "source": source,
+           "dark_high": False}
+    what = ("Height from the BSD's NorthSouth and EastWest images (relative, not calibrated)."
+            if source == "topography" else
+            "Height from the image's brightness, smoothed: a shaded-relief picture, not a measurement.")
+    esc = (lambda s_: s_.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    return (_PAGE.replace("__TITLE__", esc(title)).replace("__WHAT__", esc(what + (" " + note if note else "")))
+            .replace("__SIZE__", f"{extent_um[0] / 1000:.2f} x {extent_um[1] / 1000:.2f} mm")
+            .replace("__CFG__", json.dumps(cfg)).replace("__TEX__", png).replace("__H__", hb))
+
+
+_PAGE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ in 3D</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#0e0f11;color:#e9e6e1;font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:14px 18px 6px}h1{font-size:22px;margin:0 0 4px}p{margin:0;color:#a29d96;max-width:80ch}
+main{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:16px;padding:10px 18px 18px}
+#st{position:relative;background:#0b0c0e;border-radius:8px;height:min(80vh,860px);min-height:340px;overflow:hidden}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+.tag{position:absolute;left:10px;bottom:8px;color:#8d8880;font-size:13px;pointer-events:none}
+aside{display:flex;flex-direction:column;gap:12px}
+label{display:flex;justify-content:space-between;color:#a29d96;font-size:14px}output{color:#e9e6e1}
+input[type=range]{width:100%;accent-color:#c8794a;height:32px;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+button{flex:1 1 auto;min-height:38px;font:600 14px system-ui,sans-serif;border:1px solid #2a2b2f;background:#16171a;
+color:#e9e6e1;border-radius:6px;cursor:pointer}button[aria-pressed=true]{background:#c8794a;border-color:#c8794a}
+@media(max-width:720px){main{grid-template-columns:1fr}#st{height:60vh}}
+</style></head><body>
+<header><h1>__TITLE__</h1><p>__SIZE__. __WHAT__ Drag to turn, wheel or pinch to zoom, right-drag or shift-drag to pan.</p></header>
+<main><div id="st"><canvas id="c"></canvas><div class="tag" id="tag"></div></div>
+<aside>
+<label>Height <output id="exo"></output></label><input type="range" id="ex" min="0" max="100" value="30">
+<label>Smoothing <output id="smo"></output></label><input type="range" id="sm" min="0" max="6" value="1">
+<div class="row"><button id="up" aria-pressed="false">Dark is high</button></div>
+<div class="row"><button data-c="0" aria-pressed="true">SEM</button><button data-c="1" aria-pressed="false">Copper</button><button data-c="2" aria-pressed="false">Height</button></div>
+<label>Light from <output id="azo"></output></label><input type="range" id="az" min="0" max="359" value="315">
+<label>Light height <output id="elo"></output></label><input type="range" id="el" min="5" max="90" value="40">
+<div class="row"><button id="vo">Oblique</button><button id="vt">Top</button><button id="vl">Low</button><button id="sp" aria-pressed="false">Spin</button></div>
+</aside></main>
+<script>
+{
+const C=__CFG__, TEX="data:image/png;base64,__TEX__", HB="__H__";
+const $=i=>document.getElementById(i), cv=$('c'), tag=$('tag');
+const gl=cv.getContext('webgl',{antialias:true});
+if(!gl){tag.textContent='This browser has no WebGL.';throw 0}
+const raw=Uint8Array.from(atob(HB),c=>c.charCodeAt(0)), N=C.zw, M=C.zh, NV=N*M;
+const pos=new Float32Array(NV*3), nrm=new Float32Array(NV*3), uv=new Float32Array(NV*2), hv=new Float32Array(NV);
+for(let j=0;j<M;j++)for(let i=0;i<N;i++){const k=j*N+i;pos[k*3]=(i/(N-1)-.5)*C.w_mm;pos[k*3+2]=(j/(M-1)-.5)*C.h_mm;uv[k*2]=i/(N-1);uv[k*2+1]=j/(M-1)}
+const idx=new Uint16Array((N-1)*(M-1)*6);let q=0;
+for(let j=0;j<M-1;j++)for(let i=0;i<N-1;i++){const a=j*N+i,b=a+1,c=a+N,d=c+1;idx.set([a,c,b,b,c,d],q);q+=6}
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o}
+const pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec3 n;attribute vec2 u;attribute float h;uniform mat4 m;varying vec3 vn;varying vec2 vu;varying float vh;
+void main(){vn=n;vu=u;vh=h;gl_Position=m*vec4(p,1.0);}`));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 vn;varying vec2 vu;varying float vh;uniform sampler2D t;uniform vec3 L;uniform int mode;
+vec3 ramp(float x){vec3 a=vec3(.07,.05,.2),b=vec3(.35,.1,.45),c=vec3(.8,.25,.3),d=vec3(.98,.6,.2),e=vec3(.99,.95,.6);
+x=clamp(x,0.,1.)*4.;if(x<1.)return mix(a,b,x);if(x<2.)return mix(b,c,x-1.);if(x<3.)return mix(c,d,x-2.);return mix(d,e,x-3.);}
+void main(){float g=texture2D(t,vu).r;vec3 base=mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g));
+float l=.35+.8*max(dot(normalize(vn),normalize(L)),0.);gl_FragColor=vec4(base*l,1.0);}`));
+gl.linkProgram(pr);gl.useProgram(pr);
+function buf(data,name,size){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
+const l=gl.getAttribLocation(pr,name);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,size,gl.FLOAT,false,0,0);return b}
+const bp=buf(pos,'p',3),bn=buf(nrm,'n',3);buf(uv,'u',2);const bh=buf(hv,'h',1);
+const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([128,128,128,255]));
+for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+const im=new Image();im.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)};im.src=TEX;
+const U={m:gl.getUniformLocation(pr,'m'),L:gl.getUniformLocation(pr,'L'),mode:gl.getUniformLocation(pr,'mode')};
+gl.enable(gl.DEPTH_TEST);
+let dark=C.dark_high,mode=0;
+function blur(a,r){if(r<1)return Float32Array.from(a);let x=Float32Array.from(a),y=new Float32Array(NV);
+for(let p=0;p<2;p++){for(let j=0;j<M;j++)for(let i=0;i<N;i++){let s=0,c=0;for(let d=-r;d<=r;d++){const ii=i+d;if(ii>=0&&ii<N){s+=x[j*N+ii];c++}}y[j*N+i]=s/c}
+for(let j=0;j<M;j++)for(let i=0;i<N;i++){let s=0,c=0;for(let d=-r;d<=r;d++){const jj=j+d;if(jj>=0&&jj<M){s+=y[jj*N+i];c++}}x[j*N+i]=s/c}}return x}
+function build(){const ex=+$('ex').value/100,r=+$('sm').value;$('exo').textContent=(ex*100).toFixed(0)+' %';$('smo').textContent=r?r:'off';
+const b=blur(raw,r);let lo=1e9,hi=-1e9;for(const v of b){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+const amp=Math.max(C.w_mm,C.h_mm)*(.01+ex*.3);
+for(let k=0;k<NV;k++){let t=(b[k]-lo)/(hi-lo||1);if(dark)t=1-t;hv[k]=t;pos[k*3+1]=(t-.5)*amp}
+const dx=C.w_mm/(N-1),dz=C.h_mm/(M-1);
+for(let j=0;j<M;j++)for(let i=0;i<N;i++){const k=j*N+i,l=pos[(j*N+Math.max(i-1,0))*3+1],rr=pos[(j*N+Math.min(i+1,N-1))*3+1],
+u=pos[(Math.max(j-1,0)*N+i)*3+1],d=pos[(Math.min(j+1,M-1)*N+i)*3+1];
+let nx=-(rr-l)/(2*dx),nz=-(d-u)/(2*dz),ny=1,s=Math.hypot(nx,ny,nz);nrm[k*3]=nx/s;nrm[k*3+1]=ny/s;nrm[k*3+2]=nz/s}
+for(const [b_,a_] of [[bp,pos],[bn,nrm],[bh,hv]]){gl.bindBuffer(gl.ARRAY_BUFFER,b_);gl.bufferSubData(gl.ARRAY_BUFFER,0,a_)}}
+let yaw=.6,pitch=.75,dist=Math.max(C.w_mm,C.h_mm)*1.9,cx=0,cz=0,spin=false;
+function mat(){const w=cv.clientWidth,h=cv.clientHeight,a=w/h,f=1/Math.tan(.3),n=dist*.02,F=dist*10;
+const P=[f/a,0,0,0,0,f,0,0,0,0,(F+n)/(n-F),-1,0,0,2*F*n/(n-F),0];
+const ex=cx+dist*Math.cos(pitch)*Math.sin(yaw),ey=dist*Math.sin(pitch),ez=cz+dist*Math.cos(pitch)*Math.cos(yaw);
+let zx=ex-cx,zy=ey,zz=ez-cz,s=Math.hypot(zx,zy,zz);zx/=s;zy/=s;zz/=s;let xx=zz,xy=0,xz=-zx;s=Math.hypot(xx,xz)||1;xx/=s;xz/=s;
+const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;
+const V=[xx,yx,zx,0,xy,yy,zy,0,xz,yz,zz,0,-(xx*ex+xy*ey+xz*ez),-(yx*ex+yy*ey+yz*ez),-(zx*ex+zy*ey+zz*ez),1];
+const R=new Array(16).fill(0);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)R[j*4+i]+=P[k*4+i]*V[j*4+k];return R}
+function light(){const az=+$('az').value*Math.PI/180,el=+$('el').value*Math.PI/180;$('azo').textContent=$('az').value+'°';$('elo').textContent=$('el').value+'°';
+gl.uniform3f(U.L,Math.sin(az)*Math.cos(el),Math.sin(el),-Math.cos(az)*Math.cos(el))}
+function draw(){const d=Math.min(devicePixelRatio,2),w=Math.round(cv.clientWidth*d),h=Math.round(cv.clientHeight*d);
+if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}gl.viewport(0,0,w,h);gl.clearColor(.043,.047,.055,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+if(spin)yaw+=.004;gl.uniformMatrix4fv(U.m,false,new Float32Array(mat()));gl.uniform1i(U.mode,mode);gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);requestAnimationFrame(draw)}
+let drag=null;const pts=new Map();
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);drag={x:e.clientX,y:e.clientY,pan:e.button===2||e.shiftKey}});
+cv.addEventListener('pointerup',e=>{pts.delete(e.pointerId);drag=null});
+cv.addEventListener('pointermove',e=>{if(!drag)return;const p=pts.get(e.pointerId);
+if(pts.size===2&&p){const o=[...pts.entries()].find(([k])=>k!==e.pointerId)[1],d0=Math.hypot(p[0]-o[0],p[1]-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);dist*=d0/Math.max(d1,1);pts.set(e.pointerId,[e.clientX,e.clientY]);return}
+const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;if(p)pts.set(e.pointerId,[e.clientX,e.clientY]);
+if(drag.pan){const s=dist/cv.clientHeight;cx-=(dx*Math.cos(yaw)+dy*Math.sin(yaw)*0)*s;cz+=dx*Math.sin(yaw)*s;cz-=dy*Math.cos(yaw)*s;cx-=dy*Math.sin(yaw)*s}
+else{yaw-=dx*.006;pitch=Math.min(1.55,Math.max(.05,pitch+dy*.006))}});
+cv.addEventListener('wheel',e=>{e.preventDefault();dist*=Math.exp(e.deltaY*.001)},{passive:false});
+$('ex').oninput=build;$('sm').oninput=build;$('az').oninput=light;$('el').oninput=light;
+$('up').onclick=()=>{dark=!dark;$('up').setAttribute('aria-pressed',dark);build()};
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{mode=+b.dataset.c;document.querySelectorAll('[data-c]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+const D=Math.max(C.w_mm,C.h_mm);
+$('vo').onclick=()=>{yaw=.6;pitch=.75;dist=D*1.9;cx=cz=0};$('vt').onclick=()=>{yaw=0;pitch=1.55;dist=D*2;cx=cz=0};$('vl').onclick=()=>{yaw=0;pitch=.2;dist=D*1.8;cx=cz=0};
+$('sp').onclick=()=>{spin=!spin;$('sp').setAttribute('aria-pressed',spin)};
+tag.textContent=C.w_mm.toFixed(2)+' x '+C.h_mm.toFixed(2)+' mm';
+$('up').setAttribute('aria-pressed',dark);build();light();draw();
+}
+</script></body></html>
+"""

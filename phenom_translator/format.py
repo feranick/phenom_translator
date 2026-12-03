@@ -152,6 +152,9 @@ BLOCKS = {
         "y_um": F("number", "stage offset from home, +y up (stage axes)", unit="µm", default=0.0),
         "to_home": F("bool", "go back to the home spot", default=False),
         "stay": F("bool", "the new position becomes home", default=False),
+        "image": F("str", "or to a point of an image \"<request>/<name>\""),
+        "at": F("pair", "with image: [x, y], fractions of its width, height from top-left",
+                lo=0.0, hi=1.0),
     },
     "navcam": {
         "overview": F("bool", "the overview the Phenom keeps, instead of a new NavCam image", default=False),
@@ -161,6 +164,10 @@ BLOCKS = {
         "tiles": F("pair_int", "tiles [nx, ny] (or area_um)", lo=1, hi=200),
         "area_um": F("pair", "area [width, height] to cover (or tiles)", unit="µm", lo=1.0, hi=100000.0),
         "overlap": F("number", "overlap between tiles", default=0.15, lo=0.05, hi=0.5),
+        "relief": F("choice", "3D page (_3d.html): heights from brightness, or topography (also the BSD's "
+                    "NorthSouth, EastWest: 3x imaging)", default="brightness",
+                    choices=("brightness", "topography", "none")),
+        "full_res": F("bool", "also the mosaic at tile resolution (_full.tiff)", default=True),
     },
     "series": {
         "count": F("int", "number of images", lo=1, hi=lambda p: p["limits"]["series_count_max"]),
@@ -253,8 +260,9 @@ def study_format(prof: dict) -> dict:
     kinds = {}
     for k, d in KINDS.items():
         avail, why = available(k, prof)
-        kinds[k] = {"doc": d["doc"], "keys": list(TOP) + list(d["blocks"]), "runs_from_phase": d["phase"],
-                    "available": avail, **({"why_not": why} if why else {})}
+        # its blocks (with top_level_keys); available only when it is not (2026-12-03: the template near 13 kB)
+        kinds[k] = {"doc": d["doc"], "blocks": list(d["blocks"]), "runs_from_phase": d["phase"],
+                    **({} if avail else {"available": False}), **({"why_not": why} if why else {})}
     return {"kinds": kinds, "top_level_keys": TOP, "blocks": blocks, "conventions": CONVENTIONS, "example": EXAMPLE}
 
 
@@ -447,6 +455,19 @@ def _cross_checks(kind, s, prof, errors, warnings):
         m = s.get("move") or {}
         if m.get("to_home") and ("x_um" in m or "y_um" in m):
             errors.append("move: give to_home or x_um/y_um, not both")
+        if ("image" in m) != ("at" in m):
+            errors.append("move: image and at go together (the image, and the point on it as fractions)")
+        elif "image" in m:
+            if m.get("to_home") or "x_um" in m or "y_um" in m:
+                errors.append("move: give image and at, or x_um/y_um, or to_home (one of them)")
+            if "/" not in str(m["image"]):
+                errors.append("move.image: \"<request>/<image name>\", e.g. \"run_20261203_135803_b95ee3/2_date_hr\"")
+            else:
+                from . import images
+                try:
+                    images.geometry(*str(m["image"]).split("/", 1))
+                except ValueError as e:
+                    errors.append(f"move.image: {e}")
         d = math.hypot(m.get("x_um", 0.0), m.get("y_um", 0.0))
         if d > lim["max_move_mm"] * 1000:
             errors.append(f"move: {d / 1000:.2f} mm from home is beyond limits.max_move_mm {lim['max_move_mm']} mm")

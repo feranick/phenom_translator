@@ -93,7 +93,8 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         step = ext[0] / max(nx, 1)
         parts["moves"] = n * move_s(step, prof) + move_s(math.hypot(*ext) / 2, prof)
         parts["focus"] = _n_focus(focus, n) * focus_s(focus, acq, prof)
-        parts["images"] = n * image_s(acq, prof)
+        # topography: each tile also as the BSD's NorthSouth and EastWest images
+        parts["images"] = n * image_s(acq, prof) * (3 if (s.get("montage") or {}).get("relief") == "topography" else 1)
         parts["stitching"] = 0.05 * n
     elif kind == "series":
         sr = s.get("series") or {}

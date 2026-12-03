@@ -597,6 +597,15 @@ def image_png(request: str, name: str) -> bytes:
     return p.read_bytes()
 
 
+def image_where(request: str, name: str) -> str | None:
+    """Where a study's image lies on the stage, as a line (images.py), or None for an image without geometry."""
+    from . import images
+    try:
+        return f"{name}: " + images.describe(images.geometry(request, name))
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def _changes(a: dict, b: dict, prefix: str = "") -> dict:
     out = {}
     for k in ("ranges", "presets", "edx", "licenses", "instrument") if not prefix else b:

@@ -212,9 +212,13 @@ def panel_access() -> dict:
 
 
 @server.tool()
-def get_image(request: str, name: str) -> Image:
-    """A study's image (the preview PNG, at most 1024 px) to look at: request id and study name."""
-    return Image(data=api.image_png(request, name), format="png")
+def get_image(request: str, name: str):
+    """A study's image (its preview PNG) to look at: request id and study name. With it, where it lies on the
+    stage: to go to a point seen on it, a move study with image "<request>/<name>" and at [fx, fy], the point's
+    fractions of the image's width and height (not pixels: the image may reach you smaller)."""
+    img = Image(data=api.image_png(request, name), format="png")
+    where = api.image_where(request, name)
+    return [img, where] if where else img
 
 
 def main() -> None:
