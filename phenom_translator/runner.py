@@ -633,40 +633,72 @@ class Run:
         self.results.update({"survey": act["id"], "restored": done, **({"restore_errors": errors} if errors else {})})
         return "done"
 
-    ARRIVAL_FIELDS_UM = (300.0, 100.0)   # the arrival's autofocus: this field first, the smaller if it shows no detail
+    ARRIVAL_FIELDS_UM = (300.0, 100.0)   # the arrival's autofocus fields after the stub's overview field
+    ARRIVAL_GOOD = (10.0, 0.3)           # (snr, sharpness) that ends the search at once
+    ARRIVAL_MIN = (10.0, 0.05)           # below this the best try is still noise or blur: a warning
+    FLAT_CONTRAST = 0.02                 # a check image this flat: no signal (black), contrast/brightness first
 
-    def _arrival_focus(self) -> dict:
-        """The Phenom's autofocus, then a check image (512 px, 8 frames) scored like a contact-sheet tile; mostly
-        noise or blur (snr under 10 or sharpness under 0.05) -> autofocus again at a smaller field and check again.
-        2026-12-03: the paper at 5.3 kV in low vacuum came out as noise after arriving, and a later autofocus at
-        300 µm with 16 frames found it at once."""
+    def _arrival_focus(self, first_um: float | None = None, detector: str = "All") -> dict:
+        """The Phenom's autofocus at the stub's overview field (if it has one), then 300 and 100 µm, each followed by
+        a check image (512 px, 8 frames) scored like a contact-sheet tile; it stops at a clearly sharp one (snr 10,
+        sharpness 0.3), else keeps the WD of the sharpest. A flat check image (no signal: black) gets the Phenom's
+        auto contrast and is taken again. 2026-12-03: the paper at 5.3 kV came out as noise, then black (contrast
+        set for 10 kV); on tall salt crystals the autofocus at 300 µm left the WD 1.1 mm off with sharpness 0.17,
+        where one at 850 µm was right."""
         from . import analysis
         out, tries = {}, []
         rng = self.a.hfw().get("range_m") or [0.0, 300e-6]
         self.changed.add("hfw_m")
-        for f_um in self.ARRIVAL_FIELDS_UM:
-            t = {"field_um": f_um}
+        fields = []
+        for f_um in ((first_um,) if first_um else ()) + self.ARRIVAL_FIELDS_UM:
+            f_um = min(float(f_um), rng[1] * 1e6)
+            if all(abs(f_um - g) > 1.0 for g in fields):
+                fields.append(f_um)
+
+        def check():
+            img = self.a.acquire_sem({"size_px": [512, 512], "frames": 8, "detector": detector}).get("array")
+            return analysis.tile_metrics(img) if img is not None else {}
+
+        def ok(m, bar):
+            return m.get("snr", 0) >= bar[0] and m.get("sharpness", 0) >= bar[1]
+
+        for f_um in fields:
+            t = {"field_um": round(f_um, 1)}
             try:
-                self.hfw_safe(min(f_um * 1e-6, rng[1]))
+                self.hfw_safe(f_um * 1e-6)
                 t["wd_mm"] = round(self.a.autofocus("Auto") * 1e3, 4)
             except Exception as e:  # noqa: BLE001 - the check says whether it matters
                 t["autofocus"] = f"{type(e).__name__}: {e}"
             try:
-                img = self.a.acquire_sem({"size_px": [512, 512], "frames": 8}).get("array")
-                m = analysis.tile_metrics(img) if img is not None else {}
+                m = check()
+                if m and m.get("contrast", 1.0) < self.FLAT_CONTRAST:
+                    self.changed.add("cb")
+                    t["auto_contrast"] = {k: round(v, 4) for k, v in (self.a.auto_contrast() or {}).items()}
+                    try:
+                        t["wd_mm"] = round(self.a.autofocus("Auto") * 1e3, 4)
+                    except Exception as e:  # noqa: BLE001
+                        t["autofocus"] = f"{type(e).__name__}: {e}"
+                    m = check()
             except Exception as e:  # noqa: BLE001
                 m = {"error": f"{type(e).__name__}: {e}"}
             t["check"] = m
             tries.append(t)
-            if m.get("snr", 0) >= 10 and m.get("sharpness", 0) >= 0.05:
+            if ok(m, self.ARRIVAL_GOOD):
                 break
         out["autofocus"] = tries
-        last = tries[-1].get("check") or {}
-        if not (last.get("snr", 0) >= 10 and last.get("sharpness", 0) >= 0.05):
-            fields = ", ".join(f"{t_['field_um']:g}" for t_ in tries)
-            out["warning"] = (f"after autofocus at {fields} µm the image is "
-                              f"still mostly noise or blur (snr {last.get('snr')}, sharpness {last.get('sharpness')}):"
-                              " use more frames (8-16) and a focus on each study")
+        usable = [t for t in tries if "wd_mm" in t and ok(t["check"], self.ARRIVAL_MIN)]
+        best = max(usable, key=lambda t: t["check"].get("sharpness", 0)) if usable else None
+        if best and best is not tries[-1]:
+            self.changed.add("wd_m")
+            self.a.set_wd(best["wd_mm"] / 1000.0)
+            out["kept"] = {"field_um": best["field_um"], "wd_mm": best["wd_mm"]}
+        if not best:
+            last = tries[-1].get("check") or {} if tries else {}
+            at = ", ".join(f"{t_['field_um']:g}" for t_ in tries)
+            out["warning"] = (f"after autofocus at {at} µm the image is "
+                              f"still mostly noise, black or blur (snr {last.get('snr')}, sharpness "
+                              f"{last.get('sharpness')}, contrast {last.get('contrast')}): its WD is not kept for the "
+                              "stub; use more frames (8-16), setup.auto_contrast and a focus on each study")
             self.results.setdefault("warnings", []).append(f"stub {self._stub}: {out['warning']}")
         return out
 
@@ -692,6 +724,22 @@ class Run:
                 out["vacuum"] = self.wait_vacuum(timeout_s=240.0)
         self.need_device("Sem")
         out["move"] = self.goto(0.0, 0.0)
+        # the stub's kV and spot before its focus, and the contrast for them (2026-12-03: the paper at 5.3 kV came
+        # out black with the contrast set for the salt at 10 kV, and its focus search went to 19 mm on it)
+        st_setup = sv["stubs"][code].get("setup") or {}
+        det = st_setup.get("detector") or "All"
+        got = self.setup({"setup": {k: v for k, v in (s.get("setup") or st_setup).items() if k in ("kv", "spot")}})
+        if got:
+            out["setup"] = got
+        if out.get("charge_reduction"):
+            self._view_changed = True
+        try:
+            self.sed_for(det)
+            cb = self.cb_for(det, {"setup": {"auto_contrast": True}} if self._view_changed else {})
+            if cb:
+                out["auto_contrast"] = cb
+        except Exception as e:  # noqa: BLE001 - the arrival check sees what it means
+            out["auto_contrast"] = f"{type(e).__name__}: {e}"
         seen = ((act.get("stubs") or {}).get(code) or {}).get("wd_mm")
         if seen:
             self.changed.add("wd_m")
@@ -704,13 +752,15 @@ class Run:
                 self.changed.add("wd_m")
             else:
                 out["wd"] = {"from": "as it was", "corr": c}
-            out.update(self._arrival_focus())
+            ov = (sv["stubs"][code].get("plan") or {}).get("overview_hfw_um")
+            out.update(self._arrival_focus(ov, det))
         try:
             wd_mm = round(self.a.wd()["wd_m"] * 1e3, 4)
             out["wd_mm"] = wd_mm
-            act = survey.active()
-            act.setdefault("stubs", {}).setdefault(code, {"studies": [], "seconds": 0.0})["wd_mm"] = wd_mm
-            store.write_json(survey.active_path(), act)
+            if not out.get("warning"):          # a WD found on noise or a black image is not kept for the stub
+                act = survey.active()
+                act.setdefault("stubs", {}).setdefault(code, {"studies": [], "seconds": 0.0})["wd_mm"] = wd_mm
+                store.write_json(survey.active_path(), act)
         except Exception as e:  # noqa: BLE001
             self.log(f"stub WD: {e}")
         self.log(f"on stub {code}: {out}")
@@ -727,6 +777,11 @@ class Run:
         setup, out = s.get("setup") or {}, {}
         if "kv" in setup:
             want = self._preset("kv", setup["kv"])
+            try:
+                if abs(float(self.a.high_tension()["kv"]) - want) > 0.05:
+                    self._view_changed = True      # 2026-12-03: 10 -> 5.3 kV with the contrast kept: black
+            except Exception:  # noqa: BLE001
+                self._view_changed = True
             got = self.a.set_kv(want)
             self.changed.add("kv")
             if abs(got - want) > max(0.05, 0.01 * want):
@@ -734,6 +789,11 @@ class Run:
             out["kv"] = got
         if "spot" in setup:
             want = self._preset("spot", setup["spot"])
+            try:
+                if abs(float(self.a.spot()["value"]) - want) > 0.05:
+                    self._view_changed = True
+            except Exception:  # noqa: BLE001
+                self._view_changed = True
             got = self.a.set_spot(want)
             self.changed.add("spot")
             if abs(got - want) > 0.05:
@@ -761,7 +821,9 @@ class Run:
         if self.survey_id and not self.req.get("survey_end"):
             # inside a survey the stage, the stub's settings, its WD and the device stay for the next request; the
             # survey's end puts back what was found at its start (end_survey)
-            self.changed -= {"stage", "kv", "spot", "wd_m", "device", "charge_reduction"}
+            self.changed -= {"stage", "kv", "spot", "wd_m", "device", "charge_reduction", "cb"}
+            # the contrast too: set for the stub's kV (2026-12-03: put back after each request it was the other
+            # stub's, and the next image black); the end leaves it as set for the last stub
         if "stage" in self.changed and self.home:
             try:
                 st = self.a.move_to(*self.home)
@@ -2067,7 +2129,8 @@ class Run:
         e = self._eds_settings(s)
         cap = int((s.get("eds") or {}).get("max_spots", 50))
         kv = self.a.high_tension()["kv"]
-        self._eds_ready()
+        self._eds_ready()            # here, not only before the question: a survey's arrival may set charge reduction
+        warn_cr = None
         self._eds_view()
         done = []
         frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
@@ -2090,6 +2153,8 @@ class Run:
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
                 o.pop("_result")
+                if o.get("warning"):
+                    warn_cr = o["warning"]
                 q["eds"] = {"elements": o["elements"], "net_cps": o["net_cps"], "files": o["files"], "beam": beam,
                             "at": [round(x, 4), round(y, 4)],
                             "where": "deepest inside" if "spot_dx_um" in q else "centroid"}
@@ -2106,9 +2171,11 @@ class Run:
                 key = "+".join(q["eds"]["elements"][:3]) or "none"
                 groups[key] = groups.get(key, 0) + 1
         skipped = sum(1 for q in seen if (q.get("eds") or {}).get("skipped"))
-        return {"spectra": len(done), "of": len(parts), "outside_frame": skipped,
-                "by_main_elements": dict(sorted(groups.items(),
-                                                                                       key=lambda kv_: -kv_[1]))}
+        out = {"spectra": len(done), "of": len(parts), "outside_frame": skipped,
+               "by_main_elements": dict(sorted(groups.items(), key=lambda kv_: -kv_[1]))}
+        if warn_cr:
+            out["warning"] = warn_cr          # 2026-12-03: rock salt in low vacuum, ~100 cps, no Na or Cl
+        return out
 
     def run_focus(self, name: str, s: dict) -> dict:
         self.need_device("Sem")

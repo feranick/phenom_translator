@@ -224,7 +224,7 @@ other settings or a position outside the stub's disc is refused.
 
 **M3 Arriving on a stub.** The first study on each stub. Pass: the stage at the socket's centre (results `arrivals`:
 the move's error a few µm), charge reduction set and the vacuum waited for when the stub asks for it, the WD found
-(a focus search when the image shows no detail, then the Phenom's autofocus) and kept for the stub; a sharp image. From 2026.12.03.1 `arrivals.<stub>.autofocus` lists the check images (snr, sharpness): a second try at 100 µm when the first is noise, a warning when both are.
+(a focus search when the image shows no detail, then the Phenom's autofocus) and kept for the stub; a sharp image. From 2026.12.03.1 `arrivals.<stub>.autofocus` lists the check images (snr, sharpness); from 2026.12.03.2 the stub's kV and spot are set and the contrast with them before the focus, the focus starts at the overview field, a black check image gets auto contrast, the sharpest try's WD is kept (`kept`), and a WD found on noise is not kept for the stub.
 Coming back to a stub: its WD set again, no search.
 
 **M4 The overview and the contact sheet.** A 3 x 3 montage at ~500 µm on a stub. Pass: `<study>_sheet.png` shows the
@@ -342,3 +342,4 @@ stays.
 | M4 | 2026-12-03 | 2026.12.02.26 | **pass, one fix** | contact sheets on all four stubs, regions chosen from them, scale bars right; the sharpness score ranked stub 29's noise above crisp tiles (fixed in 2026.12.03.1: noise-aware, with snr) |
 | M6 | 2026-12-03 | 2026.12.02.26 | **pass** | end_survey: kV 15, spot 5.1, WD 17.9 mm and charge reduction Off put back; the stage stayed (the survey began under the NavCam) |
 | M7 | 2026-12-03 | 2026.12.02.26 | **first run** | 4 stubs in 19 min (estimate 12.3; 2026.12.03.1's estimate for the same plan 22.4). 8 Si chip: comb pure Si, region A Si + N; a one-line Si calibration replaced a five-line one (fixed). 11 W powder: 41 particles, median 16.8 µm, all W. 26 rock salt: EDS ~690 cps in low vacuum, `auto` found 2 particles (`dim` added). 29 paper: noise until refocused. Report written from the results |
+| M7 | 2026-12-03 | 2026.12.03.1 | **second run: partial** | 3 stubs (11, 26, 29), 9 min. Pass: the W calibration (4 lines, rms 2.86 eV) replaced the one-line Si fit; `eds.at_um` (+500, −500 µm) within 4.7 µm; the frames warning on a 2-frame image of the paper; the arrival warning on the paper; the end put back stage, kV, spot, WD, charge reduction. Fail: the paper black at 5.3 kV (contrast set for 10 kV; auto contrast + autofocus → sharp, WD 6.38) and its WD of 19.1 mm kept; salt: arrival WD 1.1 mm off passed the check (sharpness 0.17), touching crystals merged (2 measured), particle spectra without the low-vacuum warning; snr 1.2e11 on W. Fixed in 2026.12.03.2 |

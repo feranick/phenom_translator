@@ -52,7 +52,8 @@ def test_image_request_end_to_end_in_its_own_process(never):
     st = api.study_status(r["request"])
     assert st["state"] == "done", st
     res = st["results"]["overview"]
-    assert res["ok"] and res["setup"] == {"kv": 10.0, "spot": 3.3, "hfw_um": 300.0}
+    # the kV changed (15 -> 10): the contrast set again for it (2026.12.03.2)
+    assert res["ok"] and res["setup"].pop("auto_contrast") and res["setup"] == {"kv": 10.0, "spot": 3.3, "hfw_um": 300.0}
     assert set(res["files"]) == {"tiff", "png", "json"}
     png = api.image_png(r["request"], "overview")
     assert render.read_png_size(png) == (256, 192)
@@ -60,7 +61,7 @@ def test_image_request_end_to_end_in_its_own_process(never):
     s = fake.state()
     assert abs(s["high_tension_v"]) == 15000.0 and s["spot"] == 5.1 and abs(s["hfw_m"] - 877.216e-6) < 1e-9
     assert not s["exclusive"]["held"] and runner.lock_holder() is None
-    assert st["exclusive"] is True and set(st["restored"]) == {"kv", "spot", "hfw_m"}
+    assert st["exclusive"] is True and set(st["restored"]) == {"kv", "spot", "hfw_m", "contrast_brightness"}
 
 
 def test_the_yes_comes_from_the_chat(monkeypatch):

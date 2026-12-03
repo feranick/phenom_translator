@@ -633,6 +633,7 @@ def tile_metrics(img) -> dict:
     taken out (0 noise or blur; ~0.3 some edges; ~1 dense crisp detail); snr: the contrast against the binned noise
     (under ~10: mostly noise); contrast ((p99 - p1) of the binned tile / the full scale); coverage (the fraction above
     Otsu's threshold: bright material on a dark substrate)."""
+    integer = np.asarray(img).dtype.kind in "ui"
     a = gray(img).astype(float)
     if a.size == 0 or min(a.shape) < 16:
         return {"sharpness": 0.0, "snr": 0.0, "contrast": 0.0, "coverage": 0.0}
@@ -641,6 +642,9 @@ def tile_metrics(img) -> dict:
     h, w = a.shape
     b = a[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean(axis=(1, 3))
     sig = 1.4826 * float(np.median(np.abs(np.diff(a, axis=1)))) / math.sqrt(2.0)
+    if integer:
+        # at least the rounding to whole counts (2026-12-03: 8-frame W images, most neighbours equal: noise 0, snr 1e11)
+        sig = max(sig, 1.0 / math.sqrt(12.0))
     sb = sig / k
     lo, hi = np.percentile(b, [1, 99])
     spread = max(float(hi - lo), 1e-9)

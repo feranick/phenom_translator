@@ -335,7 +335,9 @@ def test_arrival_warns_when_the_image_stays_noise(monkeypatch):
     r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
     _wait(r["request"], ("done", "failed"))
     res = store.read_json(api._folder(r["request"]) / "results.json")
-    assert "noise or blur" in res["arrivals"]["B1"]["warning"] and any("stub B1" in w for w in res["warnings"])
+    assert "noise, black or blur" in res["arrivals"]["B1"]["warning"] and any("stub B1" in w for w in res["warnings"])
+    # a WD found on noise is not kept for the stub: the next arrival searches again
+    assert "wd_mm" not in (survey.active()["stubs"].get("B1") or {})
     st = api.study_status(r["request"])
     assert "B1" in st["arrivals"]                       # the status shows the arrivals
 
@@ -383,3 +385,91 @@ def test_eds_in_low_vacuum_is_warned():
     res = store.read_json(api._folder(r["request"]) / "results.json")
     sp = res["studies"]["1_pt"]["spectra"][0]
     assert "charge reduction Low" in sp["warning"], sp
+
+
+# ---- 2026.12.03.2: the second survey at the XL (2026-12-03, 2026.12.03.1) ------------------------------------------
+
+def _metrics_seq(monkeypatch, seq):
+    """tile_metrics answering from seq first (one dict per call), then the real scores."""
+    from phenom_translator import analysis
+    real, calls = analysis.tile_metrics, []
+
+    def fake_metrics(img):
+        calls.append(1)
+        return dict(seq[len(calls) - 1]) if len(calls) <= len(seq) else real(img)
+    monkeypatch.setattr(analysis, "tile_metrics", fake_metrics)
+    return calls
+
+
+def test_a_black_check_image_gets_auto_contrast_and_is_taken_again(monkeypatch):
+    _metrics_seq(monkeypatch, [{"sharpness": 0.0, "snr": 1.0, "contrast": 0.0, "coverage": 0.0}])
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    t0 = res["arrivals"]["A1"]["autofocus"][0]
+    assert "auto_contrast" in t0 and t0["check"]["snr"] >= 10, t0
+    assert "warning" not in res["arrivals"]["A1"]
+
+
+def test_the_arrival_focuses_at_the_overview_field_first_and_keeps_the_sharpest(monkeypatch):
+    sv = {**SV, "stubs": {**SV["stubs"], "A1": {**SV["stubs"]["A1"],
+                                                 "plan": {**SV["stubs"]["A1"]["plan"], "overview_hfw_um": 250}}}}
+    _metrics_seq(monkeypatch, [{"sharpness": 0.25, "snr": 50.0, "contrast": 0.5},
+                               {"sharpness": 0.10, "snr": 50.0, "contrast": 0.5},
+                               {"sharpness": 0.15, "snr": 50.0, "contrast": 0.5}])
+    sid = _approved(sv)
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    arr = res["arrivals"]["A1"]
+    assert [t["field_um"] for t in arr["autofocus"]] == [250.0, 300.0, 100.0]
+    assert arr["kept"]["field_um"] == 250.0 and arr["wd_mm"] == pytest.approx(arr["kept"]["wd_mm"], abs=1e-3)
+
+
+def test_arriving_sets_the_stubs_kv_and_its_contrast_first():
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    r = api.run_studies({"2_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    arr = res["arrivals"]["B1"]
+    assert arr["setup"]["kv"] == 5.3 and isinstance(arr["auto_contrast"], dict), arr
+    # inside a survey the contrast is not put back after the request (it was set for this stub's kV)
+    assert "contrast_brightness" not in (res.get("restored") or {})
+
+
+def test_a_kv_change_sets_the_contrast_again(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    from phenom_translator import api as api_
+    fake.set_state(high_tension_v=-15000.0)
+    r = api_.run_studies({"1_a": {**IMG, "kind": "image", "setup": {"kv": 15}},
+                          "2_b": {**IMG, "kind": "image", "setup": {"kv": 5}}})
+    st = _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api_._folder(r["request"]) / "results.json")
+    assert "auto_contrast" in res["studies"]["2_b"]["setup"], res["studies"]["2_b"]
+
+
+def test_particle_spectra_in_low_vacuum_are_warned():
+    sid = _approved({**SV, "stubs": {**SV["stubs"], "A1": {**SV["stubs"]["A1"],
+                                                            "setup": {**SV["stubs"]["A1"]["setup"],
+                                                                      "charge_reduction": "Low"}}}})
+    r = api.run_studies({"1_p": {"kind": "particles", "stub": "A1", "acquire": {"size_px": [512, 512], "frames": 2,
+                                                                                "hfw_um": 100},
+                                 "particles": {"min_diameter_um": 2}, "eds": {"live_s": 1, "max_spots": 2}}},
+                        survey=sid)
+    assert r["ok"], r
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    p = res["studies"]["1_p"]
+    assert p["ok"] and "charge reduction Low" in p["eds"]["warning"], p.get("eds")
+
+
+def test_snr_of_a_quiet_integer_image_is_bounded():
+    from phenom_translator import analysis
+    import numpy as np
+    img = np.zeros((256, 256), np.uint8)
+    img[:, 128:] = 200
+    m = analysis.tile_metrics(img)
+    assert m["snr"] < 1e4, m
