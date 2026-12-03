@@ -19,6 +19,7 @@ from . import config, plan, profile, store
 KINDS = ("image", "move", "focus", "montage", "series", "particles", "eds_point", "eds_grid", "calibration")
 SETUP_KEYS = ("kv", "spot", "detector", "charge_reduction")
 EDS_CHOICES = ("none", "field", "spots", "particles", "grid")
+START_MIN = 3.0           # the first stub's arrival from the NavCam (2026-12-03: 3.4 min)
 MARGIN_MM = 0.5            # a study's positions stay this far inside the stub's edge
 
 FORMAT = {
@@ -175,8 +176,9 @@ def _stub_minutes(st: dict, prof: dict) -> dict:
     p = _plan_of(st)
     setup = {k: v for k, v in (st.get("setup") or {}).items() if k in ("kv", "spot", "detector")}
     parts = {}
-    # focus on arrival: a search at a wide field, then the Phenom's autofocus
-    parts["focus"] = (20.0 + float(prof["timing"]["autofocus_s"])) / 60.0
+    # focus on arrival: a search at a wide field, then the Phenom's autofocus and a check image (2026.12.03.1)
+    af = float(prof["timing"]["autofocus_s"])
+    parts["focus"] = (20.0 + af + 8.0) / 60.0
     nx, ny = p["overview_tiles"]
     ov = {"kind": "montage", "setup": setup, "acquire": {"size_px": [1024, 1024], "frames": 2,
                                                          "hfw_um": p["overview_hfw_um"]},
@@ -186,7 +188,8 @@ def _stub_minutes(st: dict, prof: dict) -> dict:
                                         "acquire": {"size_px": [2048, 2048], "frames": 4, "hfw_um": f}},
                               prof)["minutes"] for f in p["hfw_um"])
     move_m = plan.move_s(0.3 * float(st.get("d_mm") or profile.STUB_D_MM) * 1000.0, prof) / 60.0
-    parts["regions"] = p["regions"] * (img_m + move_m)
+    # each region's image focused first (2026-12-03: 5-15 s each, not counted before)
+    parts["regions"] = p["regions"] * (img_m + move_m + len(p["hfw_um"]) * af / 60.0)
     eds = p["eds"]
     sp_m = plan.spectrum_s({"live_s": p["eds_live_s"]}, prof) / 60.0
     if eds == "field":
@@ -206,7 +209,8 @@ def _stub_minutes(st: dict, prof: dict) -> dict:
 
 def estimate(sv: dict, prof: dict) -> dict:
     """Minutes: per stub (focus, overview, regions, EDS), the moves between the stubs, settings changed between
-    them (charge reduction ~1.5 min, kV ~0.3 min) and an EDS energy calibration once per kV that has EDS."""
+    them (charge reduction ~2 min, kV ~0.3 min), an EDS energy calibration once per kV that has EDS, and the start
+    (the sample to the SEM, ~3 min) on the first stub."""
     htype, h = holder_of(sv, prof)
     sockets = (h or {}).get("sockets", {})
     per, prev, extra, kvs = {}, None, 0.0, set()
@@ -219,8 +223,12 @@ def estimate(sv: dict, prof: dict) -> dict:
         if prev is not None and so:
             d = math.hypot(so["x_mm"] - prev["x_mm"], so["y_mm"] - prev["y_mm"]) * 1000.0
             parts["move_here"] = round(plan.move_s(d, prof) / 60.0, 2)
+        elif prev is None:
+            # the first stub: the sample to the SEM from the NavCam (where a survey usually starts: its overview),
+            # the vacuum and the first focus search (2026-12-03: 3.4 min)
+            parts["start"] = START_MIN
         if setup.get("charge_reduction") and setup.get("charge_reduction") != prev_setup.get("charge_reduction"):
-            parts["charge_reduction"] = 1.5
+            parts["charge_reduction"] = 2.0          # 2026-12-03: ~2 min to Low and stable
         if setup.get("kv") is not None and setup.get("kv") != prev_setup.get("kv"):
             parts["kv_change"] = 0.3
         if _plan_of(st)["eds"] != "none":
@@ -269,7 +277,7 @@ def socket_centre(prof: dict, sv: dict, code: str) -> tuple[float, float, float]
     return so["x_mm"] / 1000.0, so["y_mm"] / 1000.0, r_um
 
 
-def check_request(studies: dict, sid: str, prof: dict) -> tuple[list, dict]:
+def check_request(studies: dict, sid: str, prof: dict, warnings: list | None = None) -> tuple[list, dict]:
     """Errors for requests inside the active survey sid, and the studies with each stub's settings and name filled
     in. Every study names its stub; its kind is one the survey allows; its settings are the stub's; its positions
     stay inside the stub's disc."""
@@ -323,6 +331,15 @@ def check_request(studies: dict, sid: str, prof: dict) -> tuple[list, dict]:
             s["sample"] = smp
         if "setup" not in blocks:
             s.pop("setup", None)
+        fr = (s.get("acquire") or {}).get("frames")
+        kv_ = (st.get("setup") or {}).get("kv")
+        low = (isinstance(kv_, (int, float)) and kv_ < 8) or (st.get("setup") or {}).get("charge_reduction") \
+            or st.get("sensitive")
+        if warnings is not None and low and s.get("kind") in ("image", "montage", "particles") and (fr or 1) < 8:
+            # 2026-12-03: the paper at 5.3 kV, charge reduction Low, 2 frames a tile: only noise
+            warnings.append(f"{name}: {fr or 'default'} frames on stub {code} ({kv_ or '?'} kV"
+                            f"{', charge reduction' if (st.get('setup') or {}).get('charge_reduction') else ''}): "
+                            "little signal there; 8-16 frames")
         _, _, r_um = socket_centre(prof, sv, code)
         try:
             offs = study_offsets(s, prof)

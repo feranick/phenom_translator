@@ -336,7 +336,8 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     ahead without a new question (the survey's Yes)."""
     if survey:
         from . import survey as sv_mod
-        errs, studies = sv_mod.check_request(studies, survey, profile.load())
+        sv_warn: list = []
+        errs, studies = sv_mod.check_request(studies, survey, profile.load(), sv_warn)
         if errs:
             return {"ok": False, "error": "outside the survey: fix or start a new survey", "errors": errs}
     elif any(isinstance(s, dict) and s.get("stub") for s in studies.values()):
@@ -367,6 +368,8 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     how = _spawn(folder)
     out = {"ok": True, "request": folder.name, "state": "queued", "runner": how, "estimate_min": req["estimate_min"],
            "confirm": req["confirm"]}
+    if survey and sv_warn:
+        out["warnings"] = sv_warn
     if survey:
         out["next"] = (f"inside survey {survey}: no question; follow it with study_status, then survey_status for "
                        "the survey as a whole")
@@ -409,6 +412,12 @@ def survey_format() -> dict:
                         "it returns, as for any request); then run_studies(studies, survey=<id>), each study with its "
                         "stub; survey_status for progress and the time left; end_survey at the end (puts back what "
                         "was found)",
+            "tips": ["low signal (under 8 kV, charge reduction, sensitive samples): 8-16 frames per image, and a "
+                     "focus study at ~300 µm before the overview if it looks like noise",
+                     "EDS at a chosen place: eds.at_um (µm from the stub's centre); EDS with charge reduction on "
+                     "is weaker and spreads (the gas scatters the beam)",
+                     "particles: threshold \"dim\" for dim particles beside bright ones (salts, organics)",
+                     "the contact sheet's tiles: S sharpness, N snr (under ~10: mostly noise), C contrast, F coverage"],
             "example": {"stubs": {"A1": {"name": "W powder", "setup": {"kv": 15, "spot": "Map", "detector": "All"},
                                          "plan": {"regions": 3, "hfw_um": [100, 20], "eds": "particles"}},
                                   "B2": {"name": "polymer film", "sensitive": True,
@@ -482,12 +491,19 @@ def end_survey() -> dict:
             "next": "study_status on the request: when done, the survey is closed and its summary written"}
 
 
+def _newest_key(p: Path):
+    """run_/survey_ folders by their time, then (within the same second) by when the request was written."""
+    return p.parent.name.split("_", 1)[1].rsplit("_", 1)[0], p.stat().st_mtime
+
+
 def _folder(request: str | None) -> Path | None:
     base = config.out_dir()
     if request:
         f = base / Path(request).name
         return f if (f / "request.json").exists() else None
-    runs = sorted(base.glob("run_*/request.json"))
+    # the newest request of either kind (a survey's approval too: 2026-12-03, its question was missed)
+    runs = sorted(list(base.glob("run_*/request.json")) + list(base.glob("survey_*/request.json")),
+                  key=_newest_key)
     return runs[-1].parent if runs else None
 
 
@@ -521,8 +537,8 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     res = store.read_json(f / "results.json")
     if res:
         out["results"] = {n: {k: v for k, v in r.items() if k != "meta"} for n, r in res.get("studies", {}).items()}
-        for k in ("restored", "restore_errors", "stopped", "stop", "stopped_during", "error", "confirmations",
-                  "exclusive", "watchdog"):
+        for k in ("arrivals", "restored", "restore_errors", "stopped", "stop", "stopped_during", "error",
+                  "confirmations", "exclusive", "watchdog"):
             if k in res:
                 out[k] = res[k]
     if st.get("state") not in runner.FINAL and st.get("pid") and not runner.pid_alive(int(st["pid"])):
@@ -559,7 +575,9 @@ def cancel(request: str | None = None, by: str = "cancel") -> dict:
 def jobs(n: int = 10) -> dict:
     base = config.out_dir()
     rows = []
-    for f in sorted(base.glob("run_*/request.json"))[-n:][::-1]:
+    allreq = sorted(list(base.glob("run_*/request.json")) + list(base.glob("survey_*/request.json")),
+                    key=_newest_key)
+    for f in allreq[-n:][::-1]:
         st = store.read_json(f.parent / "state.json")
         req = store.read_json(f)
         rows.append({"request": f.parent.name, "state": st.get("state"), "created": req.get("created"),

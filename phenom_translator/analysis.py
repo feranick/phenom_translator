@@ -531,13 +531,14 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
     with "low", each row's background level (its 10th percentile, a running median over ~30 rows) taken out, which
     removes the bands; a threshold: "auto" Otsu's (bright, clean particles: tungsten, which a lower one merged into chains and
     joined to charging streaks), "low" halfway between the background's level and Otsu's (rough particles whose
-    shaded sides sit between), or a fraction of the range; small holes filled; connected regions. Sizes: the equivalent circle diameter, the
+    shaded sides sit between), "dim" Otsu's within the darker class (particles of different brightness on a dark
+    substrate), or a fraction of the range; small holes filled; connected regions. Sizes: the equivalent circle diameter, the
     major and minor axes (from the second moments). Positions: pixels from the image centre (x right, y down). The
     largest first."""
     a = gray(img)
     k = max(3, min(15, int(0.5 * min_diameter_um / pixel_um) | 1))
     s = smooth(a, k)
-    if threshold == "low":
+    if threshold in ("low", "dim"):
         # the scan's bands out (a grid's bars running across the field would go too: only with "low")
         rp = np.percentile(s, 10, axis=1)
         rpm = np.array([np.median(rp[max(0, i - 15):i + 16]) for i in range(len(rp))])
@@ -550,6 +551,12 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
         b = s[s <= t_o]
         level = float(np.median(b)) if b.size else lo
         t = level + 0.5 * (t_o - level)
+    elif threshold == "dim":
+        # two-level: Otsu again within the darker class: dim material apart from the dark substrate (2026-12-03,
+        # rock salt: crystals of different brightness, Otsu's kept only the brightest)
+        t_o = otsu(s)
+        b = s[s <= t_o]
+        t = otsu(b) if b.size > 16 and float(b.max() - b.min()) > 1e-6 else t_o
     else:
         t = lo + float(threshold) * (hi - lo)
     raw = s > t
@@ -620,21 +627,29 @@ def _inside_point(m: np.ndarray, cx: float, cy: float) -> tuple[int, int]:
 
 
 def tile_metrics(img) -> dict:
-    """Numbers that help choose among tiles (phase 5's contact sheet): sharpness (the gradient's energy against the
-    image's own contrast: 0 blurred or flat, ~1 and up crisp detail), contrast ((p99 - p1) / the full scale), and
-    coverage (the fraction above Otsu's threshold: how much of the tile is bright material, on a dark substrate)."""
+    """Numbers that help choose among tiles (phase 5's contact sheet), each discounting the pixel noise (2026-12-03:
+    the noise of an unfocused paper overview at 5.3 kV scored as sharp as crisp tiles):
+    sharpness: the detail's gradient energy against the tile's own contrast, on 4 x 4 bins, with the noise's share
+    taken out (0 noise or blur; ~0.3 some edges; ~1 dense crisp detail); snr: the contrast against the binned noise
+    (under ~10: mostly noise); contrast ((p99 - p1) of the binned tile / the full scale); coverage (the fraction above
+    Otsu's threshold: bright material on a dark substrate)."""
     a = gray(img).astype(float)
-    if a.size == 0:
-        return {"sharpness": 0.0, "contrast": 0.0, "coverage": 0.0}
+    if a.size == 0 or min(a.shape) < 16:
+        return {"sharpness": 0.0, "snr": 0.0, "contrast": 0.0, "coverage": 0.0}
     full = 255.0 if a.max() <= 255 else 65535.0
-    lo, hi = np.percentile(a, [1, 99])
-    k = (a[:-2, :-2] + a[:-2, 1:-1] + a[:-2, 2:] + a[1:-1, :-2] + a[1:-1, 1:-1] + a[1:-1, 2:]
-         + a[2:, :-2] + a[2:, 1:-1] + a[2:, 2:]) / 9.0
-    g = math.sqrt(float((np.diff(k, axis=1) ** 2).mean() + (np.diff(k, axis=0) ** 2).mean()))
+    k = 4
+    h, w = a.shape
+    b = a[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean(axis=(1, 3))
+    sig = 1.4826 * float(np.median(np.abs(np.diff(a, axis=1)))) / math.sqrt(2.0)
+    sb = sig / k
+    lo, hi = np.percentile(b, [1, 99])
     spread = max(float(hi - lo), 1e-9)
-    t = otsu(a)
-    return {"sharpness": round(10.0 * g / spread, 3), "contrast": round(spread / full, 3),
-            "coverage": round(float((a > t).mean()), 3) if hi - lo > 0.02 * full else 0.0}
+    g2 = float((np.diff(b, axis=1) ** 2).mean() + (np.diff(b, axis=0) ** 2).mean())
+    detail = math.sqrt(max(0.0, g2 - 4.4 * sb * sb))       # 10% over the noise's own share: its scatter
+    t = otsu(b)
+    return {"sharpness": round(7.0 * detail / spread, 3), "snr": round(spread / max(sb, 1e-9), 1),
+            "contrast": round(spread / full, 3),
+            "coverage": round(float((b > t).mean()), 3) if hi - lo > 0.02 * full else 0.0}
 
 
 def outline(img, lab: np.ndarray, keep: set) -> np.ndarray:

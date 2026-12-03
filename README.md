@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.1 | 5 | From the first survey: arrival focus checked, noise-aware tile scores, low-signal frames and low-vacuum EDS warned, a better EDS calibration kept, particles `dim`, `eds.at_um`, the estimate |
 | 2026.12.02.26 | 5 | **phase 5**: holder map, surveys approved once (stubs, settings per stub, time estimate), contact sheets, scale bars |
 | 2026.12.02.25 | 4 | Particle spectra at the point deepest inside each particle; max_spots filled from the particles inside the live frame |
 | 2026.12.02.24 | 4 | Particle labelling in one pass (minutes before on a dense powder); short spectra not re-read for long; STOP's record in the status; faster grids |

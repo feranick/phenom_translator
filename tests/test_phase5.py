@@ -93,7 +93,8 @@ def test_a_survey_is_checked_with_each_error_saying_the_fix():
     est = v["estimate"]
     assert set(est["per_stub"]) == {"A1", "B1"} and est["minutes"] > 1
     b1 = est["per_stub"]["B1"]["parts"]
-    assert b1["charge_reduction"] == 1.5 and b1["kv_change"] == 0.3 and b1["move_here"] > 0
+    assert b1["charge_reduction"] == 2.0 and b1["kv_change"] == 0.3 and b1["move_here"] > 0
+    assert est["per_stub"]["A1"]["parts"]["start"] == survey.START_MIN and "start" not in b1
     assert est["per_stub"]["A1"]["parts"]["eds"] > 0 and "eds_calibration" in est["per_stub"]["A1"]["parts"]
 
 
@@ -270,3 +271,115 @@ def test_the_xl36_layout_is_generated_and_fitted_to_centred_sockets():
     assert max(r["residuals_mm"].values()) < 1e-3 and h["sockets"]["1"]["reference"]
     for code in ("36", "k", "p"):
         assert [h["sockets"][code]["x_mm"], h["sockets"][code]["y_mm"]] == pytest.approx(true(code), abs=1e-3)
+
+
+# ---- 2026.12.03.1: what the first survey at the XL showed (2026-12-03) ----------------------------------------------
+
+def test_tile_metrics_discount_the_noise():
+    from phenom_translator import analysis
+    import numpy as np
+    rng = np.random.default_rng(3)
+    noise = analysis.tile_metrics(rng.normal(0.5, 0.15, (512, 512)))
+    assert noise["sharpness"] < 0.05 and noise["snr"] < 10, noise
+    sharp = analysis.tile_metrics(fake.sem_image(512, 512, 100e-6, 0.0, 0.0, 5e-3, 5e-3, 8))
+    assert sharp["sharpness"] > 0.3 and sharp["snr"] > 20, sharp
+    blur = analysis.tile_metrics(fake.sem_image(512, 512, 100e-6, 0.0, 0.0, 5e-3, 5.6e-3, 8))
+    assert blur["sharpness"] < sharp["sharpness"], (blur, sharp)
+
+
+def test_the_dim_threshold_finds_dim_particles_beside_bright_ones():
+    from phenom_translator import analysis
+    import numpy as np
+    img = np.random.default_rng(1).normal(0.10, 0.01, (400, 400))
+    yy, xx = np.mgrid[:400, :400]
+    for i, (cx, cy) in enumerate([(60, 60), (200, 60), (340, 60), (60, 200), (200, 200), (340, 200),
+                                  (60, 340), (200, 340), (340, 340)]):
+        img[(xx - cx) ** 2 + (yy - cy) ** 2 < 20 ** 2] = 0.9 if i == 0 else 0.3     # one bright, eight dim
+    auto = analysis.particles(img, 0.5, threshold="auto", exclude_edge=False)
+    dim = analysis.particles(img, 0.5, threshold="dim", exclude_edge=False)
+    assert len(dim["particles"]) == 9 and len(dim["particles"]) > len(auto["particles"]), (auto["found"], dim["found"])
+
+
+def test_a_worse_eds_calibration_does_not_replace_a_better_one():
+    five = {"lines": [{"used": True}] * 5, "rms_ev": 4.0}
+    one = {"lines": [{"used": True}, {"used": False}], "rms_ev": 1.0}
+    assert runner._cal_better(five, one)                   # 2026-12-03: a one-line Si fit replaced a 5-line one
+    assert not runner._cal_better(one, five)
+    assert runner._cal_better({"lines": [{"used": True}] * 3, "rms_ev": 2.0}, {"lines": [{"used": True}] * 3,
+                                                                              "rms_ev": 9.0})
+    assert not runner._cal_better({"lines": [{"used": True}] * 3, "rms_ev": 2.0}, {"lines": [{"used": True}] * 3,
+                                                                                  "rms_ev": 3.0})
+
+
+def test_arrival_checks_the_focus_and_tries_a_smaller_field(monkeypatch):
+    from phenom_translator import analysis
+    real, calls = analysis.tile_metrics, []
+
+    def first_noise(img):
+        calls.append(1)
+        return {"sharpness": 0.0, "snr": 4.0} if len(calls) == 1 else real(img)
+    monkeypatch.setattr(analysis, "tile_metrics", first_noise)
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    tries = res["arrivals"]["A1"]["autofocus"]
+    assert [t["field_um"] for t in tries] == [300.0, 100.0] and tries[1]["check"]["snr"] >= 10
+    assert "warning" not in res["arrivals"]["A1"] and not res.get("warnings")
+
+
+def test_arrival_warns_when_the_image_stays_noise(monkeypatch):
+    from phenom_translator import analysis
+    monkeypatch.setattr(analysis, "tile_metrics", lambda img: {"sharpness": 0.0, "snr": 4.0})
+    sid = _approved()
+    r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    assert "noise or blur" in res["arrivals"]["B1"]["warning"] and any("stub B1" in w for w in res["warnings"])
+    st = api.study_status(r["request"])
+    assert "B1" in st["arrivals"]                       # the status shows the arrivals
+
+
+def test_the_status_finds_the_newest_request_inside_a_survey():
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    assert api.study_status()["request"] == r["request"]
+
+
+def test_few_frames_on_a_low_signal_stub_are_warned():
+    sid = _approved()
+    r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)    # 5.3 kV, 1 frame
+    assert r["ok"] and any("B1" in w and "frames" in w for w in r["warnings"]), r
+    _wait(r["request"], ("done", "failed"))
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)    # 15 kV: no warning
+    assert not r.get("warnings"), r
+    _wait(r["request"], ("done", "failed"))
+
+
+def test_eds_goes_to_its_offset_first_and_stays_on_the_stub():
+    sid = _approved()
+    r = api.run_studies({"1_pt": {"kind": "eds_point", "stub": "A1", **IMG,
+                                  "eds": {"live_s": 1, "at_um": [800, -300]}}}, survey=sid)
+    assert r["ok"], r
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    s = res["studies"]["1_pt"]
+    assert s["ok"] and s["move"]["error_um"] < 2, s
+    assert s["setup"] and res["home_m"] == pytest.approx([-0.015, 0.010])
+    st = fake.state()["stage"]
+    assert math.dist((st["x_m"], st["y_m"]), (-0.015 + 800e-6, 0.010 - 300e-6)) < 3e-6
+    r = api.run_studies({"2_pt": {"kind": "eds_point", "stub": "A1", **IMG,
+                                  "eds": {"live_s": 1, "at_um": [9000, 0]}}}, survey=sid)
+    assert not r["ok"] and "2_pt" in str(r), r                # beyond the stub's disc
+
+
+def test_eds_in_low_vacuum_is_warned():
+    sid = _approved()
+    r = api.run_studies({"1_pt": {"kind": "eds_point", "stub": "B1", "acquire": {"size_px": [256, 256],
+                                  "frames": 8, "hfw_um": 100}, "eds": {"live_s": 1}}}, survey=sid)
+    assert r["ok"], r
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    sp = res["studies"]["1_pt"]["spectra"][0]
+    assert "charge reduction Low" in sp["warning"], sp

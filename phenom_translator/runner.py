@@ -161,6 +161,21 @@ def write_stop(request: str = "*", by: str = "phnt stop") -> Path:
 
 # --------------------------------------------------------------------------------------------- the run
 
+def _used(cal: dict) -> int:
+    return sum(1 for ln in cal.get("lines") or [] if ln.get("used"))
+
+
+def _cal_better(prev: dict, new: dict) -> bool:
+    """The kept calibration is better than the new one: more lines used (a gain needs two or more), or as many with
+    a clearly lower rms."""
+    p, n = _used(prev), _used(new)
+    if p >= 2 and n < 2:
+        return True
+    if p > n + 1:
+        return True
+    return p == n and float(prev.get("rms_ev") or 0) + 2.0 < float(new.get("rms_ev") or 0)
+
+
 def study_offsets(s: dict, prof: dict) -> list:
     """The stage offsets (µm from home) a study goes to (for a montage: its tiles' centres, from the field asked
     for; the field read back at run time may differ slightly)."""
@@ -184,7 +199,8 @@ def study_offsets(s: dict, prof: dict) -> list:
         if c.get("target") == "grid":
             fw = plan_hfw(s, prof)
             return [[0.25 * fw, 0.0], [0.0, 0.25 * fw], [0.0, 0.0]]
-    return [[float(x), float(y)] for x, y in (s.get("points") or [])]
+    at = (s.get("eds") or {}).get("at_um")
+    return [[float(x), float(y)] for x, y in (s.get("points") or [])] + ([[float(at[0]), float(at[1])]] if at else [])
 
 
 def study_order(studies: dict) -> list:
@@ -617,6 +633,43 @@ class Run:
         self.results.update({"survey": act["id"], "restored": done, **({"restore_errors": errors} if errors else {})})
         return "done"
 
+    ARRIVAL_FIELDS_UM = (300.0, 100.0)   # the arrival's autofocus: this field first, the smaller if it shows no detail
+
+    def _arrival_focus(self) -> dict:
+        """The Phenom's autofocus, then a check image (512 px, 8 frames) scored like a contact-sheet tile; mostly
+        noise or blur (snr under 10 or sharpness under 0.05) -> autofocus again at a smaller field and check again.
+        2026-12-03: the paper at 5.3 kV in low vacuum came out as noise after arriving, and a later autofocus at
+        300 µm with 16 frames found it at once."""
+        from . import analysis
+        out, tries = {}, []
+        rng = self.a.hfw().get("range_m") or [0.0, 300e-6]
+        self.changed.add("hfw_m")
+        for f_um in self.ARRIVAL_FIELDS_UM:
+            t = {"field_um": f_um}
+            try:
+                self.hfw_safe(min(f_um * 1e-6, rng[1]))
+                t["wd_mm"] = round(self.a.autofocus("Auto") * 1e3, 4)
+            except Exception as e:  # noqa: BLE001 - the check says whether it matters
+                t["autofocus"] = f"{type(e).__name__}: {e}"
+            try:
+                img = self.a.acquire_sem({"size_px": [512, 512], "frames": 8}).get("array")
+                m = analysis.tile_metrics(img) if img is not None else {}
+            except Exception as e:  # noqa: BLE001
+                m = {"error": f"{type(e).__name__}: {e}"}
+            t["check"] = m
+            tries.append(t)
+            if m.get("snr", 0) >= 10 and m.get("sharpness", 0) >= 0.05:
+                break
+        out["autofocus"] = tries
+        last = tries[-1].get("check") or {}
+        if not (last.get("snr", 0) >= 10 and last.get("sharpness", 0) >= 0.05):
+            fields = ", ".join(f"{t_['field_um']:g}" for t_ in tries)
+            out["warning"] = (f"after autofocus at {fields} µm the image is "
+                              f"still mostly noise or blur (snr {last.get('snr')}, sharpness {last.get('sharpness')}):"
+                              " use more frames (8-16) and a focus on each study")
+            self.results.setdefault("warnings", []).append(f"stub {self._stub}: {out['warning']}")
+        return out
+
     def arrive(self, code: str, s: dict) -> dict:
         """The stage onto a stub of the survey: its socket's centre becomes home (offsets count from it, moves stay
         in its disc), its charge reduction set (and the vacuum waited for), the sample under the SEM, the WD found
@@ -651,12 +704,7 @@ class Run:
                 self.changed.add("wd_m")
             else:
                 out["wd"] = {"from": "as it was", "corr": c}
-            try:
-                self.hfw_safe(min(300e-6, (self.a.hfw().get("range_m") or [0, 300e-6])[1]))
-                self.changed.add("hfw_m")
-                out["autofocus_wd_mm"] = round(self.a.autofocus("Auto") * 1e3, 4)
-            except Exception as e:  # noqa: BLE001 - the study's own focus may still do
-                out["autofocus"] = f"{type(e).__name__}: {e}"
+            out.update(self._arrival_focus())
         try:
             wd_mm = round(self.a.wd()["wd_m"] * 1e3, 4)
             out["wd_mm"] = wd_mm
@@ -1342,14 +1390,21 @@ class Run:
         for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
             n = j * nx + i + 1
             mt = analysis.tile_metrics(t)
-            labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} C{mt['contrast']:.2f} F{mt['coverage'] * 100:.0f}%")
+            labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} N{mt['snr']:.0f} C{mt['contrast']:.2f} "
+                                 f"F{mt['coverage'] * 100:.0f}%")
             choice.append({"n": n, "tile": [i, j], "offset_um": at[(i, j)], **mt})
         try:
             render.png(self.folder / f"{name}_sheet.png", render.contact_sheet(tiles, nx, ny, labels))
             out["sheet"] = {"png": f"{name}_sheet.png", "tiles": choice,
-                            "legend": "S sharpness (0 blurred, ~1 and up crisp), C contrast (0-1), F coverage "
-                                      "(bright material, %); offset_um: the tile's centre from home (a survey: "
-                                      "from the stub's centre)"}
+                            "legend": "S sharpness, noise discounted (0 noise or blur, ~0.3 some edges, ~1 dense "
+                                      "crisp detail), N signal to noise (under ~10: mostly noise: more frames or "
+                                      "focus), C contrast (0-1), F coverage (bright material, %); offset_um: the "
+                                      "tile's centre from home (a survey: from the stub's centre)"}
+            noisy = [c["n"] for c in choice if c["snr"] < 10 or c["sharpness"] < 0.05]
+            if len(noisy) > len(choice) // 2:
+                out.setdefault("warnings", []).append(
+                    f"tiles {noisy} are mostly noise or blur (N under 10 or S under 0.05): focus at a smaller field "
+                    "and more frames before choosing regions (2026-12-03, the paper at 5.3 kV)")
         except Exception as e:  # noqa: BLE001 - the mosaic is the result
             out.setdefault("warnings", []).append(f"no contact sheet: {type(e).__name__}: {e}")
         side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
@@ -1585,6 +1640,10 @@ class Run:
             raise
         if st.get("acquiring"):
             raise RuntimeError("the EDS detector is counting for someone else (a spectrum started in the Phenom UI?)")
+        try:
+            self._eds_vacuum = (self.a.charge_reduction() or {}).get("target") or "Off"
+        except Exception:  # noqa: BLE001 - only for a warning
+            self._eds_vacuum = None
         t = st.get("temperature_k")
         if t is not None and t > 245.0:
             raise RuntimeError(f"the EDS detector is not cold yet ({t} K; it works at ~235 K)")
@@ -1758,6 +1817,11 @@ class Run:
         if r.get("axis"):
             out["axis"] = r["axis"]
         out["method"] = (sp.get("meta") or {}).get("method", "phenom")
+        cr = getattr(self, "_eds_vacuum", None)
+        if cr and cr != "Off":
+            # 2026-12-03, rock salt at 10 kV, charge reduction Low (9.7 Pa): ~690 cps in all, Cl missing on a crystal
+            out["warning"] = (f"charge reduction {cr}: the gas scatters the beam (a skirt around the spot) and cuts the "
+                              "count rate; elements around the spot can show and weak lines can be missed")
         if sp.get("stability"):
             out["stability"] = sp["stability"]
         out["_result"] = r
@@ -1784,9 +1848,15 @@ class Run:
             render.text(a, int(cx + 6), int(cy + 4), tag_fmt.format(n=n), (255, 220, 40), 2)
         return a
 
+    def _eds_go(self, s: dict):
+        """eds.at_um: the stage to that offset from home first (2026-12-03: spots elsewhere needed a move study)."""
+        at = (s.get("eds") or {}).get("at_um")
+        return self.goto(float(at[0]), float(at[1])) if at else None
+
     def run_eds_point(self, name: str, s: dict) -> dict:
         from . import render
         self._eds_ready()
+        moved = self._eds_go(s)
         set_, acq = self._prepare(s)
         f = s.get("focus") if "focus" in s else None
         focus = self.focus(f, s) if f else None
@@ -1797,7 +1867,7 @@ class Run:
         self._eds_view()
         out_spots = []
         self._partial = {"name": name, "kind": "eds_point", "setup": set_, "points": out_spots,
-                         "of": max(len(spots), 1)}
+                         "of": max(len(spots), 1), **({"move": moved} if moved else {})}
         try:
             if spots:
                 for n, (x, y) in enumerate(spots, 1):
@@ -1825,6 +1895,8 @@ class Run:
             render.png(self.folder / f"{name}_spots.png", self._mark(res["array"], spots, acq["size_px"]))
             files["spots"] = f"{name}_spots.png"
         out = {"ok": True, "kind": "eds_point", "setup": set_, "kv": kv, "files": files, "spectra": out_spots}
+        if moved:
+            out["move"] = moved
         if focus:
             out["focus"] = focus
         return out
@@ -1832,6 +1904,7 @@ class Run:
     def run_eds_grid(self, name: str, s: dict) -> dict:
         from . import eds, render
         self._eds_ready()
+        self._eds_go(s)
         set_, acq = self._prepare(s)
         f = s.get("focus") if "focus" in s else None
         focus = self.focus(f, s) if f else None
@@ -1924,6 +1997,7 @@ class Run:
         positions and fits from then on. Also PyPhenom's line energies against phnt's table (L1)."""
         from . import eds
         self._eds_ready()
+        self._eds_go(s)
         c = s.get("calibration") or {}
         els = list(c.get("elements") or [])
         set_, acq = self._prepare(s)
@@ -1958,12 +2032,20 @@ class Run:
                     if le > kv * 1000.0:
                         continue
                     pp = self.a.line_energy(el, nm)
-                    if pp is not None:
+                    if pp:                      # 0: PyPhenom has no energy for that line (Si Ka2, 2026-12-03)
                         table.append({"line": f"{el} {nm}", "phnt_ev": round(le, 1), "pyphenom_ev": round(pp, 1),
                                       "diff_ev": round(pp - le, 1)})
         out = {"ok": bool(cal.get("ok")), "kind": "calibration", "target": "eds_energy", "setup": set_, "kv": kv,
                "elements": els, "calibration": cal, "before": before, "spectrum": o, "line_table": table}
-        if cal.get("ok"):
+        prev = (store.read(self.CALIBRATION) or {}).get(f"{float(sp['kv']):.1f}") if cal.get("ok") else None
+        if cal.get("ok") and prev and _cal_better(prev, cal):
+            # a calibration on fewer lines does not replace a better one (2026-12-03: Si Ka alone, gain fixed at 1,
+            # replaced a five-line W/O calibration at 15 kV)
+            out["kept"] = None
+            out["not_kept"] = (f"the {float(sp['kv']):.1f} kV calibration of {prev.get('when')} (request "
+                               f"{prev.get('request')}) stays: {_used(prev)} lines, rms {prev.get('rms_ev')} eV, "
+                               f"against {_used(cal)} line(s) here")
+        elif cal.get("ok"):
             keep = store.read(self.CALIBRATION)
             keep[f"{float(sp['kv']):.1f}"] = {"offset_ev": cal["offset_ev"], "gain": cal["gain"],
                                               "rms_ev": cal["rms_ev"], "lines": cal["lines"], "request": self.id,
