@@ -278,6 +278,10 @@ class FakeAdapter(Adapter):
                 img = img.astype(np.uint8)
             else:
                 img = sem_image(*args, det_, bool(acq.get("hdr")))
+        if s.get("white_after_sed_on") and s.get("sed_just_on") and det in ("Sed", "Mix"):
+            # J7 (2026-12-03): the first SED image after switching it on, its contrast set too early: white
+            img = np.full((int(h), int(w)), 255, np.uint8)
+            set_state(sed_just_on=False)
         px = s["hfw_m"] * float(acq.get("scan_scale", 1.0)) / int(w)
         meta = {"pixel_m": [px, px], "stage_m": [s["stage"]["x_m"], s["stage"]["y_m"]],
                 "high_tension_v": s["high_tension_v"], "kv": abs(s["high_tension_v"]) / 1000.0, "wd_m": s["wd_m"],
@@ -379,7 +383,7 @@ class FakeAdapter(Adapter):
             raise AdapterError("no SED on this instrument")
         if sed.get("state") == "NotAllowed":
             raise AdapterError("the SED is not allowed now (it needs high vacuum)")
-        set_state(sed={"present": True, "state": "Enabled"})
+        set_state(sed={"present": True, "state": "Enabled"}, sed_just_on=True)
         return "Enabled"
 
     def set_view_detector(self, detector):

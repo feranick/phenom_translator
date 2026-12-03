@@ -14,6 +14,8 @@ def env(tmp_path, monkeypatch):
     for v in ("PHNT_PROFILE", "PHNT_MAX_MINUTES", "PHNT_PYPHENOM"):
         monkeypatch.delenv(v, raising=False)
     adapter._PPI.clear()
+    from phenom_translator import runner
+    monkeypatch.setattr(runner.Run, "SED_SETTLE_S", 0.01)      # 5 s on the XL
     yield
     adapter._PPI.clear()
     sys.modules.pop("PyPhenom", None)

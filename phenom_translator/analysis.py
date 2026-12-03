@@ -707,6 +707,17 @@ def _inside_point(m: np.ndarray, cx: float, cy: float) -> tuple[int, int]:
     return int(xs[k]), int(ys[k])
 
 
+def exposure(img) -> dict | None:
+    """The share of an integer image's pixels at its full scale's top (saturated) and at 0 (black); None for an
+    image that is not integer (no full scale to judge by)."""
+    a = np.asarray(img)
+    if a.dtype.kind not in "ui" or a.size == 0:
+        return None
+    top = np.iinfo(a.dtype).max
+    g = a if a.ndim == 2 else a.max(axis=-1)
+    return {"saturated": round(float(np.mean(g >= top)), 4), "black": round(float(np.mean(g <= 0)), 4)}
+
+
 def tile_metrics(img) -> dict:
     """Numbers that help choose among tiles (phase 5's contact sheet), each discounting the pixel noise (2026-12-03:
     the noise of an unfocused paper overview at 5.3 kV scored as sharp as crisp tiles):

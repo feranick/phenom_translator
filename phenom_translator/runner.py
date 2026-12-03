@@ -1268,6 +1268,25 @@ class Run:
         self._view_changed = True        # another signal: the contrast again
         return {k: round(v, 4) for k, v in got.items()}
 
+    SED_SETTLE_S = 5.0      # after switching the SED on, before its contrast is set (J7: under ~10 s)
+    EXPOSURE_BAD = 0.5      # an image this much saturated or black is taken again once, after auto contrast
+
+    def _acquire_checked(self, acq: dict, s: dict) -> tuple[dict, float, dict | None]:
+        """An image, checked: mostly saturated or black (the contrast wrong for what the detector sees now), the
+        Phenom's automatic contrast and the image once more, unless the study turned auto_contrast off. Returns
+        (result, seconds, what was redone or None)."""
+        from . import analysis
+        res, dt = self._acquire(acq)
+        ex = analysis.exposure(res.get("array")) if res.get("array") is not None else None
+        if not ex or max(ex.values()) < self.EXPOSURE_BAD or (s.get("setup") or {}).get("auto_contrast") is False:
+            return res, dt, None
+        why = "saturated" if ex["saturated"] >= ex["black"] else "black"
+        self.log(f"image {why} ({ex[why] * 100:.0f} %): auto contrast and again")
+        cb = self.cb_for(acq.get("detector", "All"), {"setup": {"auto_contrast": True}})
+        res2, dt2 = self._acquire(acq)
+        ex2 = analysis.exposure(res2.get("array")) if res2.get("array") is not None else None
+        return res2, round(dt + dt2, 2), {"first": {why: ex[why]}, "auto_contrast": cb, "after": ex2}
+
     def sed_for(self, detector: str):
         if detector not in ("Sed", "Mix"):
             return
@@ -1284,6 +1303,10 @@ class Run:
         if got != "Enabled":
             raise RuntimeError(f"the SED did not enable ({got})")
         self._view_changed = True      # J6: the SED image with the BSD's contrast came out nearly black
+        # J7 (2026-12-03): the automatic contrast right after the SED came on set the brightness too low (0.23
+        # against 0.31 ~10 s later, twice): the first image white. Its signal settles first
+        self.log(f"the SED is on: {self.SED_SETTLE_S:g} s for its signal to settle")
+        self._wait_until(time.time() + self.SED_SETTLE_S)
 
     def cb_for(self, detector: str, s: dict) -> dict | None:
         """The Phenom's automatic contrast and brightness when what the detector sees changed (the sample just
@@ -1412,12 +1435,12 @@ class Run:
         pts = s.get("points") or []
         if not pts:
             focus = self.focus(f, s) if f else None
-            res, dt = self._acquire(acq)
+            res, dt, redo = self._acquire_checked(acq, s)
             geo = self._image_geometry(res, acq)
             files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt, "focus": focus,
-                                           **({"geometry": geo} if geo else {})})
+                                           **({"geometry": geo} if geo else {}), **({"retaken": redo} if redo else {})})
             out = {"ok": True, "kind": "image", "files": files, "setup": set_, "seconds": dt, "meta": res.get("meta"),
-                   **({"geometry": geo} if geo else {})}
+                   **({"geometry": geo} if geo else {}), **({"retaken": redo} if redo else {})}
             if focus:
                 out["focus"] = focus
             return out
@@ -1427,13 +1450,13 @@ class Run:
         for i, (x, y) in enumerate(pts):
             pos = self.goto(float(x), float(y))
             focus = self.focus(f, s) if f and (i == 0 or (every and i % every == 0)) else None
-            res, dt = self._acquire(acq)
+            res, dt, redo = self._acquire_checked(acq, s)
             pn = f"{name}_p{i + 1:02d}"
             geo = self._image_geometry(res, acq)
             files = self._save(pn, res, {"setup": set_, "acquire": acq, "seconds": dt, "point": pos, "focus": focus,
                                          **({"geometry": geo} if geo else {})})
             shots.append({"point": i + 1, **pos, "files": files, "seconds": dt,
-                          **({"focus": focus} if focus else {})})
+                          **({"focus": focus} if focus else {}), **({"retaken": redo} if redo else {})})
             self.state(point=i + 1, points=len(pts))
         return {"ok": True, "kind": "image", "points": shots, "setup": set_,
                 "files": {"png": [p["files"].get("png") for p in shots if p["files"].get("png")]}}
@@ -1548,7 +1571,13 @@ class Run:
             t.append(time.time())
             focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
             t.append(time.time())
-            res, dt = self._acquire(acq)
+            # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
+            if n == 0:
+                res, dt, redo = self._acquire_checked(acq, s)
+                if redo:
+                    self._partial["retaken_first_tile"] = redo
+            else:
+                res, dt = self._acquire(acq)
             t.append(time.time())
             tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
             files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
@@ -1568,7 +1597,9 @@ class Run:
             # set once (2026-12-03, 2026.12.03.5: taken between the tiles with the normal image's contrast, EastWest
             # came out black and the normal tiles' brightness wandered, gains 0.59-1.47)
             spent["image"] += self._topo_passes(name, acq, order, nx, ny, sx, sy, topo, shots)
-        out = {"ok": True, "kind": "montage", "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
+        redo0 = self._partial.get("retaken_first_tile")
+        out = {"ok": True, "kind": "montage", **({"retaken_first_tile": redo0} if redo0 else {}),
+               "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
                "step_um": [round(sx, 3), round(sy, 3)], "pixel_um": round(px, 5), "setup": set_,
                "tile_files": [p["files"].get("tiff") for p in shots],
                "seconds_in": {k: round(v, 1) for k, v in spent.items()}}
@@ -1786,7 +1817,12 @@ class Run:
         for k in range(count):
             if k and interval:
                 self._wait_until(t0 + k * interval)
-            res, dt = self._acquire(acq)
+            if k == 0:                       # the first checked; the contrast then holds for the series
+                res, dt, redo = self._acquire_checked(acq, s)
+                if redo:
+                    self._partial["retaken_first"] = redo
+            else:
+                res, dt = self._acquire(acq)
             sn = f"{name}_{k + 1:03d}"
             arr = res.get("array")
             rec = {"index": k + 1, "t_s": round(time.time() - t0, 2), "seconds": dt}
@@ -1806,7 +1842,9 @@ class Run:
             rec["files"] = self._save(sn, res, {"setup": set_, "acquire": acq, **rec})
             shots.append(rec)
             self.state(point=k + 1, points=count)
-        out = {"ok": True, "kind": "series", "count": count, "interval_s": interval, "setup": set_, "images": shots,
+        out = {"ok": True, "kind": "series", **({"retaken_first": self._partial["retaken_first"]}
+                                               if self._partial.get("retaken_first") else {}),
+               "count": count, "interval_s": interval, "setup": set_, "images": shots,
                "files": {"png": [r["files"].get("png") for r in shots if r["files"].get("png")]}}
         if focus:
             out["focus"] = focus
@@ -1916,7 +1954,7 @@ class Run:
         f = s.get("focus") if "focus" in s else None
         focus = self.focus(f, s) if f else None
         p = s.get("particles") or {}
-        res, dt = self._acquire(acq)
+        res, dt, _ = self._acquire_checked(acq, s)
         files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
         if res.get("array") is None:
             raise RuntimeError("the particle analysis needs the image's pixels, which were not readable")
@@ -2165,7 +2203,7 @@ class Run:
 
     def _spots_image(self, name: str, s: dict, set_: dict, acq: dict):
         """The image the spots are placed on (and shown on): one SEM image of the field."""
-        res, dt = self._acquire(acq)
+        res, dt, _ = self._acquire_checked(acq, s)
         files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
         return res, files
 

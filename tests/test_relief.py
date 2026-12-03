@@ -256,3 +256,30 @@ def test_the_question_says_what_mix_is(monkeypatch):
 def test_sed_fraction_needs_mix():
     v = api.validate({"x": {**IMG, "kind": "image", "setup": {"detector": "All", "sed_fraction": 0.5}}})
     assert not v["x"]["ok"] and "goes with detector Mix" in " ".join(v["x"]["errors"])
+
+
+def test_a_white_first_image_after_the_sed_comes_on_is_taken_again(capsys):
+    # J7 (2026-12-03): the first Mix image after the SED came on was white; the next was right
+    fake.set_state(sed={"present": True, "state": "Disabled"}, white_after_sed_on=True)
+    res, f = _done({"mx": {**IMG, "kind": "image", "setup": {"detector": "Mix"}}})
+    m = res["studies"]["mx"]
+    assert m["ok"], m
+    r = m["retaken"]
+    assert r["first"]["saturated"] == 1.0 and r["after"]["saturated"] < 0.5 and r["auto_contrast"]
+    out = capsys.readouterr().out
+    assert "the SED is on" in out and out.index("the SED is on") < out.index("image saturated")
+
+
+def test_no_retake_when_auto_contrast_is_off():
+    fake.set_state(sed={"present": True, "state": "Disabled"}, white_after_sed_on=True)
+    res, f = _done({"mx": {**IMG, "kind": "image", "setup": {"detector": "Sed", "auto_contrast": False}}})
+    m = res["studies"]["mx"]
+    assert m["ok"] and "retaken" not in m
+
+
+def test_exposure_of_an_image():
+    from phenom_translator import analysis
+    a = np.zeros((10, 10), np.uint8)
+    a[:6] = 255
+    assert analysis.exposure(a) == {"saturated": 0.6, "black": 0.4}
+    assert analysis.exposure(np.zeros((4, 4))) is None
