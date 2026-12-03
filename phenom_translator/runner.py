@@ -161,6 +161,32 @@ def write_stop(request: str = "*", by: str = "phnt stop") -> Path:
 
 # --------------------------------------------------------------------------------------------- the run
 
+def study_offsets(s: dict, prof: dict) -> list:
+    """The stage offsets (µm from home) a study goes to (for a montage: its tiles' centres, from the field asked
+    for; the field read back at run time may differ slightly)."""
+    k = s["kind"]
+    if k == "move":
+        m = s.get("move") or {}
+        return [[0.0, 0.0]] if m.get("to_home") else [[float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0))]]
+    if k == "montage":
+        from . import plan
+        nx, ny, _ = plan.montage_grid(s, prof)
+        fw = plan.hfw_um(s.get("acquire") or {}, prof)
+        w, h = (s.get("acquire") or {}).get("size_px") or [1024, 1024]
+        ov = (s.get("montage") or {}).get("overlap", 0.15)
+        return [list(montage_offset(i, j, nx, ny, fw * (1 - ov), fw * h / w * (1 - ov)))
+                for j in range(ny) for i in range(nx)]
+    if k == "calibration":
+        c = s.get("calibration") or {}
+        d = float(c.get("distance_um", 1000.0 if c.get("target") == "stage_repeatability" else 0.0))
+        if c.get("target") == "stage_repeatability":
+            return [[d, 0.0], [0.0, 0.0]]
+        if c.get("target") == "grid":
+            fw = plan_hfw(s, prof)
+            return [[0.25 * fw, 0.0], [0.0, 0.25 * fw], [0.0, 0.0]]
+    return [[float(x), float(y)] for x, y in (s.get("points") or [])]
+
+
 def study_order(studies: dict) -> list:
     """The studies in the order of their names, numbers as numbers (1_a, 2_b, 10_c): what reaches phnt may have its
     keys reordered on the way (2026-12-01: the app's call came sorted by name), so the order is a rule, not luck."""
@@ -226,6 +252,9 @@ class Run:
         self._view_changed = False   # the sample went under the SEM, or the SED came on: contrast to be set again
         self._partial = None         # a points study's finished points, kept if it is stopped
         self._exclusive = False      # PyPhenom's exclusive access held
+        self.survey_id = self.req.get("survey")          # a request inside an approved survey (phase 5)
+        self._stub = None                                # the stub the stage is on, inside a survey
+        self._move_limit_um = None                       # inside a survey: the stub's usable radius
 
     # ---- state -------------------------------------------------------------------------------------------------
     def state(self, **kw):
@@ -351,29 +380,7 @@ class Run:
 
     # ---- confirmation ------------------------------------------------------------------------------------------
     def _offsets(self, s: dict) -> list:
-        """The stage offsets (µm from home) a study goes to (for a montage: its tiles' centres, from the field
-        asked for; the field read back at run time may differ slightly)."""
-        k = s["kind"]
-        if k == "move":
-            m = s.get("move") or {}
-            return [[0.0, 0.0]] if m.get("to_home") else [[float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0))]]
-        if k == "montage":
-            from . import plan
-            nx, ny, _ = plan.montage_grid(s, self.prof)
-            fw = plan.hfw_um(s.get("acquire") or {}, self.prof)
-            w, h = (s.get("acquire") or {}).get("size_px") or [1024, 1024]
-            ov = (s.get("montage") or {}).get("overlap", 0.15)
-            return [list(montage_offset(i, j, nx, ny, fw * (1 - ov), fw * h / w * (1 - ov)))
-                    for j in range(ny) for i in range(nx)]
-        if k == "calibration":
-            c = s.get("calibration") or {}
-            d = float(c.get("distance_um", 1000.0 if c.get("target") == "stage_repeatability" else 0.0))
-            if c.get("target") == "stage_repeatability":
-                return [[d, 0.0], [0.0, 0.0]]
-            if c.get("target") == "grid":
-                fw = plan_hfw(s, self.prof)
-                return [[0.25 * fw, 0.0], [0.0, 0.25 * fw], [0.0, 0.0]]
-        return [[float(x), float(y)] for x, y in (s.get("points") or [])]
+        return study_offsets(s, self.prof)
 
     @staticmethod
     def _device(s: dict) -> str | None:
@@ -491,8 +498,8 @@ class Run:
         return (f"phnt request {self.id}: " + "; ".join(parts) + ". " + "; ".join(tail)
                 + "; kV, spot, field width and WD are put back at the end. Go ahead?")
 
-    def confirm(self, names):
-        q = self.question(study_order({n: None for n in names}))
+    def confirm(self, names, q: str | None = None):
+        q = q or self.question(study_order({n: None for n in names}))
         where = "in the chat" + (" or in the panel on the PC" if panel_alive() else "")
         self.state(state="awaiting_confirmation", question=q, answer_where=where)
         self.log(f"asking ({where}): {q}")
@@ -533,6 +540,133 @@ class Run:
                 return
             time.sleep(0.2)
         raise Stop(f"no answer within {confirm_timeout_s():.0f} s")
+
+    # ---- phase 5: surveys ----------------------------------------------------------------------------------------
+    def approve_survey(self) -> str:
+        """The survey's one question: what is found is read (to put back at its end), the operator answers; a Yes
+        makes it the active survey. Nothing on the instrument changes."""
+        from . import survey
+        sv, sid = self.req["survey_new"], self.id
+        est = survey.estimate(sv, self.prof)
+        self.found = self.a.as_found()
+        try:
+            self.found["charge_reduction"] = (self.a.charge_reduction() or {}).get("target")
+        except Exception:  # noqa: BLE001
+            pass
+        self.results["as_found"] = self.found
+        try:
+            self.confirm(list(sv.get("stubs") or {}), survey.question(sid, sv, self.prof, est))
+        except Stop as e:
+            self.results["stopped"] = str(e)
+            return "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped"
+        by = (self.results.get("confirmations") or [{}])[-1].get("by")
+        store.write_json(survey.active_path(), {
+            "id": sid, "state": "approved", "approved": time.strftime("%Y-%m-%d %H:%M:%S"), "by": by,
+            "survey": sv, "estimate": est, "as_found": {k: v for k, v in self.found.items() if k != "raw"},
+            "folder": str(self.folder), "used_s": 0.0, "stubs": {}, "requests": []})
+        self.results["survey"] = {"id": sid, "approved": True, "estimate_min": est["minutes"]}
+        return "done"
+
+    def end_survey(self) -> str:
+        """The survey's end: what was found at its start put back (stage if it was under the SEM, kV, spot, WD,
+        charge reduction), the survey closed."""
+        from . import survey
+        act = survey.active()
+        if not act or act.get("id") != self.req["survey_end"]:
+            self.results["error"] = f"no active survey {self.req['survey_end']}"
+            return "failed"
+        if exclusive_wanted():
+            self.a.exclusive_get(f"phnt: {self.id}")
+            self._exclusive = True
+        f = act.get("as_found") or {}
+        self.found = f
+        done, errors = {}, {}
+        if f.get("device") == "Sem" and f.get("stage_m"):
+            try:
+                st = self.a.move_to(*f["stage_m"])
+                done["stage_m"] = [st["x_m"], st["y_m"]]
+            except Exception as e:  # noqa: BLE001
+                errors["stage"] = f"{type(e).__name__}: {e}"
+        for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("wd_m", self.a.set_wd)):
+            if f.get(key) is not None:
+                try:
+                    done[key] = fn(f[key])
+                except Exception as e:  # noqa: BLE001
+                    errors[key] = f"{type(e).__name__}: {e}"
+        if f.get("charge_reduction"):
+            try:
+                cr = self.a.charge_reduction() or {}
+                if cr.get("target") != f["charge_reduction"]:
+                    done["charge_reduction"] = self.a.set_charge_reduction(f["charge_reduction"]).get("target")
+            except Exception as e:  # noqa: BLE001
+                errors["charge_reduction"] = f"{type(e).__name__}: {e}"
+        if self._exclusive:
+            self.a.exclusive_release()
+            self._exclusive = False
+        act["state"] = "ended" if act.get("state") == "approved" else act.get("state")
+        act["ended"] = act.get("ended") or time.strftime("%Y-%m-%d %H:%M:%S")
+        act["restored"] = done
+        if errors:
+            act["restore_errors"] = errors
+        try:
+            from pathlib import Path
+            store.write_json(Path(act["folder"]) / "survey_summary.json", act)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"summary: {e}")
+        survey.active_path().unlink()
+        self.results.update({"survey": act["id"], "restored": done, **({"restore_errors": errors} if errors else {})})
+        return "done"
+
+    def arrive(self, code: str, s: dict) -> dict:
+        """The stage onto a stub of the survey: its socket's centre becomes home (offsets count from it, moves stay
+        in its disc), its charge reduction set (and the vacuum waited for), the sample under the SEM, the WD found
+        for it (the one seen before on it, or a focus search: each stub sits at its own height on a manual-height
+        holder)."""
+        from . import survey
+        act = survey.active()
+        sv = act["survey"]
+        x_m, y_m, r_um = survey.socket_centre(self.prof, sv, code)
+        out = {"socket_mm": [round(x_m * 1e3, 4), round(y_m * 1e3, 4)]}
+        self.home, self._move_limit_um, self._stub = [x_m, y_m], r_um, code
+        self.results["home_m"] = list(self.home)
+        cr = ((sv["stubs"][code].get("setup") or {}).get("charge_reduction"))
+        if cr:
+            now = (self.a.charge_reduction() or {}).get("target")
+            if now != cr:
+                self.changed.add("charge_reduction")
+                self.a.set_charge_reduction(cr)
+                out["charge_reduction"] = cr
+                out["vacuum"] = self.wait_vacuum(timeout_s=240.0)
+        self.need_device("Sem")
+        out["move"] = self.goto(0.0, 0.0)
+        seen = ((act.get("stubs") or {}).get(code) or {}).get("wd_mm")
+        if seen:
+            self.changed.add("wd_m")
+            self.a.set_wd(seen / 1000.0)
+            out["wd"] = {"from": "this stub before", "wd_mm": seen}
+        else:
+            c = self._detail()
+            if c is None or c < 0.3:
+                out["wd"] = self.focus_search(self.a.wd()["wd_m"])
+                self.changed.add("wd_m")
+            else:
+                out["wd"] = {"from": "as it was", "corr": c}
+            try:
+                self.hfw_safe(min(300e-6, (self.a.hfw().get("range_m") or [0, 300e-6])[1]))
+                self.changed.add("hfw_m")
+                out["autofocus_wd_mm"] = round(self.a.autofocus("Auto") * 1e3, 4)
+            except Exception as e:  # noqa: BLE001 - the study's own focus may still do
+                out["autofocus"] = f"{type(e).__name__}: {e}"
+        try:
+            wd_mm = round(self.a.wd()["wd_m"] * 1e3, 4)
+            out["wd_mm"] = wd_mm
+            act = survey.active()
+            act.setdefault("stubs", {}).setdefault(code, {"studies": [], "seconds": 0.0})["wd_mm"] = wd_mm
+            store.write_json(survey.active_path(), act)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"stub WD: {e}")
+        self.log(f"on stub {code}: {out}")
+        return out
 
     # ---- setup and restore -------------------------------------------------------------------------------------
     def _preset(self, block: str, v):
@@ -576,6 +710,10 @@ class Run:
                 done["scan"] = self.a.eds_scan(v.get("center") or [0.0, 0.0], v.get("size_px"))
             except Exception as e:  # noqa: BLE001
                 errors["scan"] = f"{type(e).__name__}: {e}"
+        if self.survey_id and not self.req.get("survey_end"):
+            # inside a survey the stage, the stub's settings, its WD and the device stay for the next request; the
+            # survey's end puts back what was found at its start (end_survey)
+            self.changed -= {"stage", "kv", "spot", "wd_m", "device", "charge_reduction"}
         if "stage" in self.changed and self.home:
             try:
                 st = self.a.move_to(*self.home)
@@ -628,7 +766,12 @@ class Run:
             extra.setdefault("warnings", []).append(f"TIFF not saved: {type(e).__name__}: {e}")
         if acq.get("array") is not None:
             try:
-                render.png(self.folder / f"{name}.png", render.preview(acq["array"], 1024))
+                pv = render.preview(acq["array"], 1024)
+                pm = ((acq.get("meta") or {}).get("pixel_m") or [None])[0]
+                if pm:
+                    # a scale bar on the preview (phase 5: images chosen for a report carry their scale)
+                    pv = render.scale_bar(pv, pm * 1e6 * acq["array"].shape[1] / pv.shape[1])
+                render.png(self.folder / f"{name}.png", pv)
                 files["png"] = f"{name}.png"
             except Exception as e:  # noqa: BLE001 - the TIFF is the result; a preview that fails is a warning
                 a = acq["array"]
@@ -890,8 +1033,12 @@ class Run:
         if self.home is None:
             raise RuntimeError("no start position yet (the sample is under the NavCam): moves are made under the SEM")
         lim = self.prof["limits"]["max_move_mm"] * 1000.0
+        if self._move_limit_um is not None:          # inside a survey: the stub's disc, from its centre
+            lim = self._move_limit_um
         if math.hypot(x_um, y_um) > lim + 1e-6:
-            raise RuntimeError(f"({x_um}, {y_um}) µm is beyond limits.max_move_mm {lim / 1000} mm from home")
+            raise RuntimeError(f"({x_um}, {y_um}) µm is beyond {lim / 1000:.3f} mm from "
+                               + (f"stub {self._stub}'s centre" if self._stub else
+                                  "home (limits.max_move_mm)"))
         x, y = self.home[0] + x_um * 1e-6, self.home[1] + y_um * 1e-6
         nav = self.a.quick().get("operational_mode") in NAVCAM_MODES
         if self.stroke:
@@ -1187,7 +1334,24 @@ class Run:
         m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if ref.max() <= 255 else \
             np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535).astype(np.uint16)
         render.tiff(self.folder / f"{name}.tiff", m8)
-        render.png(self.folder / f"{name}.png", render.preview(m8, 2048))
+        pv = render.preview(m8, 2048)
+        render.png(self.folder / f"{name}.png", render.scale_bar(pv, px * scale * m8.shape[1] / pv.shape[1]))
+        # the contact sheet: the tiles as laid out, numbered in reading order, each with its numbers, to choose
+        # regions from in one look (phase 5); each tile's stage offset to go back to it
+        choice, labels = [], {}
+        for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
+            n = j * nx + i + 1
+            mt = analysis.tile_metrics(t)
+            labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} C{mt['contrast']:.2f} F{mt['coverage'] * 100:.0f}%")
+            choice.append({"n": n, "tile": [i, j], "offset_um": at[(i, j)], **mt})
+        try:
+            render.png(self.folder / f"{name}_sheet.png", render.contact_sheet(tiles, nx, ny, labels))
+            out["sheet"] = {"png": f"{name}_sheet.png", "tiles": choice,
+                            "legend": "S sharpness (0 blurred, ~1 and up crisp), C contrast (0-1), F coverage "
+                                      "(bright material, %); offset_um: the tile's centre from home (a survey: "
+                                      "from the stub's centre)"}
+        except Exception as e:  # noqa: BLE001 - the mosaic is the result
+            out.setdefault("warnings", []).append(f"no contact sheet: {type(e).__name__}: {e}")
         side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
                                            "mosaic_pixel_um": round(px * scale, 5)}, "tiles": shots}
         store.write_json(self.folder / f"{name}.json", side)
@@ -1913,11 +2077,21 @@ class Run:
         try:
             self.state(state="starting", pid=os.getpid())
             self.a = adapter.get()
+            if self.req.get("survey_new"):
+                final = self.approve_survey()
+                return 0 if final == "done" else 1
+            if self.req.get("survey_end"):
+                final = self.end_survey()
+                return 0 if final == "done" else 1
             self.precheck()
             names = study_order(self.studies)
             policy = confirm_policy()
             self.results["confirm_policy"] = policy
-            if policy == "request":
+            if self.survey_id:
+                # inside an approved survey: the operator's Yes was given once for it (run_studies checked this
+                # request against it)
+                self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": f"survey {self.survey_id}"}]
+            elif policy == "request":
                 self.confirm(names)
             if exclusive_wanted():
                 self.a.exclusive_get(f"phnt: {self.id}")
@@ -1950,6 +2124,8 @@ class Run:
                 t0 = time.time()
                 self._partial = None
                 try:
+                    if self.survey_id and s.get("stub") and s["stub"] != self._stub:
+                        self.results.setdefault("arrivals", {})[s["stub"]] = self.arrive(s["stub"], s)
                     r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
                          "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
                          "calibration": self.run_calibration, "particles": self.run_particles,
@@ -1996,6 +2172,13 @@ class Run:
             ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok"))
             self.results["state"] = final
             store.write_json(self.folder / "results.json", self.results)
+            if self.survey_id and not self.req.get("survey_new") and not self.req.get("survey_end"):
+                try:
+                    from . import survey
+                    survey.record(self.survey_id, self.id, self.studies, self.results,
+                                  time.time() - self.started, final)
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"survey record: {e}")
             self.state(state=final, study=None, question=None, answer_where=None, studies_ok=ok_n,
                        studies_failed=len(self.results["studies"]) - ok_n,
                        message=self.results.get("stopped") or self.results.get("error"))

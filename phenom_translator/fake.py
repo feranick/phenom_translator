@@ -169,6 +169,14 @@ class FakeAdapter(Adapter):
     def charge_reduction(self):
         return copy.deepcopy(self.s["charge_reduction"])
 
+    def set_charge_reduction(self, target):
+        cr = copy.deepcopy(self.s["charge_reduction"])
+        if target not in cr.get("allowed", []):
+            raise AdapterError(f"charge reduction {target} is not allowed now ({', '.join(cr.get('allowed', []))})")
+        cr.update(target=target, stable=True, pressure_pa={"Off": 0.1, "Low": 10.0, "High": 60.0}.get(target, 0.1))
+        set_state(charge_reduction=cr, charge_reductions=int(self.s.get("charge_reductions", 0)) + 1)
+        return self.charge_reduction()
+
     def exclusive(self):
         return dict(self.s["exclusive"])
 

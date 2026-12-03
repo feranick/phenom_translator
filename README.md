@@ -70,6 +70,7 @@ PC's screen (planning.md, Q23).
 | `phnt instrument discover` | The same plus the instrument's properties, saved; writes `profile.proposed.json` |
 | `phnt profile show / default / propose / import FILE / set KEY VALUE` | The machine profile; only a person imports or changes it |
 | `phnt report [--watch S] [--every S] [--out FILE]` | Everything for a test session in two files (short text, full JSON): versions, the instrument now, the profile and proposal, the simulator; `--watch` reads every 0.5 s (a full status every 30 s) and lists every change of state and read error while someone uses the Phenom UI |
+| `phnt holder show / here CODE / set CODE X_MM Y_MM / grid / exclude A B / remove CODE` | The holder map (phase 5): a person records socket centres (`here`: the stage now, under the SEM); `grid` writes every socket of the layout (`--layout xl-36`, the XL multi-stub holder: 1-36 and a-q as engraved), fitted to the centred ones; `--d MM` stub diameter (default 10), `--type`, `--who` |
 | `phnt run studies.json` | Runs the studies (2b: `image`, `navcam`, `move`, `focus`) in the background; prints the request id |
 | `phnt request status / confirm ID yes\|no / cancel [ID]` | A request's state and results; the operator's answer; STOP |
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
@@ -156,7 +157,10 @@ on this instrument; benchmarks with known answers come with each phase.
 tool asks. Tools: `study_format`, `validate_studies`, `instrument` (status, discover); from 2a `run_studies` (returns
 at once with the request id), `study_status` (the state; `awaiting_confirmation` with the question the person
 answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG), `panel_access` (a one-time link to the network panel and the certificate's
-fingerprint, when the person asks).
+fingerprint, when the person asks); from phase 5 `holder_map` (the holder's socket codes and centres),
+`survey_format`, `validate_survey`, `start_survey` (the operator's one Yes for a whole survey), `survey_status`
+(per stub: studies, minutes against the estimate, time left) and `end_survey` (puts back what was found); inside a
+survey, `run_studies(studies, survey=<id>)` with each study's `stub` runs without a new question.
 Later: `get_file`, `run_benchmarks`.
 
 **A request**: the runner takes phnt's lock (one request at a time), checks the instrument (Operational, door
@@ -204,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.02.26 | 5 | **phase 5**: holder map, surveys approved once (stubs, settings per stub, time estimate), contact sheets, scale bars |
 | 2026.12.02.25 | 4 | Particle spectra at the point deepest inside each particle; max_spots filled from the particles inside the live frame |
 | 2026.12.02.24 | 4 | Particle labelling in one pass (minutes before on a dense powder); short spectra not re-read for long; STOP's record in the status; faster grids |
 | 2026.12.02.23 | 4 | Spectra read only once their live time is in; STOP watched on its own and its timing recorded; a busy detector refused before the question; La2 and crowded lines in the calibration; W M not taken for Sr, W Mz not for Se |

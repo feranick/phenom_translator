@@ -13,6 +13,7 @@ switch the beam on for a study.
 from __future__ import annotations
 
 import copy
+import math
 import datetime as _dt
 import json
 from pathlib import Path
@@ -59,6 +60,10 @@ DEFAULT = {
         "eds_overhead_s": 0.07, "eds_real_per_live": 1.2, "spot_move_s": 0.6,
         "stage_mm_per_s": 15.0, "stage_settle_s": 5.0, "autofocus_s": 8.2, "navcam_s": 2.0,
         "standby_to_operational_s": 30.0},
+    # the holders' sockets, recorded by a person (phase 5): {holder type: {"name", "sockets": {code: {"x_mm",
+    # "y_mm", "d_mm", "name"?}}, "excludes": [[code, code], ...], "recorded_at", "recorded_by"}}; stage positions
+    # read under the SEM at each socket's centre
+    "holders": {},
     "timing_source": {"image_overhead_s": "measured", "dwell_default_us": "measured (2048x2048x16 in 14.3 s, 2026-12-01; 512x512x2 in 0.17 s)",
                       "eds_overhead_s": "measured", "eds_real_per_live": "measured", "spot_move_s": "measured 0.03 s for the move; with the 0.5 s settle and the readback since 2026.12.02.13 (L2)",
                       "stage_mm_per_s": "measured roughly (18 mm moves with a 256 px image every ~1.5 s, J4 2026-12-01)",
@@ -238,6 +243,163 @@ def set_value(key: str, value) -> dict:
         return {"ok": False, "errors": errors}
     save(p)
     return {"ok": True, "key": key, "value": value}
+
+
+STUB_D_MM = 10.0       # the standard round stub (Nicola, 2026-12-02: ~1 cm)
+
+
+def holder(p: dict, htype=None) -> dict | None:
+    """The holder map for a holder type (the profile's holder type by default), or None."""
+    t = str(htype if htype is not None else p["instrument"].get("holder_type"))
+    return (p.get("holders") or {}).get(t)
+
+
+def _code_ok(code: str) -> bool:
+    return bool(code) and len(code) <= 8 and all(c.isalnum() or c in "-_" for c in code)
+
+
+def holder_set_socket(htype, code: str, x_mm: float, y_mm: float, d_mm: float = STUB_D_MM, name: str = "",
+                      who: str = "") -> dict:
+    """A socket's code and the stage position of its centre (mm, read under the SEM), by a person."""
+    if not _code_ok(code):
+        return {"ok": False, "error": f"socket code {code!r}: up to 8 letters, digits, - and _"}
+    p = load()
+    xr, yr = p["ranges"]["stage_x_mm"], p["ranges"]["stage_y_mm"]
+    if not (xr[0] <= x_mm <= xr[1] and yr[0] <= y_mm <= yr[1]):
+        return {"ok": False, "error": f"({x_mm}, {y_mm}) mm is outside the stage's range {xr} x {yr}"}
+    if not 1.0 <= d_mm <= 60.0:
+        return {"ok": False, "error": f"stub diameter {d_mm} mm: 1 to 60"}
+    hs = p.setdefault("holders", {})
+    h = hs.setdefault(str(htype), {"name": p["instrument"].get("holder") if str(htype) == str(
+        p["instrument"].get("holder_type")) else None, "sockets": {}, "excludes": []})
+    h["sockets"][code] = {"x_mm": round(float(x_mm), 4), "y_mm": round(float(y_mm), 4), "d_mm": float(d_mm),
+                          "measured": True, **({"name": name} if name else {})}
+    h["recorded_at"], h["recorded_by"] = _now(), who or None
+    save(p)
+    return {"ok": True, "holder_type": str(htype), "socket": code, **h["sockets"][code]}
+
+
+# The holder layouts phnt knows: codes as engraved, positions in pitches from the holder's centre (+x right, +y up
+# as the stage). "xl-36": the XL multi-stub holder seen on the NavCam 2026-12-02: numbered sockets 1-36 in a 6 x 6
+# grid, numbered by rows from the top left, and lettered sockets a-q at the centres of the squares between them
+# (a b c / d e f / g h i j k / l m n / o p q); 'i' at the centre (stage 0, 0 under the NavCam's 100 mm field).
+def _xl36() -> dict:
+    out = {}
+    for n in range(36):
+        r, c = divmod(n, 6)
+        out[str(n + 1)] = (c - 2.5, 2.5 - r)
+    letters = {0.5: ("a", [0.5, 2.5, 4.5]), 1.5: ("def", [1.5, 2.5, 3.5]), 2.5: ("ghijk", [0.5, 1.5, 2.5, 3.5, 4.5]),
+               3.5: ("lmn", [1.5, 2.5, 3.5]), 4.5: ("opq", [0.5, 2.5, 4.5])}
+    letters[0.5] = ("abc", [0.5, 2.5, 4.5])
+    for r, (codes, cols) in letters.items():
+        for code, c in zip(codes, cols):
+            out[code] = (c - 2.5, 2.5 - r)
+    return out
+
+
+LAYOUTS = {"xl-36": {"doc": "6 x 6 numbered sockets (1-36, by rows from the top left) and lettered ones (a-q) "
+                            "between them; 'i' at the centre", "pitch_mm": 15.35, "sockets": _xl36}}
+
+
+def _fit_similarity(nominal: list, measured: list):
+    """Least-squares x' = s R x + t (2-D, no reflection) from point pairs; returns (s, theta, tx, ty)."""
+    import numpy as np
+    a, b = np.asarray(nominal, float), np.asarray(measured, float)
+    ma, mb = a.mean(0), b.mean(0)
+    a0, b0 = a - ma, b - mb
+    sxx = (a0 * a0).sum()
+    num = (a0[:, 0] * b0[:, 1] - a0[:, 1] * b0[:, 0]).sum()
+    den = (a0[:, 0] * b0[:, 0] + a0[:, 1] * b0[:, 1]).sum()
+    th = math.atan2(num, den)
+    sc = math.hypot(num, den) / sxx if sxx > 0 else 1.0
+    c, s_ = math.cos(th), math.sin(th)
+    tx = mb[0] - sc * (c * ma[0] - s_ * ma[1])
+    ty = mb[1] - sc * (s_ * ma[0] + c * ma[1])
+    return sc, th, tx, ty
+
+
+def holder_grid(htype, layout: str = "xl-36", pitch_mm: float | None = None, d_mm: float = STUB_D_MM,
+                references: dict | None = None, who: str = "") -> dict:
+    """Every socket of a known layout from its pitch (nominal, centred on the stage's origin), or fitted to sockets
+    whose centres a person recorded under the SEM (references {code: [x_mm, y_mm]}; two or more: scale, rotation and
+    offset fitted; the residuals reported). Sockets closer than a stub's diameter + 0.5 mm exclude each other."""
+    if layout not in LAYOUTS:
+        return {"ok": False, "error": f"layout {layout!r}: one of {', '.join(LAYOUTS)}"}
+    lay = LAYOUTS[layout]
+    pos = lay["sockets"]()
+    if references is None:
+        # the sockets a person centred under the SEM (holder here / set) are the references
+        old_h = holder(load(), htype) or {}
+        references = {k: [v["x_mm"], v["y_mm"]] for k, v in (old_h.get("sockets") or {}).items() if v.get("measured")}
+        references.update({k: v for k, v in (old_h.get("references") or {}).items() if k not in references})
+    pitch = float(pitch_mm or lay["pitch_mm"])
+    sc, th, tx, ty = pitch, 0.0, 0.0, 0.0
+    resid = {}
+    refs = {k: v for k, v in (references or {}).items() if k in pos}
+    if references and len(refs) != len(references):
+        return {"ok": False, "error": f"unknown socket(s) {sorted(set(references) - set(refs))} for {layout}"}
+    if len(refs) >= 2:
+        sc, th, tx, ty = _fit_similarity([pos[k] for k in refs], [refs[k] for k in refs])
+    elif len(refs) == 1:
+        k = next(iter(refs))
+        tx, ty = refs[k][0] - pitch * pos[k][0], refs[k][1] - pitch * pos[k][1]
+
+    def at(u, v):
+        c, s_ = math.cos(th), math.sin(th)
+        return sc * (c * u - s_ * v) + tx, sc * (s_ * u + c * v) + ty
+    sockets = {}
+    for code, (u, v) in pos.items():
+        x, y = at(u, v)
+        sockets[code] = {"x_mm": round(x, 4), "y_mm": round(y, 4), "d_mm": float(d_mm)}
+    for k, (mx, my) in refs.items():
+        resid[k] = round(math.hypot(sockets[k]["x_mm"] - mx, sockets[k]["y_mm"] - my), 4)
+        sockets[k]["reference"] = True
+    codes = list(sockets)
+    excl = sorted(sorted([a, b]) for i, a in enumerate(codes) for b in codes[i + 1:]
+                  if math.hypot(sockets[a]["x_mm"] - sockets[b]["x_mm"], sockets[a]["y_mm"] - sockets[b]["y_mm"])
+                  < d_mm + 0.5)
+    p = load()
+    xr, yr = p["ranges"]["stage_x_mm"], p["ranges"]["stage_y_mm"]
+    outside = [k for k, v in sockets.items() if not (xr[0] <= v["x_mm"] <= xr[1] and yr[0] <= v["y_mm"] <= yr[1])]
+    p.setdefault("holders", {})[str(htype)] = {
+        "name": p["instrument"].get("holder") if str(htype) == str(p["instrument"].get("holder_type")) else None,
+        "layout": layout, "sockets": sockets, "excludes": excl, "pitch_mm": round(sc, 4),
+        "rotation_deg": round(math.degrees(th), 4), "offset_mm": [round(tx, 4), round(ty, 4)],
+        "references": refs, "residuals_mm": resid, "outside_stage": outside,
+        "how": "fitted to sockets centred under the SEM" if len(refs) >= 2 else
+               "nominal: the layout's pitch" + (", placed by one socket" if refs else ", centred on the origin"),
+        "recorded_at": _now(), "recorded_by": who or None}
+    save(p)
+    h = p["holders"][str(htype)]
+    return {"ok": True, "holder_type": str(htype), "layout": layout, "sockets": len(sockets),
+            "pitch_mm": h["pitch_mm"], "rotation_deg": h["rotation_deg"], "offset_mm": h["offset_mm"],
+            "residuals_mm": resid, "excludes": len(excl), "outside_stage": outside, "how": h["how"]}
+
+
+def holder_exclude(htype, a: str, b: str, who: str = "") -> dict:
+    """Two sockets that cannot hold stubs at the same time."""
+    p = load()
+    h = holder(p, htype)
+    if not h or a not in h["sockets"] or b not in h["sockets"]:
+        return {"ok": False, "error": f"both sockets must be recorded first (holder {htype}: "
+                                      f"{', '.join(sorted((h or {}).get('sockets', {}))) or 'none'})"}
+    pair = sorted([a, b])
+    if pair not in h["excludes"]:
+        h["excludes"].append(pair)
+    h["recorded_at"], h["recorded_by"] = _now(), who or None
+    save(p)
+    return {"ok": True, "holder_type": str(htype), "excludes": h["excludes"]}
+
+
+def holder_remove(htype, code: str) -> dict:
+    p = load()
+    h = holder(p, htype)
+    if not h or code not in h["sockets"]:
+        return {"ok": False, "error": f"no socket {code!r} on holder {htype}"}
+    del h["sockets"][code]
+    h["excludes"] = [e for e in h["excludes"] if code not in e]
+    save(p)
+    return {"ok": True, "holder_type": str(htype), "removed": code}
 
 
 def summary(p: dict) -> dict:

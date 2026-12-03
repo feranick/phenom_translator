@@ -1,0 +1,272 @@
+"""Phase 5 on the fake XL: the holder map, surveys approved once (the stubs, their settings, the kinds allowed),
+requests inside a survey (no question; each study on its stub, offsets from the stub's centre, the stub's settings),
+the survey's status and time, STOP ending it, its end putting back what was found."""
+import math
+import threading
+import time
+
+import pytest
+
+from phenom_translator import api, fake, profile, runner, store, survey
+
+IMG = {"acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 100}}
+
+
+@pytest.fixture(autouse=True)
+def setup(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    monkeypatch.setattr(runner.Run, "EDS_SETTLE_S", 0.02)
+    fake.set_state(sed={"present": True, "state": "Disabled"}, hfw_m=300e-6)
+    started = []
+
+    def spawn(folder):
+        t = threading.Thread(target=runner.Run(folder).run, daemon=True)
+        t.start()
+        started.append(t)
+        return "thread"
+    monkeypatch.setattr(api, "_spawn", spawn)
+    t = str(profile.load()["instrument"]["holder_type"])
+    for code, x, y in (("A1", -15.0, 10.0), ("A2", 0.0, 10.0), ("B1", -15.0, -10.0), ("B2", 0.0, -10.0)):
+        assert profile.holder_set_socket(t, code, x, y, who="test")["ok"]
+    assert profile.holder_exclude(t, "A2", "B2")["ok"]
+    yield started
+    for th in started:
+        th.join(30)
+
+
+def _wait(req, states, timeout=60):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = api.study_status(req)
+        if st.get("state") in states:
+            return st
+        time.sleep(0.05)
+    raise AssertionError(f"{req}: {api.study_status(req)}")
+
+
+SV = {"stubs": {"A1": {"name": "particles", "setup": {"kv": 15, "spot": "Map", "detector": "All"},
+                       "plan": {"regions": 2, "hfw_um": [100], "eds": "particles"}},
+                "B1": {"name": "film", "sensitive": True,
+                       "setup": {"kv": 5.3, "spot": "Image", "charge_reduction": "Low"},
+                       "plan": {"regions": 1, "eds": "none"}}},
+      "kinds": ["image", "move", "focus", "montage", "particles", "eds_point"], "unsupervised": True}
+
+
+def _approved(sv=SV):
+    r = api.start_survey(sv)
+    assert r["ok"], r
+    st = _wait(r["request"], ("awaiting_confirmation",))
+    assert "2 stub(s)" in st["question"] and "A1 'particles'" in st["question"] and "charge reduction Low" in st["question"]
+    assert "without asking again" in st["question"] and "nobody at the microscope" in st["question"]
+    assert api.confirm(r["request"], "yes")["ok"]
+    _wait(r["request"], ("done",))
+    return r["survey"]
+
+
+# ---- the holder map and the survey's checks -------------------------------------------------------------------------
+
+def test_the_holder_map_is_recorded_and_read():
+    m = api.holder_map()
+    assert m["ok"] and set(m["map"]["sockets"]) == {"A1", "A2", "B1", "B2"} and m["map"]["excludes"] == [["A2", "B2"]]
+    assert m["map"]["sockets"]["A1"] == {"x_mm": -15.0, "y_mm": 10.0, "d_mm": 10.0, "measured": True}
+    assert not profile.holder_set_socket(100, "bad code!", 0, 0)["ok"]
+    assert not profile.holder_set_socket(100, "C1", 80, 0)["ok"]          # outside the stage
+
+
+def test_the_holder_here_records_the_stage_under_the_sem():
+    fake.set_state(stage={"mode": "Rest", "x_m": 0.012, "y_m": -0.004})
+    r = api.holder_here("C3", 10.0, who="test")
+    assert r["ok"] and r["x_mm"] == 12.0 and r["y_mm"] == -4.0
+    fake.set_state(operational_mode="LiveNavCam")
+    assert not api.holder_here("C4", 10.0)["ok"]
+
+
+def test_a_survey_is_checked_with_each_error_saying_the_fix():
+    v = api.validate_survey({"stubs": {"Z9": {}, "A2": {}, "B2": {"setup": {"kv": 30}}}, "kinds": ["navcam"]})
+    e = " | ".join(v["errors"])
+    assert not v["ok"] and "no socket 'Z9'" in e and "A2 and B2 cannot hold stubs at the same time" in e
+    assert "setup.kv" in e and "kinds" in e
+    v = api.validate_survey({"stubs": {"B1": {"sensitive": True, "setup": {"kv": 15}}}})
+    assert not v["ok"] and "kv_max_sensitive" in " ".join(v["errors"])
+    v = api.validate_survey(SV)
+    assert v["ok"], v
+    est = v["estimate"]
+    assert set(est["per_stub"]) == {"A1", "B1"} and est["minutes"] > 1
+    b1 = est["per_stub"]["B1"]["parts"]
+    assert b1["charge_reduction"] == 1.5 and b1["kv_change"] == 0.3 and b1["move_here"] > 0
+    assert est["per_stub"]["A1"]["parts"]["eds"] > 0 and "eds_calibration" in est["per_stub"]["A1"]["parts"]
+
+
+def test_no_holder_map_no_survey():
+    p = profile.load()
+    p["holders"] = {}
+    profile.save(p)
+    v = api.validate_survey(SV)
+    assert not v["ok"] and "no holder map" in " ".join(v["errors"])
+
+
+# ---- the one Yes and the requests inside ----------------------------------------------------------------------------
+
+def test_a_survey_is_asked_once_then_its_requests_run_without_a_question(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "request")          # outside a survey, every request would ask
+    sid = _approved()
+    st = api.survey_status()
+    assert st["survey"] == sid and st["state"] == "approved" and st["by"] == "chat" and st["unsupervised"]
+    r = api.run_studies({"1_img": {"kind": "image", "stub": "A1", **IMG},
+                         "2_mv": {"kind": "move", "stub": "A1", "move": {"x_um": 1500, "y_um": -800}},
+                         "3_img": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    assert r["ok"] and "no question" in r["next"], r
+    st = _wait(r["request"], ("done", "failed", "stopped"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    assert st["state"] == "done" and res["confirmations"][0]["by"] == f"survey {sid}"
+    assert not any(c.get("by") == "chat" for c in res["confirmations"])
+    # on stub A1: its socket's centre is home; the move is from it
+    assert res["home_m"] == pytest.approx([-0.015, 0.010])
+    arr = res["arrivals"]["A1"]
+    assert arr["socket_mm"] == [-15.0, 10.0] and arr["move"]["error_um"] < 2 and "wd_mm" in arr
+    m3 = res["studies"]["3_img"]["meta"]["stage_m"]
+    assert m3 == pytest.approx([-0.015 + 1500e-6, 0.010 - 800e-6], abs=3e-6)
+    # the stub's settings went into each study; the stage stays on the stub (no going home between requests)
+    assert res["studies"]["1_img"]["setup"]["kv"] == 15.0
+    assert "stage_m" not in (res.get("restored") or {}) and "kv" not in (res.get("restored") or {})
+    s = fake.state()["stage"]
+    assert math.dist((s["x_m"], s["y_m"]), (-0.015 + 1500e-6, 0.010 - 800e-6)) < 3e-6
+    st = api.survey_status()
+    assert st["stubs"]["A1"]["studies"] == 3 and st["stubs"]["A1"]["ok"] == 3 and survey.active()["used_s"] > 0
+    assert st["stubs"]["B1"]["studies"] == 0 and st["left_min"] > 0
+
+
+def test_a_second_stub_gets_its_own_settings_and_charge_reduction():
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG},
+                         "2_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    assert res["studies"]["2_b"]["setup"]["kv"] == 5.3 and res["studies"]["2_b"]["ok"]
+    assert res["arrivals"]["B1"]["charge_reduction"] == "Low" and fake.state()["charge_reduction"]["target"] == "Low"
+    assert res["home_m"] == pytest.approx([-0.015, -0.010])
+    assert set(api.survey_status()["stubs"]) == {"A1", "B1"}
+
+
+def test_requests_outside_the_survey_are_refused():
+    sid = _approved()
+    bad = {
+        "no_stub": {"x": {"kind": "image", **IMG}},
+        "other_stub": {"x": {"kind": "image", "stub": "A2", **IMG}},
+        "kind": {"x": {"kind": "eds_grid", "stub": "A1", **IMG}},
+        "kv": {"x": {"kind": "image", "stub": "A1", "setup": {"kv": 10}, **IMG}},
+        "far": {"x": {"kind": "move", "stub": "A1", "move": {"x_um": 4800, "y_um": 0}}},
+        "not_set": {"x": {"kind": "image", "stub": "A1", "setup": {"charge_reduction": "High"}, **IMG}},
+    }
+    for why, studies in bad.items():
+        r = api.run_studies(studies, survey=sid)
+        assert not r["ok"], (why, r)
+    assert "outside stub A1" in " ".join(api.run_studies(bad["far"], survey=sid)["errors"])
+    assert not api.run_studies({"x": {"kind": "image", "stub": "A1", **IMG}}, survey="survey_nope")["ok"]
+    assert not api.run_studies({"x": {"kind": "image", "stub": "A1", **IMG}})["ok"]      # a stub, no survey
+
+
+def test_a_no_leaves_no_survey():
+    r = api.start_survey(SV)
+    _wait(r["request"], ("awaiting_confirmation",))
+    api.confirm(r["request"], "no")
+    st = _wait(r["request"], ("not_confirmed", "stopped", "done", "failed"))
+    assert st["state"] != "done" and api.survey_status()["survey"] is None
+    assert not api.run_studies({"x": {"kind": "image", "stub": "A1", **IMG}}, survey=r["survey"])["ok"]
+
+
+def test_stop_ends_the_survey_and_a_new_yes_is_needed():
+    sid = _approved()
+    fake.set_state(acq_time_s=0.5)
+    r = api.run_studies({f"{i}_img": {"kind": "image", "stub": "A1", **IMG} for i in range(1, 6)}, survey=sid)
+    _wait(r["request"], ("running",))
+    api.cancel(r["request"])
+    _wait(r["request"], ("stopped",))
+    st = api.survey_status()
+    assert st["state"] == "stopped"
+    r2 = api.run_studies({"x": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    assert not r2["ok"] and "start a new one" in " ".join(r2["errors"])
+
+
+def test_the_end_puts_back_what_was_found():
+    s0 = fake.state()
+    found = (s0["stage"]["x_m"], s0["stage"]["y_m"], s0["high_tension_v"], s0["charge_reduction"]["target"])
+    sid = _approved()
+    r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done",))
+    assert fake.state()["charge_reduction"]["target"] == "Low"
+    e = api.end_survey()
+    assert e["ok"], e
+    _wait(e["request"], ("done",))
+    s1 = fake.state()
+    assert math.dist((s1["stage"]["x_m"], s1["stage"]["y_m"]), found[:2]) < 3e-6
+    assert s1["high_tension_v"] == found[2] and s1["charge_reduction"]["target"] == found[3]
+    assert api.survey_status()["survey"] is None
+    summ = store.read_json(api._folder(sid) / "survey_summary.json")
+    assert summ["state"] == "ended" and summ["stubs"]["B1"]["studies"][0]["ok"]
+
+
+def test_one_survey_at_a_time():
+    _approved()
+    r = api.start_survey(SV)
+    assert not r["ok"] and "end_survey first" in r["error"]
+
+
+def test_an_overview_montage_gives_a_contact_sheet_to_choose_from():
+    sid = _approved()
+    r = api.run_studies({"1_ov": {"kind": "montage", "stub": "A1", "acquire": {"size_px": [256, 192], "frames": 1,
+                                                                              "hfw_um": 300},
+                                  "montage": {"tiles": [3, 2], "overlap": 0.15}}}, survey=sid)
+    assert r["ok"], r
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    m = res["studies"]["1_ov"]
+    assert m["ok"], m
+    sh = m["sheet"]
+    assert [t["n"] for t in sh["tiles"]] == [1, 2, 3, 4, 5, 6]
+    t1 = sh["tiles"][0]
+    assert t1["tile"] == [0, 0] and t1["offset_um"][0] < 0 < t1["offset_um"][1]       # top left of the stub's centre
+    assert all(0 <= t["coverage"] <= 1 and t["sharpness"] >= 0 and 0 <= t["contrast"] <= 1 for t in sh["tiles"])
+    png = api.image_png(r["request"], "1_ov_sheet")
+    from phenom_translator import render
+    w, h = render.read_png_size(png)
+    assert w > 3 * 200 and h > 2 * 140
+
+
+def test_previews_carry_a_scale_bar():
+    from phenom_translator import render
+    import numpy as np
+    a = np.full((512, 512), 60, np.uint8)
+    b = render.scale_bar(a, 0.2)                    # 102 µm wide: a 20 µm bar, 100 px
+    row = b[512 - 16 - 3, :, 0]
+    assert (row == 255).sum() == 100 and render._nice(20.48) == 20
+    assert render._nice(0.37) == 0.2 and render._nice(1500) == 1000
+
+
+def test_the_xl36_layout_is_generated_and_fitted_to_centred_sockets():
+    t = "999"
+    r = profile.holder_grid(t, "xl-36", 15.35, 12.7, references={})
+    h = profile.holder(profile.load(), t)
+    assert r["ok"] and r["sockets"] == 53 and h["sockets"]["i"] == {"x_mm": 0.0, "y_mm": 0.0, "d_mm": 12.7}
+    assert h["sockets"]["1"]["x_mm"] == pytest.approx(-38.375) and h["sockets"]["1"]["y_mm"] == pytest.approx(38.375)
+    assert h["sockets"]["a"]["x_mm"] == pytest.approx(-30.7) and h["sockets"]["36"]["y_mm"] == pytest.approx(-38.375)
+    # 12.7 mm stubs: a lettered socket (10.9 mm from its four neighbours) excludes them; 10 mm stubs do not
+    assert ["1", "a"] in h["excludes"] and ["8", "a"] in h["excludes"] and ["1", "2"] not in h["excludes"]
+    profile.holder_grid(t, "xl-36", 15.35, 10.0, references={})
+    assert not profile.holder(profile.load(), t)["excludes"]
+    # three sockets centred under the SEM, the holder rotated 0.5 degrees, offset and the pitch 15.30: the fit finds
+    # them and puts every other socket where it is
+    th, sc, off = math.radians(0.5), 15.30, (0.21, -0.37)
+
+    def true(code):
+        u, v = profile._xl36()[code]
+        return [sc * (math.cos(th) * u - math.sin(th) * v) + off[0], sc * (math.sin(th) * u + math.cos(th) * v) + off[1]]
+    for code in ("1", "6", "31"):
+        x, y = true(code)
+        assert profile.holder_set_socket(t, code, x, y, 10.0)["ok"]
+    r = profile.holder_grid(t, "xl-36", None, 10.0, None)
+    h = profile.holder(profile.load(), t)
+    assert r["pitch_mm"] == pytest.approx(15.30, abs=1e-3) and r["rotation_deg"] == pytest.approx(0.5, abs=1e-3)
+    assert max(r["residuals_mm"].values()) < 1e-3 and h["sockets"]["1"]["reference"]
+    for code in ("36", "k", "p"):
+        assert [h["sockets"][code]["x_mm"], h["sockets"][code]["y_mm"]] == pytest.approx(true(code), abs=1e-3)

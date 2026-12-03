@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import math
 import struct
 import zlib
 from pathlib import Path
@@ -219,3 +220,63 @@ def line(img: np.ndarray, x0: float, y0: float, x1: float, y1: float, color=(0, 
 def polyline(img: np.ndarray, xs, ys, color=(0, 0, 0), width: int = 1) -> None:
     for i in range(len(xs) - 1):
         line(img, xs[i], ys[i], xs[i + 1], ys[i + 1], color, width)
+
+
+def _nice(x: float) -> float:
+    """1, 2 or 5 times a power of ten, at most x."""
+    if x <= 0:
+        return 0.0
+    e = 10 ** math.floor(math.log10(x))
+    for m in (5, 2, 1):
+        if m * e <= x:
+            return m * e
+    return e
+
+
+def scale_bar(img, pixel_um: float) -> np.ndarray:
+    """An RGB copy with a scale bar at the bottom left: about a fifth of the width, a round length, in µm or mm,
+    white on a dark band (readable on any image)."""
+    a = to_u8(img)
+    rgb = np.stack([a] * 3, axis=-1) if a.ndim == 2 else a[..., :3].copy()
+    h, w = rgb.shape[:2]
+    if not pixel_um or pixel_um <= 0 or w < 64:
+        return rgb
+    length_um = _nice(0.2 * w * pixel_um)
+    n = int(round(length_um / pixel_um))
+    if n < 4:
+        return rgb
+    label = (f"{length_um / 1000:g} mm" if length_um >= 1000 else f"{length_um:g} µm")
+    sc = 2 if w >= 400 else 1
+    tw, th = text_size(label, sc)
+    pad = 4 * sc
+    bh = 3 * sc
+    x0, y1 = pad * 2, h - pad * 2
+    box = (max(0, y1 - th - bh - 3 * pad), min(h, y1 + pad), max(0, x0 - pad), min(w, x0 + max(n, tw) + pad))
+    rgb[box[0]:box[1], box[2]:box[3]] = (rgb[box[0]:box[1], box[2]:box[3]] * 0.35).astype(np.uint8)
+    rgb[y1 - bh:y1, x0:x0 + n] = (255, 255, 255)
+    text(rgb, x0, y1 - bh - pad - th, label, (255, 255, 255), sc)
+    return rgb
+
+
+def contact_sheet(tiles: dict, nx: int, ny: int, labels: dict, tile_px: int = 240) -> np.ndarray:
+    """One RGB image of a montage's tiles, laid out as on the sample (i left to right, j top to bottom), each tile
+    shrunk to tile_px wide with its number and its line of numbers (labels[(i, j)] = (number, text))."""
+    first = next(iter(tiles.values()))
+    th0, tw0 = first.shape[:2]
+    f = max(1, int(tw0 // tile_px))
+    cw, ch = tw0 // f, th0 // f
+    gap, bar = 4, 22
+    out = np.full((ny * (ch + bar + gap) + gap, nx * (cw + gap) + gap, 3), 30, np.uint8)
+    for (i, j), t in tiles.items():
+        p = to_u8(preview(t, max(cw, ch)))
+        p = p[:ch, :cw]
+        if p.ndim == 2:
+            p = np.stack([p] * 3, axis=-1)
+        y, x = gap + j * (ch + bar + gap), gap + i * (cw + gap)
+        out[y:y + p.shape[0], x:x + p.shape[1]] = p[..., :3]
+        num, line_ = labels.get((i, j), ("", ""))
+        tw, th = text_size(str(num), 2)
+        out[y:y + th + 6, x:x + tw + 6] = (0, 0, 0)
+        text(out, x + 3, y + 3, str(num), (255, 220, 40), 2)
+        text(out, x + 2, y + ch + 6, str(line_)[: max(1, (cw - 4) // 6)], (220, 220, 220), 1)
+    return out

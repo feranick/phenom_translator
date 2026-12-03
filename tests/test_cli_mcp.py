@@ -23,7 +23,7 @@ def test_version_and_status():
     rc, out, _ = run_cli("--version")
     assert rc == 0 and __version__ in out
     rc, out, _ = run_cli("status")
-    assert rc == 0 and out["translator"] == __version__ and out["phase"] == "4"
+    assert rc == 0 and out["translator"] == __version__ and out["phase"] == "5"
     assert out["settings"]["PHNT_MODE"] == "fake" and out["executor"]["kind"] == "local"
 
 
@@ -66,8 +66,9 @@ def test_mcp_server_over_stdio():
                 vs = await s.call_tool("validate_studies", {"studies": {"a": {"kind": "focus"}}})
                 return init, tools, st, vs
     init, tools, st, vs = asyncio.run(go())
-    assert "phase 4" in (init.instructions or "")
-    assert tools == ["cancel", "confirm", "get_image", "instrument", "jobs", "panel_access", "run_studies",
-                     "study_format", "study_status", "validate_studies"]
+    assert "phase 5" in (init.instructions or "")
+    assert tools == ["cancel", "confirm", "end_survey", "get_image", "holder_map", "instrument", "jobs",
+                     "panel_access", "run_studies", "start_survey", "study_format", "study_status", "survey_format",
+                     "survey_status", "validate_studies", "validate_survey"]
     assert '"can_image": true' in st.content[0].text.replace(" ", "").replace('"can_image":true', '"can_image": true')
     assert json.loads(vs.content[0].text)["a"]["ok"] is True

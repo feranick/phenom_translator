@@ -17,8 +17,8 @@ from pathlib import Path
 from . import __version__, adapter, config, profile, runner, store
 from . import format as fmt
 
-PHASE = "4"
-PHASE_NOTE = "phase 4: every kind; calibration navcam_offset later"
+PHASE = "5"
+PHASE_NOTE = "5: surveys of a holder's stubs"
 RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
             "eds_grid")
 
@@ -278,7 +278,7 @@ def runnable(name: str, s: dict) -> list:
     kind = s.get("kind")
     if kind not in RUNNABLE:
         ph = fmt.KINDS.get(kind, {}).get("phase")
-        return [f"{name}: {kind} runs from phase {ph} (this is 4: image, navcam, move, focus, montage, series, "
+        return [f"{name}: {kind} runs from phase {ph} (this is 5: image, navcam, move, focus, montage, series, "
                 "calibration, particles, eds_point, eds_grid)"]
     errs = []
     if kind == "calibration":
@@ -330,8 +330,17 @@ def _spawn(folder: Path) -> str:
     return how
 
 
-def run_studies(studies: dict) -> dict:
-    """Validate, check that 2a runs them, take a request folder and start the runner. Returns at once."""
+def run_studies(studies: dict, survey: str | None = None) -> dict:
+    """Validate, check that 2a runs them, take a request folder and start the runner. Returns at once. With survey
+    (the active survey's id), the studies run inside it: each names its stub, takes the stub's settings, and goes
+    ahead without a new question (the survey's Yes)."""
+    if survey:
+        from . import survey as sv_mod
+        errs, studies = sv_mod.check_request(studies, survey, profile.load())
+        if errs:
+            return {"ok": False, "error": "outside the survey: fix or start a new survey", "errors": errs}
+    elif any(isinstance(s, dict) and s.get("stub") for s in studies.values()):
+        return {"ok": False, "error": "a study names a stub but no survey is given: run_studies(studies, survey=<id>)"}
     v = validate(studies)
     if not all_ok(v):
         return {"ok": False, "error": "the studies do not validate: fix every error (validate_studies)",
@@ -351,15 +360,126 @@ def run_studies(studies: dict) -> dict:
     req = {"request": folder.name, "studies": studies, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "mode": config.mode(), "version": __version__, "confirm": runner.confirm_policy(),
            "estimate_min": round(sum(r["estimate"]["minutes"] for r in v.values()), 2)}
+    if survey:
+        req["survey"], req["confirm"] = survey, "survey"
     store.write_json(folder / "request.json", req)
     store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
     how = _spawn(folder)
     out = {"ok": True, "request": folder.name, "state": "queued", "runner": how, "estimate_min": req["estimate_min"],
            "confirm": req["confirm"]}
-    if req["confirm"] != "never":
+    if survey:
+        out["next"] = (f"inside survey {survey}: no question; follow it with study_status, then survey_status for "
+                       "the survey as a whole")
+    elif req["confirm"] != "never":
         out["next"] = ("the runner asks the operator before it starts: call study_status, show its question to the "
                        "person, and call confirm with their own answer (or they answer in the panel on the PC)")
     return out
+
+
+# ---- phase 5: holders and surveys ----------------------------------------------------------------------------------
+def holder_map() -> dict:
+    """The holder map for the holder in the profile (and the others recorded): socket codes, centres, stub sizes,
+    sockets that exclude each other. Read only: a person records it (phnt holder ...)."""
+    prof = profile.load()
+    return {"ok": True, "holder_type": str(prof["instrument"].get("holder_type")),
+            "holder": prof["instrument"].get("holder"), "map": profile.holder(prof),
+            "others": sorted(k for k in (prof.get("holders") or {}) if k != str(prof["instrument"].get("holder_type"))),
+            "note": "stage positions in mm (under the SEM); a stub's studies stay within d_mm/2 - "
+                    f"{0.5} mm of its centre"}
+
+
+def holder_here(code: str, d_mm: float, name: str = "", who: str = "", htype=None) -> dict:
+    """A person, at the microscope, with the stub centred in the SEM: its socket recorded at the stage's position
+    now (read only). Refused under the NavCam (the stage reads a fixed position there)."""
+    a = adapter.get()
+    om = a.operational_mode()
+    if om not in runner.SEM_MODES:
+        return {"ok": False, "error": f"the sample is not under the SEM ({om}): centre the stub in the SEM first"}
+    st = a.stage()
+    prof = profile.load()
+    t = htype if htype is not None else str(prof["instrument"].get("holder_type"))
+    return profile.holder_set_socket(t, code, st["x_m"] * 1e3, st["y_m"] * 1e3, d_mm, name, who)
+
+
+def survey_format() -> dict:
+    from . import survey
+    return {"format": survey.FORMAT, "kinds": list(survey.KINDS), "eds_choices": list(survey.EDS_CHOICES),
+            "workflow": "holder_map; a NavCam overview (navcam study) to see which sockets hold stubs; write the "
+                        "survey; validate_survey; start_survey (the operator's one Yes: study_status on the request "
+                        "it returns, as for any request); then run_studies(studies, survey=<id>), each study with its "
+                        "stub; survey_status for progress and the time left; end_survey at the end (puts back what "
+                        "was found)",
+            "example": {"stubs": {"A1": {"name": "W powder", "setup": {"kv": 15, "spot": "Map", "detector": "All"},
+                                         "plan": {"regions": 3, "hfw_um": [100, 20], "eds": "particles"}},
+                                  "B2": {"name": "polymer film", "sensitive": True,
+                                         "setup": {"kv": 5.3, "spot": "Image", "charge_reduction": "Low"},
+                                         "plan": {"regions": 2, "eds": "none"}}},
+                        "kinds": ["image", "move", "focus", "montage", "particles", "eds_point", "calibration"],
+                        "unsupervised": True}}
+
+
+def validate_survey(sv: dict) -> dict:
+    from . import survey
+    return survey.validate(sv, profile.load())
+
+
+def start_survey(sv: dict) -> dict:
+    """Validate the survey and ask the operator once (a request with only the question: study_status on it, confirm
+    with the person's own answer). A Yes makes it the active survey."""
+    from . import survey
+    prof = profile.load()
+    v = survey.validate(sv, prof)
+    if not v["ok"]:
+        return {"ok": False, "error": "the survey does not validate: fix every error (validate_survey)", **v}
+    act = survey.active()
+    if act and act.get("state") == "approved":
+        return {"ok": False, "error": f"survey {act['id']} is active: end_survey first"}
+    if config.mode() == "phenom" and not prof.get("reviewed"):
+        return {"ok": False, "error": "the machine profile is not reviewed"}
+    holder = runner.lock_holder()
+    if holder:
+        return {"ok": False, "error": f"the instrument is busy with request {holder.get('request')}"}
+    base = config.out_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    folder = base / f"survey_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
+    folder.mkdir()
+    req = {"request": folder.name, "survey_new": sv, "studies": {}, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "mode": config.mode(), "version": __version__, "confirm": "survey",
+           "estimate_min": v["estimate"]["minutes"]}
+    store.write_json(folder / "request.json", req)
+    store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
+    how = _spawn(folder)
+    return {"ok": True, "survey": folder.name, "request": folder.name, "state": "queued", "runner": how,
+            "estimate": v["estimate"], "warnings": v["warnings"],
+            "next": "the runner asks the operator once for the whole survey: call study_status on this request, "
+                    "show its question to the person word for word, and confirm only with their own answer"}
+
+
+def survey_status() -> dict:
+    from . import survey
+    return survey.status(profile.load())
+
+
+def end_survey() -> dict:
+    """End the active survey: a short request puts back what was found when it was approved (stage, kV, spot, WD,
+    charge reduction). No question: it only puts things back."""
+    from . import survey
+    act = survey.active()
+    if not act:
+        return {"ok": False, "error": "no active survey"}
+    if act.get("state") == "awaiting":
+        return {"ok": False, "error": "the survey is not approved yet"}
+    holder = runner.lock_holder()
+    if holder:
+        return {"ok": False, "error": f"the instrument is busy with request {holder.get('request')}: wait for it"}
+    folder = _new_folder()
+    req = {"request": folder.name, "survey_end": act["id"], "studies": {}, "created": time.strftime(
+        "%Y-%m-%d %H:%M:%S"), "mode": config.mode(), "version": __version__, "confirm": "none"}
+    store.write_json(folder / "request.json", req)
+    store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
+    how = _spawn(folder)
+    return {"ok": True, "request": folder.name, "survey": act["id"], "runner": how,
+            "next": "study_status on the request: when done, the survey is closed and its summary written"}
 
 
 def _folder(request: str | None) -> Path | None:

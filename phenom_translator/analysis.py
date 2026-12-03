@@ -619,6 +619,24 @@ def _inside_point(m: np.ndarray, cx: float, cy: float) -> tuple[int, int]:
     return int(xs[k]), int(ys[k])
 
 
+def tile_metrics(img) -> dict:
+    """Numbers that help choose among tiles (phase 5's contact sheet): sharpness (the gradient's energy against the
+    image's own contrast: 0 blurred or flat, ~1 and up crisp detail), contrast ((p99 - p1) / the full scale), and
+    coverage (the fraction above Otsu's threshold: how much of the tile is bright material, on a dark substrate)."""
+    a = gray(img).astype(float)
+    if a.size == 0:
+        return {"sharpness": 0.0, "contrast": 0.0, "coverage": 0.0}
+    full = 255.0 if a.max() <= 255 else 65535.0
+    lo, hi = np.percentile(a, [1, 99])
+    k = (a[:-2, :-2] + a[:-2, 1:-1] + a[:-2, 2:] + a[1:-1, :-2] + a[1:-1, 1:-1] + a[1:-1, 2:]
+         + a[2:, :-2] + a[2:, 1:-1] + a[2:, 2:]) / 9.0
+    g = math.sqrt(float((np.diff(k, axis=1) ** 2).mean() + (np.diff(k, axis=0) ** 2).mean()))
+    spread = max(float(hi - lo), 1e-9)
+    t = otsu(a)
+    return {"sharpness": round(10.0 * g / spread, 3), "contrast": round(spread / full, 3),
+            "coverage": round(float((a > t).mean()), 3) if hi - lo > 0.02 * full else 0.0}
+
+
 def outline(img, lab: np.ndarray, keep: set) -> np.ndarray:
     """An RGB copy of the image with the kept particles' outlines in colour."""
     a = gray(img)

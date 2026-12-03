@@ -343,6 +343,95 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
 panel's server; the session window. 3. The bridge and its `.mcpb`. 4. The per-machine installer with the two modes.
 5. TESTING rows U0–U*. Then 2b (moves, focus) inside the session framework.
 
+## Phase 5: automated survey of loaded samples (planned 2026-12-02; 5a written in 2026.12.02.26)
+
+**The aim** (Nicola, 2026-12-02): the operator loads a holder with several stubs and starts; Claude, through phnt,
+goes through them, chooses representative images, takes EDS where it helps, and writes a report. Decided:
+
+- **One NavCam image at the start, then the SEM only.** No going back and forth between the NavCam and the SEM during
+  a survey: the holder's overview, with the stubs' positions mapped, is enough to find each stub.
+- The stubs' positions come from a **holder map** (what the holder's sockets are, where) and the NavCam image (which
+  sockets hold a stub, what is on it).
+- **Every socket has a code** (Nicola, 2026-12-02). The stubs are the standard ~1 cm round ones; the holder has many
+  sockets, not all usable at once. The codes are fixed in the holder map; which sockets hold a stub changes with
+  each load, and Claude refers to the stubs by their sockets' codes.
+- **An estimate of the time, no cap for now** (Nicola, 2026-12-02): a plan says how long it should take from the
+  number of stubs and what is asked for each; no limit on how long a survey may run unsupervised (a time limit stays
+  possible per plan).
+- **Settings change per stub** (Nicola, 2026-12-02): the samples differ a lot, so kV, spot, detector and charge
+  reduction may be set per stub inside a plan (within the profile's limits).
+
+### Design (draft)
+
+1. **The holder map.** The profile gains, per holder type (`GetSampleHolder`: type 100 = XL Manual Height, ...), its
+   sockets: a code for each (e.g. A1, A2, ... as the holder is laid out), the stage position of its centre (mm), the
+   stub diameter (~10 mm), and which sockets cannot be used together. A person records it (CLI, as the profile; once
+   per holder type), from the SEM: the stage reading at each socket's centre. The LLM reads it, never changes it.
+   **The XL multi-stub holder** (NavCam, 2026-12-02): codes engraved, 1-36 in a 6 x 6 grid at ~15.35 mm and a-q
+   between them; its whole layout (`xl-36`) is generated and fitted to three or four sockets centred under the SEM
+   (`phnt holder grid`), not recorded socket by socket; the NavCam's 100 mm field puts 'i' at the stage's origin.
+   **Which sockets hold a stub** is set per load: by the operator in the plan, or proposed by Claude from the NavCam
+   image and confirmed in the plan's Yes.
+2. **The NavCam overview -> stage**, the `navcam_offset` calibration put off since phase 3: a feature's NavCam pixel
+   to its stage position (offset, scale, rotation), measured once per holder type by a person (fiducials seen in the
+   NavCam overview and at low magnification in the SEM: the sockets' edges, a mark), kept with the holder map. Then
+   the survey needs no switch: the overview at the start (taken by the operator in the UI, or a `navcam` study
+   before the plan) says which sockets are full and where on each stub the material is.
+3. **A plan, approved once.** A new `plan` (`run_plan`): the stubs to survey (by socket name), the study kinds
+   allowed (image, montage, series, focus, eds_point, eds_grid, particles, calibration eds_energy), the limits (kV,
+   spot, the longest EDS, at most N moves; a time limit optional, none by default), the settings per stub (kV, spot,
+   detector, charge reduction: each stub its own, within the profile's limits), and whether it may run
+   unsupervised. **The plan comes with an estimate of its time**, from the stubs and what is asked for each (the
+   per-study estimates phnt already makes, plus focus and moves per stub), updated as it runs (`plan_status`: done,
+   left, expected end). **The operator's Yes is given once, for the plan as a whole**, with its envelope spelled out. Each
+   request inside the plan is then checked against the envelope by the runner and goes ahead without a new question
+   (`confirmations: by plan <id>`); anything outside it is refused (unsupervised) or asked (someone there). The plan
+   ends at its last stub, its time limit, a STOP, or a fault; it can be resumed (a new Yes). Nothing tier 3 (load,
+   unload, door) in a plan, ever. Claude still never answers a question for the person: the plan's Yes is theirs.
+4. **Focus per stub.** On the Manual Height holder each stub sits at its own height: at each stub, a focus search at
+   a wide field from the last WD, then autofocus; the WD kept per socket for the plan (the focus map, short-lived).
+   A stub with no focus found is skipped and said.
+5. **The survey, per stub, chosen by Claude with phnt's help:**
+   - an overview montage at a wide field (e.g. 3 x 3 at ~500 µm), stitched;
+   - **a contact sheet**: one PNG of the stub's tiles, numbered, small enough to look at in one `get_image`, with
+     numbers per tile that help the choice: sharpness, contrast, the fraction covered, particles found;
+   - the regions Claude picks: images at two or three magnifications;
+   - EDS where it helps: a field spectrum per region, particles with EDS for a powder, a grid map for a flat
+     two-phase area; the `eds_energy` calibration once per kV per plan.
+6. **Long runs.** Between studies: the standby timer reset (`ResetStandbyTimer`), the vacuum, emission, health and
+   detector read; charging seen (frame-to-frame shift, streaks; EDS Duane-Hunt low) said, and charge reduction set
+   for that stub (the settings may change per stub). Changing kV between stubs: the EDS calibration for that kV
+   (once per kV per plan) and a wait for the beam to settle. A fault (a lock, 'analysis mode', a study failing twice) ends the plan
+   cleanly, with what was done kept and what was not, listed; `plan_status` says where it stands; `resume` takes it
+   up at the next stub after a new Yes.
+7. **The report's material.** Per plan, `PHNT_OUT\plan_...`: `index.json` (the stubs, their WD, the studies done,
+   the images Claude marked as chosen with its caption, the EDS results, settings, calibrations, warnings, times),
+   chosen images as PNG **with a scale bar** and a label, and `plan_summary` returning it. Claude writes the report
+   from it (a doc, with the images); phnt does not write prose.
+8. **At the end:** settings put back as now, the stage to the holder's centre (or the plan's start), the plan
+   closed; unloading stays the operator's.
+9. **With phase 2c:** a plan is how an unsupervised run is approved in user mode; the policy's per-user limits cap
+   every plan's envelope.
+
+### To find out first
+
+- The holder's sockets and their codes: its layout, which sockets exclude which, and whether each socket's stage
+  position repeats from load to load (the standard ~1 cm stubs, decided).
+- How the Phenom maps the NavCam overview to the stage (the UI moves by a click on it: is that mapping exposed in
+  PyPhenom, or measured?) and how well it holds across loads.
+- (Decided 2026-12-02: no cap on a survey's time for now, an estimate instead; settings may change per stub.)
+
+### Order
+
+**Written in 2026.12.02.26 (5a):** the holder map (M0), surveys approved once with their estimate, requests inside
+them, arriving on a stub (focus, charge reduction), status, STOP, the end (M2, M3, M5, M6), contact sheets and scale
+bars (M4). **To do:** `navcam_offset` (M1, at the XL), the plan folder's report material (index of chosen images
+with captions), long runs (standby timer, health between studies, resume of a stopped survey's remaining stubs).
+
+1. The holder map and `navcam_offset` (TESTING M0-M1). 2. Plans: the envelope, the one Yes, the checks, status and
+resume (M2). 3. Focus per stub (M3). 4. Contact sheets, image numbers, scale bars (M4). 5. Long runs: standby, health
+between studies, faults, resume (M5). 6. `plan_summary` and the plan folder (M6). 7. A whole holder, end to end (M7).
+
 ## Architecture
 
 ```
@@ -558,4 +647,6 @@ entries at its end).
    on the PC, a Claude Desktop extension as the bridge, the admin page for limits and permissions; after H7 and H8.
 5. **Phase 3 written (2026.12.01.26)**: montage, series, calibration (grid, stage_repeatability), particles; TESTING K0-K5; navcam_offset later. Phase 3: `montage`, `series`, `calibration`, `particles`.
 6. **Phase 4 written (2026.12.02.5)**: `eds_point` (field or spots), `eds_grid` (maps from spot spectra), particles with EDS, calibration `eds_energy`; `eds.py` (phnt's line table, Bearden's, checked against PyPhenom's `LineEnergy` by L1; SNIP background; peaks; identification with the heavier-family rule and a residual search; non-negative least-squares net counts; calibration by least-squares line fits above 0.5 keV; .msa; plots). TESTING L0-L7. No quantification (case 1).
-7. Phase 5: installer, `connect`, first release.
+7. ~~Installer, `connect`, first release~~ (done during phases 2-4).
+8. **Phase 5, automated survey of loaded samples** (planned 2026-12-02; design above): the holder map and
+   `navcam_offset`, plans approved once, focus per stub, contact sheets, long runs, the plan's summary for a report.

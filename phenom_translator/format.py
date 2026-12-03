@@ -202,6 +202,7 @@ BLOCKS = {
 }
 
 TOP = {"kind": "the study's kind", "images": "PNGs of the results (true/false)",
+       "stub": "in a survey: the stub's socket code",
        "expect": "expected values [{quantity, value, tol}] checked after the run"}
 
 KINDS = {
@@ -228,16 +229,15 @@ KINDS = {
 }
 
 CONVENTIONS = [
-    "A request is {name: study}; each study has a kind; they run in name order (1_a, 2_b, 10_c). Units are in the "
-    "key names.",
-    "Stage positions (points, move) are offsets in µm from the home spot: where the operator left the stage, or "
-    "where a move with stay: true went. +x right, +y up (stage axes). At the end the stage returns home.",
+    "A request is {name: study}; each has a kind; they run in name order (1_a, 2_b, 10_c).",
+    "Stage positions (points, move): µm offsets from home (the stage at the start, after a stay move, or in a survey "
+    "the stub's centre), +x right, +y up. The stage returns home at the end.",
     "scan_center and eds.spots are fractions of the field WIDTH in image axes: +x right, +y down (= stage −y). "
     "Valid: |x| <= 0.5, |y| <= 0.5 x height/width (±0.28 on a 16:9 field), minus half a sub-field.",
     "kV is positive (PyPhenom reports it negative); presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
     "EDS: a spectrum cannot be stopped early: keep eds.live_s short and use repeats (summed). Spectra, peaks, "
     "elements and net counts only: no quantification (licensed). The energy axis: the last eds_energy calibration "
-    "at that kV. navcam_offset: later.",
+    "at that kV.",
 ]
 
 EXAMPLE = {

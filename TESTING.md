@@ -200,6 +200,48 @@ spectra done are kept; the live view back to Imaging.
 **L7 Busy detector.** Start a spectrum in the Phenom UI's EDS, then run L0. Pass: refused ("counting for someone
 else") with nothing touched; after the UI's spectrum, L0 runs.
 
+## Phase 5: surveys of a holder's stubs (approved once)
+
+A holder with two or more standard stubs of different samples (e.g. the W powder and a carbon-coated film), the
+sample under the SEM. First a person records the holder's sockets; then Claude runs a survey through the chat.
+
+**M0 The holder map.** The XL multi-stub holder (codes engraved: 1-36 and a-q; layout `xl-36`). Stubs in three or
+four far-apart sockets (e.g. 1, 6, 31, 36); centre each in the SEM (by eye, in the UI) and record it: `phnt holder
+here 1 --d 12.7 --who NAME` (the stub's diameter), then `phnt holder grid --d 12.7`. Pass: the fit's pitch ~15.35 mm,
+rotation and offset small, residuals under ~0.2 mm; `holder_map` lists all 53 sockets; under the NavCam `holder
+here` is refused. Then a socket not used in the fit (e.g. 'i' or 22): the stage sent to its computed centre shows its
+stub centred (within ~0.3 mm); and after unloading and loading again, the same (repeatable).
+
+**M1 The NavCam overview -> sockets.** A NavCam overview (navcam study) with stubs in some sockets. Pass: Claude names
+the occupied sockets by their codes from the image and the map. (The `navcam_offset` calibration, a pixel to a stage
+position, to measure here if the map alone is not enough.)
+
+**M2 One Yes for the survey.** "Survey A1 and B1: A1 the W powder at 15 kV, spot Map, EDS on particles; B1 the film at
+5.3 kV, charge reduction Low, no EDS." Pass: validate_survey shows an estimate per stub; start_survey asks once, the
+question names each stub with its settings, the kinds, unsupervised or not and the estimate; after the Yes, requests
+with survey=<id> run with no question (results: confirmations by survey); a study naming another stub, another kind,
+other settings or a position outside the stub's disc is refused.
+
+**M3 Arriving on a stub.** The first study on each stub. Pass: the stage at the socket's centre (results `arrivals`:
+the move's error a few µm), charge reduction set and the vacuum waited for when the stub asks for it, the WD found
+(a focus search when the image shows no detail, then the Phenom's autofocus) and kept for the stub; a sharp image.
+Coming back to a stub: its WD set again, no search.
+
+**M4 The overview and the contact sheet.** A 3 x 3 montage at ~500 µm on a stub. Pass: `<study>_sheet.png` shows the
+tiles numbered in reading order with S, C, F under each; `sheet.tiles` gives each tile's offset from the stub's centre;
+an image at a chosen tile's offset shows that tile's area; every preview PNG has a scale bar of the right length.
+
+**M5 STOP inside a survey.** STOP during a survey's request. Pass: the request stops as any other; survey_status says
+stopped; a further request in it is refused until a new survey is approved.
+
+**M6 The end.** end_survey after a few stubs. Pass: the stage back where it was when the survey was approved (if under
+the SEM then), kV, spot, WD and charge reduction as found; survey_summary.json in the survey's folder (stubs, studies,
+WD per stub, minutes against the estimate); no survey active.
+
+**M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
+contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
+time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

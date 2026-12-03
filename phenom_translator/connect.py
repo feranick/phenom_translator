@@ -19,8 +19,9 @@ import socket
 import sys
 
 SERVER_ARGS = ["-m", "phenom_translator.mcp_server"]
-TOOLS = ["cancel", "confirm", "get_image", "instrument", "jobs", "panel_access", "run_studies", "study_format",
-         "study_status", "validate_studies"]
+TOOLS = ["cancel", "confirm", "end_survey", "get_image", "holder_map", "instrument", "jobs", "panel_access",
+         "run_studies", "start_survey", "study_format", "study_status", "survey_format", "survey_status",
+         "validate_studies", "validate_survey"]
 
 
 def this_user() -> str:

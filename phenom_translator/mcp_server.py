@@ -28,7 +28,7 @@ except ImportError:  # 1.x
 
 INSTRUCTIONS = """phenom-translator (phnt) runs SEM studies on a Thermo Scientific Phenom XL with EDS, through
 PyPhenom on the instrument PC, while a person can watch (the panel on the PC) and stop it.
-This is phase 4: it runs `image` (an SEM image at the current spot, or one at each stage point, with kV, spot, WD,
+This is phase 5: surveys of a holder's stubs (below), and it runs `image` (an SEM image at the current spot, or one at each stage point, with kV, spot, WD,
 field width, detector (BSD or SED) and frames as asked, focusing first if a focus block says so), `navcam` (a NavCam
 image, or the Phenom's overview), `move` (the stage to an offset from the start, back to it, or a new start with
 stay), `focus` (the Phenom's autofocus, fine, a fixed WD, or a focus curve), `montage` (tiles centred on the start,
@@ -61,6 +61,10 @@ and the certificate's fingerprint: give both (the link is for them only; never o
 At the end the runner puts kV, spot, field width, WD, the stage and the device back as it found them; report what
 study_status says.
 Studies run in the order of their names (numbers as numbers): number them (1_..., 2_...) when the order matters.
+Surveys (phase 5): to go through the stubs loaded in a holder, see survey_format: holder_map, one NavCam overview,
+then start_survey (the operator's one Yes for the whole survey), then run_studies(..., survey=<id>) with each
+study's stub, survey_status, end_survey. Inside a survey no question is asked: never present a survey's steps as
+approved by anyone but the person who answered its question.
 Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
 (setup.kv "Analysis", setup.spot "Map"). Limits come from the profile a person reviewed; the LLM cannot change them:
 give the person the command (phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s."""
@@ -119,11 +123,53 @@ def instrument(action: str = "status") -> dict:
 
 
 @server.tool()
-def run_studies(studies: dict) -> dict:
+def run_studies(studies: dict, survey: str = "") -> dict:
     """Run {name: study} (phase 4: image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid): validated, then a request folder and a runner in the background.
     Returns at once with the request id; follow it with study_status. The runner asks the operator first
-    (study_status: awaiting_confirmation)."""
-    return api.run_studies(studies)
+    (study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub
+    ("stub": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs
+    without a new question (the survey's Yes); anything outside the survey is refused."""
+    return api.run_studies(studies, survey or None)
+
+
+@server.tool()
+def holder_map() -> dict:
+    """The holder's sockets (codes, stage centres in mm, stub diameters, sockets that exclude each other), as a
+    person recorded them. Read only."""
+    return api.holder_map()
+
+
+@server.tool()
+def survey_format() -> dict:
+    """The survey format (phase 5: go through the stubs in a holder, approved once), the workflow and an example."""
+    return api.survey_format()
+
+
+@server.tool()
+def validate_survey(survey: dict) -> dict:
+    """Static checks of a survey (each error says the fix) and its time estimate per stub."""
+    return api.validate_survey(survey)
+
+
+@server.tool()
+def start_survey(survey: dict) -> dict:
+    """Ask the operator once for a whole survey. Returns a request: follow it with study_status, show the question
+    word for word and confirm only with the person's own answer. A Yes makes it the active survey."""
+    return api.start_survey(survey)
+
+
+@server.tool()
+def survey_status() -> dict:
+    """The active survey: its state, per stub the studies done and minutes used against the estimate, the time left
+    and the expected end."""
+    return api.survey_status()
+
+
+@server.tool()
+def end_survey() -> dict:
+    """End the active survey: a short request puts back what was found at its start (stage, kV, spot, WD, charge
+    reduction) and writes its summary. Follow it with study_status."""
+    return api.end_survey()
 
 
 @server.tool()

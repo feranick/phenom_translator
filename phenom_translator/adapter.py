@@ -31,7 +31,7 @@ PPI_ALLOWED = {
     "EdsTimeType": 1, "NavigationAlgorithm": 2, "ImagingDevice": 2, "OperationalMode": 0, "Save": 1,
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
     "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1,
-    "AutoFocusAlgorithm": 1,
+    "AutoFocusAlgorithm": 1, "VacuumChargeReduction": 1,
     "GetSemContrast": 0, "GetSemBrightness": 0, "SemViewingMode": 1, "ScanMode": 1,
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
@@ -222,6 +222,7 @@ class Adapter:
     def wd(self) -> dict: raise NotImplementedError
     def sed(self) -> dict: raise NotImplementedError
     def charge_reduction(self) -> dict: raise NotImplementedError
+    def set_charge_reduction(self, target: str) -> dict: raise NotImplementedError
     def exclusive(self) -> dict: raise NotImplementedError
     def viewing_mode(self) -> dict: raise NotImplementedError
     def beam_blank(self) -> str: raise NotImplementedError
@@ -525,6 +526,15 @@ class PhenomAdapter(Adapter):
         s = self._p.SemGetVacuumChargeReductionState()
         return {"target": short(s.target), "stable": bool(s.isStable), "pressure_pa": s.pressureEstimate,
                 "allowed": [short(v) for v in self._p.SemGetAllowedVacuumChargeReduction()]}
+
+    def set_charge_reduction(self, target: str) -> dict:
+        """The vacuum charge reduction's target (Off, Low, High: the chamber pressure changes; slow): only a value
+        the Phenom allows now."""
+        allowed = [short(v) for v in self._p.SemGetAllowedVacuumChargeReduction()]
+        if target not in allowed:
+            raise AdapterError(f"charge reduction {target} is not allowed now ({', '.join(allowed)})")
+        self._p.SemSetTargetVacuumChargeReduction(getattr(self.ppi.VacuumChargeReduction, target))
+        return self.charge_reduction()
 
     def exclusive(self):
         s = self._p.GetExclusiveAccessStatus()

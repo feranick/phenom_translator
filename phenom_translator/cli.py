@@ -78,6 +78,15 @@ def main(argv=None) -> int:
     p.add_argument("action", choices=["show", "default", "propose", "import", "set"])
     p.add_argument("args", nargs="*")
     p.add_argument("--who", default="")
+    hd = sub.add_parser("holder", help="the holder map (a person records it): show, here, set, exclude, remove")
+    hd.add_argument("action", choices=["show", "here", "set", "grid", "exclude", "remove"])
+    hd.add_argument("args", nargs="*")
+    hd.add_argument("--type", default=None, help="the holder type (default: the profile's)")
+    hd.add_argument("--d", type=float, default=None, help="stub diameter, mm (default 10)")
+    hd.add_argument("--name", default="")
+    hd.add_argument("--who", default="")
+    hd.add_argument("--layout", default="xl-36", help="grid: the holder's layout (xl-36)")
+    hd.add_argument("--pitch", type=float, default=None, help="grid: the pitch, mm (without references)")
     r = sub.add_parser("report")
     r.add_argument("--watch", type=float, default=0.0, metavar="S")
     r.add_argument("--every", type=float, default=0.5, metavar="S")
@@ -181,6 +190,8 @@ def main(argv=None) -> int:
             return 0
     elif a.cmd == "profile":
         out = _profile(a)
+    elif a.cmd == "holder":
+        out = _holder(a)
     else:
         out = _fake(a)
     print(api.dumps(out))
@@ -201,6 +212,32 @@ def _profile(a) -> dict:
     if len(a.args) != 2:
         return {"ok": False, "error": "usage: phnt profile set KEY VALUE (VALUE as JSON)"}
     return api.profile_set(a.args[0], a.args[1])
+
+
+def _holder(a) -> dict:
+    from . import profile
+    usage = ("usage: phnt holder show | here CODE [--d MM] | set CODE X_MM Y_MM [--d MM] | grid [--layout xl-36] "
+             "[--pitch MM] [--d MM] | exclude CODE CODE | remove CODE  [--type TYPE] [--name NAME] [--who NAME]")
+    htype = a.type or str(profile.load()["instrument"].get("holder_type"))
+    d = a.d if a.d is not None else profile.STUB_D_MM
+    if a.action == "show":
+        return api.holder_map()
+    if a.action == "here" and len(a.args) == 1:
+        return api.holder_here(a.args[0], d, a.name, a.who, htype)
+    if a.action == "set" and len(a.args) == 3:
+        try:
+            x, y = float(a.args[1]), float(a.args[2])
+        except ValueError:
+            return {"ok": False, "error": usage}
+        return profile.holder_set_socket(htype, a.args[0], x, y, d, a.name, a.who)
+    if a.action == "grid" and not a.args:
+        # every socket of the layout: fitted to the sockets centred under the SEM (holder here), or nominal
+        return profile.holder_grid(htype, a.layout, a.pitch, d, None, a.who)
+    if a.action == "exclude" and len(a.args) == 2:
+        return profile.holder_exclude(htype, a.args[0], a.args[1], a.who)
+    if a.action == "remove" and len(a.args) == 1:
+        return profile.holder_remove(htype, a.args[0])
+    return {"ok": False, "error": usage}
 
 
 def _fake(a) -> dict:
