@@ -112,13 +112,74 @@ def test_no_relief_and_no_full_resolution_when_asked(monkeypatch):
     assert "relief" not in m and "full_tiff" not in m["files"] and not (f / "mt_3d.html").exists()
 
 
-def test_a_topography_montage_takes_the_difference_images():
+def test_a_topography_montage_takes_the_difference_images_in_passes_of_their_own():
     res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "relief": "topography"}}})
     m = res["studies"]["mt"]
     assert m["ok"], m
-    assert m["relief"]["source"] == "topography"
+    rel = m["relief"]
+    assert rel["source"] == "topography" and "relative" in rel["note"]
     assert (f / "mt_t01_01_northsouth.tiff").exists() and (f / "mt_t02_02_eastwest.tiff").exists()
-    assert "relative" in m["relief"]["note"]
+    # the slope mosaics and the heights to look at
+    for k in ("northsouth_png", "eastwest_png", "height_png"):
+        assert (f / m["files"][k]).exists(), k
+    # each difference mode its own contrast, set once
+    assert set(rel["contrast"]) == {"NorthSouth", "EastWest"}
+    # both follow the slopes on the fake: neither is the normal image over again
+    assert all(v < relief.DEAD_PAIR_LIKENESS for v in rel["likeness_to_normal"].values()), rel
+    assert "one_direction" not in rel and not m.get("warnings")
+    # their time counted as imaging (3 images a tile), not as saving
+    assert m["seconds_in"]["image"] >= 3 * 4 * min(p["seconds"]["image"] for p in m["points"]) * 0.9
+
+
+def test_a_dead_segment_pair_is_found_and_left_out_of_the_heights():
+    fake.set_state(bsd_dead_pair="CD")
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "relief": "topography"}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    rel = m["relief"]
+    assert rel["likeness_to_normal"]["NorthSouth"] > relief.DEAD_PAIR_LIKENESS
+    assert rel["likeness_to_normal"]["EastWest"] < relief.DEAD_PAIR_LIKENESS
+    assert "EastWest slope only" in rel["one_direction"]
+    assert any("NorthSouth is the normal image over again" in w for w in m["warnings"])
+    assert (f / "mt_3d.html").exists()
+
+
+def test_one_slope_alone_still_gives_heights_across_it():
+    z = _bump()
+    gy, gx = np.gradient(z)
+    h = relief.from_slopes(None, 0.5 - gx, n=128)
+    assert h.shape == z.shape and h[50, 70] > h[50, 20]
+
+
+def test_likeness_tells_a_difference_image_from_the_normal_one():
+    args = (256, 256, 200e-6, 0.0, 0.0, 6e-3, 6e-3, 64)
+    a = fake.sem_image(*args, detector="All", seed=1)
+    a2 = fake.sem_image(*args, detector="All", seed=5)
+    ew = fake.sem_image(*args, detector="EastWest", seed=3)
+    assert relief.likeness(a, a2) > 0.9 and relief.likeness(ew, a) < 0.5
+
+
+def test_the_question_counts_a_move_to_a_picked_point(monkeypatch):
+    import time
+    res, f0 = _done({"im": {**IMG, "kind": "image"}})
+    g = res["studies"]["im"]["geometry"]
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {
+        "go": {"kind": "move", "move": {"image": f"{f0.name}/im", "at": [1.0, 0.5]}},
+        "im2": {**IMG, "kind": "image", "setup": {"auto_contrast": False}}}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "does not move" not in q and "The stage moves up to 100 µm" in q, q
+    assert "set automatically" not in q
+    api.confirm(f.name, "no")
+    t.join(10)
+    assert g["extent_um"][0] == pytest.approx(200.0, rel=1e-3)
 
 
 def test_a_point_picked_on_an_image_is_gone_to():

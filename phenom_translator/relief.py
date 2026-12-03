@@ -29,8 +29,9 @@ GRID = 256            # height points a side in the page (256 x 256: 16-bit indi
 SHADE_GRID = 512      # for the shaded PNG
 # the difference images' signs: NorthSouth is the top two BSD segments minus the bottom two, EastWest the right two
 # minus the left two (PyPhenom's DetectorMode). A face tilted towards the top of the image sends more electrons up:
-# NorthSouth follows +dz/dv (v down the image) and EastWest -dz/du. To be checked on the XL on a raised feature (the
-# penny's digits): if the relief comes out sunk, or as a saddle, these are the signs to change
+# NorthSouth follows +dz/dv (v down the image) and EastWest -dz/du. SIGN_EW checked on the XL (2026-12-03: four
+# particles on the penny, 10-30 µm, all came out raised with it); SIGN_NS not yet (that XL's C and D segments give
+# almost no signal). A scan rotation does not give the other slope: the detector stays where it is over the sample
 SIGN_NS = 1.0
 SIGN_EW = -1.0
 
@@ -86,14 +87,51 @@ def integrate(gx, gy) -> np.ndarray:
     return np.real(np.fft.ifft2(Z))[:h, :w]
 
 
+DEAD_PAIR_LIKENESS = 0.9   # a difference image this like the normal one (correlation of their detail) follows no slope
+
+
 def from_slopes(ns, ew, n: int = GRID) -> np.ndarray:
-    """Heights 0–1 from the NorthSouth and EastWest mosaics (same size): each made zero-mean and brought to a common
+    """Heights 0–1 from the NorthSouth and EastWest mosaics (same size), or from one of them (the other None: its
+    slope taken as zero, so relief along that direction is smoothed): each made zero-mean and brought to a common
     scale (the Phenom sets each one's contrast itself), then integrated."""
-    a, b = _fit(ns, n), _fit(ew, n)
-    s = max(float(np.std(a)), float(np.std(b)), 1e-12)
-    gy = SIGN_NS * (a - np.median(a)) / s
-    gx = SIGN_EW * (b - np.median(b)) / s
+    a = _fit(ns, n) if ns is not None else None
+    b = _fit(ew, n) if ew is not None else None
+    ref = a if a is not None else b
+    s = max(float(np.std(a)) if a is not None else 0.0, float(np.std(b)) if b is not None else 0.0, 1e-12)
+    gy = SIGN_NS * (a - np.median(a)) / s if a is not None else np.zeros_like(ref)
+    gx = SIGN_EW * (b - np.median(b)) / s if b is not None else np.zeros_like(ref)
     return _unit(integrate(gx, gy))
+
+
+def detrend(a) -> np.ndarray:
+    """An image less its best-fitting plane (a tile's own offset and tilt)."""
+    a = _gray(a)
+    h, w = a.shape
+    yy, xx = np.mgrid[:h, :w]
+    M = np.stack([np.ones(h * w), xx.ravel() / w, yy.ravel() / h], axis=1)
+    c, *_ = np.linalg.lstsq(M, a.ravel(), rcond=None)
+    return a - (M @ c).reshape(h, w)
+
+
+def likeness(a, b) -> float:
+    """How alike two images of the same field are in their detail (correlation after their broad shading is taken
+    out): ~1 the same picture, ~0 unrelated."""
+    a, b = _gray(a), _gray(b)
+    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+    a, b = a[:h, :w], b[:h, :w]
+    # a band of detail: finer than r (the broad shading out), coarser than r1 (the pixel noise out: two noisy
+    # images of the same field read ~0.7 alike without it, ~0.98 with it)
+    r, r1 = max(3, min(h, w) // 40), max(2, min(h, w) // 300)
+    da, db = smooth(a, r1) - smooth(a, r), smooth(b, r1) - smooth(b, r)
+    sa, sb = float(da.std()), float(db.std())
+    if sa < 1e-12 or sb < 1e-12:
+        return 0.0
+    return float(np.mean((da - da.mean()) * (db - db.mean())) / (sa * sb))
+
+
+def height_image(z) -> np.ndarray:
+    """Heights 0–1 as an 8-bit grey picture (white high), to look at."""
+    return np.clip(np.round(_unit(z) * 255), 0, 255).astype(np.uint8)
 
 
 def _resample(z, shape) -> np.ndarray:

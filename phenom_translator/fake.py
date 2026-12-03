@@ -261,9 +261,12 @@ class FakeAdapter(Adapter):
         elif time.time() < float(s.get("signal_at", 0.0)) or s.get("sem_mode") != "Imaging":
             img = np.random.default_rng().normal(0.5, 0.15, (int(h), int(w)))       # noise only: no signal yet
         else:
+            # bsd_dead_pair "CD": the bottom segments give no signal (the XL, 2026-12-03): NorthSouth is A + B, the
+            # normal image
+            det_ = "All" if (det == "NorthSouth" and s.get("bsd_dead_pair") == "CD") else det
             img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
                             s["stage"]["y_m"], s["wd_m"], sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]),
-                            frames, det, bool(acq.get("hdr")))
+                            frames, det_, bool(acq.get("hdr")))
         px = s["hfw_m"] * float(acq.get("scan_scale", 1.0)) / int(w)
         meta = {"pixel_m": [px, px], "stage_m": [s["stage"]["x_m"], s["stage"]["y_m"]],
                 "high_tension_v": s["high_tension_v"], "kv": abs(s["high_tension_v"]) / 1000.0, "wd_m": s["wd_m"],

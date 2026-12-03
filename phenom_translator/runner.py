@@ -176,12 +176,23 @@ def _cal_better(prev: dict, new: dict) -> bool:
     return p == n and float(prev.get("rms_ev") or 0) + 2.0 < float(new.get("rms_ev") or 0)
 
 
-def study_offsets(s: dict, prof: dict) -> list:
+def study_offsets(s: dict, prof: dict, origin_m=None) -> list:
     """The stage offsets (µm from home) a study goes to (for a montage: its tiles' centres, from the field asked
-    for; the field read back at run time may differ slightly)."""
+    for; the field read back at run time may differ slightly). A move to a point of an image: its offset from
+    origin_m (stage x, y in m: where the stage is, or the stub's centre), none when origin_m is not given."""
     k = s["kind"]
     if k == "move":
         m = s.get("move") or {}
+        if m.get("image"):
+            # 2026-12-03: the question said "the stage does not move" before a 9.7 mm move to a picked point
+            if origin_m is None:
+                return []
+            from . import images
+            try:
+                X, Y = images.point_mm(images.geometry(*str(m["image"]).split("/", 1)), m["at"])
+            except (ValueError, KeyError, TypeError):
+                return []
+            return [[(X * 1e-3 - origin_m[0]) * 1e6, (Y * 1e-3 - origin_m[1]) * 1e6]]
         return [[0.0, 0.0]] if m.get("to_home") else [[float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0))]]
     if k == "montage":
         from . import plan
@@ -427,7 +438,14 @@ class Run:
 
     # ---- confirmation ------------------------------------------------------------------------------------------
     def _offsets(self, s: dict) -> list:
-        return study_offsets(s, self.prof)
+        origin = None
+        if s.get("kind") == "move" and (s.get("move") or {}).get("image"):
+            try:
+                st = self.a.stage()
+                origin = (st["x_m"], st["y_m"])
+            except Exception:  # noqa: BLE001
+                origin = None
+        return study_offsets(s, self.prof, origin)
 
     @staticmethod
     def _device(s: dict) -> str | None:
@@ -544,7 +562,9 @@ class Run:
                 on = False
             if not on:
                 tail.append("the SED is switched on for " + ", ".join(seds) + " and off again at the end")
-        if (need and "Sem" in need) or seds:
+        # the automatic contrast is not said when the studies turn it off (2026-12-03: said with auto_contrast false)
+        auto = [n for n in names if (self.studies[n].get("setup") or {}).get("auto_contrast") is not False]
+        if ((need and "Sem" in need) or seds) and auto:
             tail.append("contrast and brightness are set automatically there and put back at the end")
         return (f"phnt request {self.id}: " + "; ".join(parts) + ". " + "; ".join(tail)
                 + "; kV, spot, field width and WD are put back at the end. Go ahead?")
@@ -1497,16 +1517,6 @@ class Run:
                                          "focus": focus})
             if res.get("array") is not None:
                 tiles[(i, j)] = analysis.gray(res["array"])
-            if topo is not None:
-                # the BSD's two difference images of the same field (its slopes), for the 3D relief
-                for det, got in topo.items():
-                    r2, _ = self._acquire({**acq, "detector": det})
-                    try:
-                        self.a.save(r2, self.folder / f"{tn}_{det.lower()}.tiff")
-                    except Exception as e:  # noqa: BLE001 - kept in memory for the relief
-                        self.log(f"{tn} {det}: TIFF not saved ({type(e).__name__}: {e})")
-                    if r2.get("array") is not None:
-                        got[(i, j)] = analysis.gray(r2["array"])
             t.append(time.time())
             secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent)}
             for k in spent:
@@ -1515,6 +1525,11 @@ class Run:
             shots.append({"point": n + 1, "tile": [i, j], **pos, "files": files, "seconds": secs,
                           **({"focus": focus} if focus else {})})
             self.state(point=n + 1, points=nx * ny)
+        if topo is not None:
+            # the BSD's difference images in passes of their own after the normal tiles, each with its own contrast
+            # set once (2026-12-03, 2026.12.03.5: taken between the tiles with the normal image's contrast, EastWest
+            # came out black and the normal tiles' brightness wandered, gains 0.59-1.47)
+            spent["image"] += self._topo_passes(name, acq, order, nx, ny, sx, sy, topo, shots)
         out = {"ok": True, "kind": "montage", "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
                "step_um": [round(sx, 3), round(sy, 3)], "pixel_um": round(px, 5), "setup": set_,
                "tile_files": [p["files"].get("tiff") for p in shots],
@@ -1596,6 +1611,8 @@ class Run:
             try:
                 rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src)
                 files.update(rel.pop("files"))
+                for wn in rel.get("warnings", []):
+                    out.setdefault("warnings", []).append(f"relief: {wn}")
                 out["relief"] = rel
             except Exception as e:  # noqa: BLE001 - the mosaic is the result
                 out.setdefault("warnings", []).append(f"no 3D relief: {type(e).__name__}: {e}")
@@ -1611,6 +1628,34 @@ class Run:
                    points=shots)
         return out
 
+    def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots) -> float:
+        """Each difference mode over all the tiles, snake order: the live view on that mode and the Phenom's automatic
+        contrast once at the first tile, then held for every tile (one contrast for the whole mosaic). Returns the
+        seconds spent imaging."""
+        from . import analysis
+        t_img, k = 0.0, 0
+        for det in ("EastWest", "NorthSouth"):
+            got = topo[det]
+            for n, (i, j) in enumerate(order):
+                x, y = montage_offset(i, j, nx, ny, sx, sy)
+                self.goto(x, y)
+                if n == 0:
+                    cb = self.cb_for(det, {"setup": {"auto_contrast": True}})
+                    if cb:
+                        topo.setdefault("_contrast", {})[det] = cb
+                res, dt = self._acquire({**acq, "detector": det})
+                t_img += dt
+                tn = f"{name}_t{j + 1:02d}_{i + 1:02d}_{det.lower()}"
+                try:
+                    self.a.save(res, self.folder / f"{tn}.tiff")
+                except Exception as e:  # noqa: BLE001 - kept in memory for the relief
+                    self.log(f"{tn}: TIFF not saved ({type(e).__name__}: {e})")
+                if res.get("array") is not None:
+                    got[(i, j)] = analysis.gray(res["array"])
+                k += 1
+                self.state(point=len(order) + k, points=3 * len(order))
+        return t_img
+
     def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source) -> dict:
         """The montage's 3D relief: heights from its brightness, or from the BSD's NorthSouth and EastWest mosaics
         (placed where the tiles were stitched); <name>_relief.png (the mosaic lit by its heights, to look at) and
@@ -1618,27 +1663,57 @@ class Run:
         from . import analysis, relief, render
         t0 = time.time()
         h, w = tile_hw
+        files, extra = {}, {}
+        sc = extent_um[0] / 1536.0
         if source == "topography":
-            if not topo or any(len(v) != len(pos) for v in topo.values()):
+            dets = [d for d in ("NorthSouth", "EastWest") if d in topo]
+            if any(len(topo[d]) != len(pos) for d in dets):
                 raise RuntimeError("the NorthSouth or EastWest images of some tiles were not readable")
             xs = [p_[0] for p_ in pos.values()]
             ys = [p_[1] for p_ in pos.values()]
             f = max(1, math.ceil(max(max(xs) - min(xs) + w, max(ys) - min(ys) + h) / 1024))
             sp = {k: (v[0] / f, v[1] / f) for k, v in pos.items()}
             mos = {}
-            for det, got in topo.items():
-                small = {k: analysis.shrink(v, f) for k, v in got.items()}
+            for det in dets:
+                # each tile's own offset and tilt taken out (its contrast, and the detector's view across the
+                # field), so that the slopes join without steps
+                small = {k: relief.detrend(analysis.shrink(v, f)) for k, v in topo[det].items()}
                 mos[det] = analysis.blend(small, sp, next(iter(small.values())).shape)
-            z = relief.from_slopes(mos["NorthSouth"], mos["EastWest"], n=relief.SHADE_GRID)
+                render.png(self.folder / f"{name}_{det.lower()}.png",
+                           render.scale_bar(render.to_u8(render.preview(mos[det], 1536)), sc))
+                files[f"{det.lower()}_png"] = f"{name}_{det.lower()}.png"
+            # the BSD's own check: a difference image that is the normal image over again means a segment pair
+            # gives (almost) no signal (2026-12-03, the XL: C and D ~1/200 of A and B, NorthSouth = A + B)
+            normal = analysis.shrink(m8, max(1, round(m8.shape[0] / mos[dets[0]].shape[0])))
+            use = {}
+            for det in dets:
+                c = relief.likeness(mos[det], normal)
+                extra.setdefault("likeness_to_normal", {})[det] = round(c, 3)
+                if c > relief.DEAD_PAIR_LIKENESS:
+                    extra.setdefault("warnings", []).append(
+                        f"{det} is the normal image over again (likeness {c:.2f}): one pair of the BSD's segments "
+                        "gives little or no signal; it is left out of the heights. A detector matter for service "
+                        "(check the single segments A-D)")
+                else:
+                    use[det] = mos[det]
+            if not use:
+                raise RuntimeError("neither difference image follows the slopes: " + "; ".join(extra["warnings"]))
+            z = relief.from_slopes(use.get("NorthSouth"), use.get("EastWest"), n=relief.SHADE_GRID)
+            if len(use) == 1:
+                extra["one_direction"] = ("heights from the " + next(iter(use)) + " slope only: relief across it is "
+                                          "seen, relief along it is smoothed")
         else:
             z = relief.from_brightness(m8, n=relief.SHADE_GRID)
+        render.png(self.folder / f"{name}_height.png", render.scale_bar(relief.height_image(z), extent_um[0] / z.shape[1]))
         pv = relief.shaded(m8, z, extent_um)
         render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
         html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source)
         (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
-        return {"source": source, "files": {"relief_png": f"{name}_relief.png", "html": f"{name}_3d.html"},
+        files.update(relief_png=f"{name}_relief.png", height_png=f"{name}_height.png", html=f"{name}_3d.html")
+        return {"source": source, "files": files, **extra,
+                **({"contrast": topo["_contrast"]} if source == "topography" and topo.get("_contrast") else {}),
                 "html_mb": round(len(html) / 1e6, 2), "seconds": round(time.time() - t0, 1),
-                "note": ("heights from the NorthSouth and EastWest images, relative (not calibrated)"
+                "note": ("heights from the BSD's difference images, relative (not calibrated)"
                          if source == "topography" else
                          "heights from the brightness: a shaded-relief picture, not a measurement")}
 

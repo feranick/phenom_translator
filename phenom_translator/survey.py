@@ -340,9 +340,9 @@ def check_request(studies: dict, sid: str, prof: dict, warnings: list | None = N
             warnings.append(f"{name}: {fr or 'default'} frames on stub {code} ({kv_ or '?'} kV"
                             f"{', charge reduction' if (st.get('setup') or {}).get('charge_reduction') else ''}): "
                             "little signal there; 8-16 frames")
-        _, _, r_um = socket_centre(prof, sv, code)
+        cx_m, cy_m, r_um = socket_centre(prof, sv, code)
         try:
-            offs = study_offsets(s, prof)
+            offs = study_offsets(s, prof, (cx_m, cy_m))
         except Exception:  # noqa: BLE001 - the study's own validation says what is wrong
             offs = []
         far = [o for o in offs if math.hypot(*o) > r_um + 1e-6]
