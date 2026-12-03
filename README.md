@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.3 | 5 | A stub's first arrival always searches the WD; the arrival check's sharpness bars raised (0.45 / 0.35) |
 | 2026.12.03.2 | 5 | From the second survey: contrast set again after a kV change and on arrival, a failed arrival's WD not kept, arrival focus from the overview field (sharpest kept), low-vacuum warning on particle spectra |
 | 2026.12.03.1 | 5 | From the first survey: arrival focus checked, noise-aware tile scores, low-signal frames and low-vacuum EDS warned, a better EDS calibration kept, particles `dim`, `eds.at_um`, the estimate |
 | 2026.12.02.26 | 5 | **phase 5**: holder map, surveys approved once (stubs, settings per stub, time estimate), contact sheets, scale bars |

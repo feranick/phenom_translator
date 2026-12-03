@@ -415,9 +415,9 @@ def test_a_black_check_image_gets_auto_contrast_and_is_taken_again(monkeypatch):
 def test_the_arrival_focuses_at_the_overview_field_first_and_keeps_the_sharpest(monkeypatch):
     sv = {**SV, "stubs": {**SV["stubs"], "A1": {**SV["stubs"]["A1"],
                                                  "plan": {**SV["stubs"]["A1"]["plan"], "overview_hfw_um": 250}}}}
-    _metrics_seq(monkeypatch, [{"sharpness": 0.25, "snr": 50.0, "contrast": 0.5},
-                               {"sharpness": 0.10, "snr": 50.0, "contrast": 0.5},
-                               {"sharpness": 0.15, "snr": 50.0, "contrast": 0.5}])
+    _metrics_seq(monkeypatch, [{"sharpness": 0.40, "snr": 50.0, "contrast": 0.5},
+                               {"sharpness": 0.36, "snr": 50.0, "contrast": 0.5},
+                               {"sharpness": 0.38, "snr": 50.0, "contrast": 0.5}])
     sid = _approved(sv)
     r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
     _wait(r["request"], ("done", "failed"))
@@ -436,6 +436,8 @@ def test_arriving_sets_the_stubs_kv_and_its_contrast_first():
     res = store.read_json(api._folder(r["request"]) / "results.json")
     arr = res["arrivals"]["B1"]
     assert arr["setup"]["kv"] == 5.3 and isinstance(arr["auto_contrast"], dict), arr
+    # a first arrival always searches the WD (2026.12.03.3: a blurred image passed for 'detail' at 11 mm off)
+    assert arr["wd"]["from"] == "search", arr["wd"]
     # inside a survey the contrast is not put back after the request (it was set for this stub's kV)
     assert "contrast_brightness" not in (res.get("restored") or {})
 

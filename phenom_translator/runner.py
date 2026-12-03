@@ -634,14 +634,16 @@ class Run:
         return "done"
 
     ARRIVAL_FIELDS_UM = (300.0, 100.0)   # the arrival's autofocus fields after the stub's overview field
-    ARRIVAL_GOOD = (10.0, 0.3)           # (snr, sharpness) that ends the search at once
-    ARRIVAL_MIN = (10.0, 0.05)           # below this the best try is still noise or blur: a warning
+    # (snr, sharpness) of the 512 px check image. 2026-12-03 previews at the XL (scored at 512 px): blurred salt
+    # crystals 0.16-0.30, sharp ones 0.52, paper 0.81-0.93, the Si comb 1.5, W powder 2.1-2.7
+    ARRIVAL_GOOD = (10.0, 0.45)          # ends the tries at once
+    ARRIVAL_MIN = (10.0, 0.35)           # the best try below this: still noise or blur, a warning
     FLAT_CONTRAST = 0.02                 # a check image this flat: no signal (black), contrast/brightness first
 
     def _arrival_focus(self, first_um: float | None = None, detector: str = "All") -> dict:
         """The Phenom's autofocus at the stub's overview field (if it has one), then 300 and 100 µm, each followed by
-        a check image (512 px, 8 frames) scored like a contact-sheet tile; it stops at a clearly sharp one (snr 10,
-        sharpness 0.3), else keeps the WD of the sharpest. A flat check image (no signal: black) gets the Phenom's
+        a check image (512 px, 8 frames) scored like a contact-sheet tile; it stops at a clearly sharp one
+        (ARRIVAL_GOOD), else keeps the WD of the sharpest. A flat check image (no signal: black) gets the Phenom's
         auto contrast and is taken again. 2026-12-03: the paper at 5.3 kV came out as noise, then black (contrast
         set for 10 kV); on tall salt crystals the autofocus at 300 µm left the WD 1.1 mm off with sharpness 0.17,
         where one at 850 µm was right."""
@@ -746,12 +748,11 @@ class Run:
             self.a.set_wd(seen / 1000.0)
             out["wd"] = {"from": "this stub before", "wd_mm": seen}
         else:
-            c = self._detail()
-            if c is None or c < 0.3:
-                out["wd"] = self.focus_search(self.a.wd()["wd_m"])
-                self.changed.add("wd_m")
-            else:
-                out["wd"] = {"from": "as it was", "corr": c}
+            # the first arrival on a stub: always phnt's WD search (2026-12-03, 2026.12.03.2: the salt image at WD
+            # 17.9 mm, far out of focus, had a neighbour correlation of 0.86 - blur raises it - so the search was
+            # skipped, and the Phenom's autofocus from there stopped at 3.3 mm three times; the stub is at ~6.5 mm)
+            out["wd"] = self.focus_search(self.a.wd()["wd_m"])
+            self.changed.add("wd_m")
             ov = (sv["stubs"][code].get("plan") or {}).get("overview_hfw_um")
             out.update(self._arrival_focus(ov, det))
         try:
@@ -995,7 +996,8 @@ class Run:
         return self.a.set_hfw(hfw_m)
 
     def _detail(self, hfw_um: float = 500.0):
-        """One small frame over a wide field: the correlation of neighbouring pixels (detail), or None."""
+        """One small frame over a wide field: the correlation of neighbouring pixels, or None. It tells signal from
+        noise, not focus: blur raises it (2026-12-03: 0.86 on salt crystals ~11 mm out of focus)."""
         import numpy as np
         hfw0 = self.a.hfw()["hfw_m"]
         self.changed.add("hfw_m")
