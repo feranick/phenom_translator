@@ -30,7 +30,7 @@ PPI_ALLOWED = {
     "Error": 0, "Position": 1, "Size": 1, "ScanParams": 1, "ScanParamsEx": 1, "DetectorMode": 1, "ScanMode": 1,
     "EdsTimeType": 1, "NavigationAlgorithm": 2, "ImagingDevice": 2, "OperationalMode": 0, "Save": 1,
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
-    "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1,
+    "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1, "DetectorMixFactors": 1,
     "AutoFocusAlgorithm": 1, "VacuumChargeReduction": 1,
     "GetSemContrast": 0, "GetSemBrightness": 0, "SemViewingMode": 1, "ScanMode": 1,
     # tier 0: reads
@@ -43,7 +43,7 @@ PPI_ALLOWED = {
     "GetActivatedFeatures": 0, "GetPropertyNames": 0, "GetPropertyDouble": 0, "GetPropertyInt": 0,
     "GetPropertyBool": 0, "GetPropertyString": 0, "GetSemViewingMode": 0, "SemGetBlankBeamState": 0,
     "IsAcquiringSpectrum": 0, "Connected": 0, "RequiresLogin": 0, "GetCurrentUser": 0,
-    "SemIsSupportedScan": 0,
+    "SemIsSupportedScan": 0, "SemGetDetectorMixFactors": 0,
     # EDS counting methods compared at the XL (L2, 2026-12-02: spot spectra came out as the field's): the
     # synchronous Phenom-level call, and the detector's own start / status / spectrum
     "AcquireSpectrum": 1, "Start": 1, "IsAcquiring": 1,
@@ -256,7 +256,11 @@ class Adapter:
             det = self.viewing_mode().get("detector")
         except Exception:  # noqa: BLE001
             det = None
-        return {"cb": cb, "detector": det, "kv": self.high_tension()["kv"], "spot": self.spot()["value"], "hfw_m": self.hfw()["hfw_m"],
+        try:
+            mix = self.mix_factors()
+        except Exception:  # noqa: BLE001 - not readable: left as it is at the end
+            mix = None
+        return {"cb": cb, "detector": det, "mix": mix, "kv": self.high_tension()["kv"], "spot": self.spot()["value"], "hfw_m": self.hfw()["hfw_m"],
                 "wd_m": self.wd()["wd_m"], "stage_m": [st["x_m"], st["y_m"]],
                 "device": "Sem" if om in ("LiveSem", "AcquireSemImage") else
                           "NavCam" if om in ("LiveNavCam", "AcquireNavCamImage") else None,
@@ -301,6 +305,12 @@ class Adapter:
     def contrast_brightness(self) -> dict:
         """The SEM image's {contrast, brightness} (the live view's and the acquisitions')."""
         raise NotImplementedError
+    MIX_KEYS = ("bsdA", "bsdB", "bsdC", "bsdD", "sed", "stem")
+    def mix_factors(self) -> dict:
+        """The detector mix the Phenom uses for detector Mix: {bsdA, bsdB, bsdC, bsdD, sed, stem} (2026-12-03: an
+        acquisition with Mix takes whatever is stored, which the Phenom software's buttons change)."""
+        raise NotImplementedError
+    def set_mix_factors(self, f: dict) -> dict: raise NotImplementedError
     def set_contrast_brightness(self, contrast: float, brightness: float) -> dict: raise NotImplementedError
     def auto_contrast(self) -> dict:
         """The Phenom's automatic contrast and brightness for what the detector sees now; returns the new values."""
@@ -702,6 +712,17 @@ class PhenomAdapter(Adapter):
 
     def contrast_brightness(self):
         return {"contrast": float(self._p.GetSemContrast()), "brightness": float(self._p.GetSemBrightness())}
+
+    def mix_factors(self):
+        m = self._p.SemGetDetectorMixFactors()
+        return {k: float(getattr(m, k, 0.0) or 0.0) for k in self.MIX_KEYS}
+
+    def set_mix_factors(self, f):
+        m = self.ppi.DetectorMixFactors()
+        for k in self.MIX_KEYS:
+            setattr(m, k, float(f.get(k, 0.0)))
+        self._p.SemSetDetectorMixFactors(m)
+        return self.mix_factors()
 
     def set_contrast_brightness(self, contrast, brightness):
         self._p.SetSemContrast(float(contrast))

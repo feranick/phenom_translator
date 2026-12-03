@@ -113,6 +113,7 @@ def test_no_relief_and_no_full_resolution_when_asked(monkeypatch):
 
 
 def test_a_topography_montage_takes_the_difference_images_in_passes_of_their_own():
+    fake.set_state(acq_time_s=0.1)       # images long enough for their times to be measured
     res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "relief": "topography"}}})
     m = res["studies"]["mt"]
     assert m["ok"], m
@@ -128,7 +129,8 @@ def test_a_topography_montage_takes_the_difference_images_in_passes_of_their_own
     assert all(v < relief.DEAD_PAIR_LIKENESS for v in rel["likeness_to_normal"].values()), rel
     assert "one_direction" not in rel and not m.get("warnings")
     # their time counted as imaging (3 images a tile), not as saving
-    assert m["seconds_in"]["image"] >= 3 * 4 * min(p["seconds"]["image"] for p in m["points"]) * 0.9
+    # (with 0.1 s images: 4 normal, 8 difference; at 0.02 s the ratio flickered on the Mac)
+    assert m["seconds_in"]["image"] >= 2.0 * sum(p["seconds"]["image"] for p in m["points"])
 
 
 def test_a_dead_segment_pair_is_found_and_left_out_of_the_heights():
@@ -208,3 +210,49 @@ def test_a_picked_point_is_checked_before_the_request():
     out = api.validate({"go": {"kind": "move", "move": {"image": f"{f.name}/im", "at": [1.5, 0.5]}}})
     assert not out["go"]["ok"]
     assert "top-left" in api.image_where(f.name, "im")
+
+
+def test_mix_is_set_by_phnt_and_put_back(monkeypatch):
+    # 2026-12-03: Mix took the stored mix (the software's BSD Topo had left the four segments, no SED)
+    fake.set_state(mix={"bsdA": 0.125, "bsdB": 0.125, "bsdC": 0.125, "bsdD": 0.125, "sed": 0.0, "stem": 0.0},
+                   sed={"present": True, "state": "Disabled"})
+    res, f = _done({"mx": {**IMG, "kind": "image", "setup": {"detector": "Mix", "sed_fraction": 0.3}}})
+    m = res["studies"]["mx"]
+    assert m["ok"], m
+    assert m["setup"]["mix"]["sed"] == pytest.approx(0.3) and m["setup"]["mix"]["bsdA"] == pytest.approx(0.175)
+    # the mix found and the SED put back
+    assert fake.state()["mix"]["sed"] == 0.0 and res["restored"]["mix"]["sed"] == 0.0
+    assert fake.state()["sed"]["state"] in ("Disabled", "Disabling")
+
+
+def test_mix_without_the_sed_leaves_it_off():
+    fake.set_state(sed={"present": True, "state": "Disabled"})
+    res, f = _done({"mx": {**IMG, "kind": "image", "setup": {"detector": "Mix", "sed_fraction": 0.0}}})
+    assert res["studies"]["mx"]["ok"], res
+    assert "sed" not in res.get("restored", {})          # never switched on
+
+
+def test_the_question_says_what_mix_is(monkeypatch):
+    import time
+    fake.set_state(sed={"present": True, "state": "Disabled"})
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {
+        "a": {**IMG, "kind": "image", "setup": {"detector": "Mix"}},
+        "b": {**IMG, "kind": "image", "setup": {"detector": "Mix", "sed_fraction": 0.0}}}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "BSD 50 %, SED 50 %" in q and "BSD 100 %, SED 0 %" in q, q
+    assert "the SED is switched on for a and off" in q and "for a, b" not in q.split("SED is switched on")[1][:10]
+    api.confirm(f.name, "no")
+    t.join(10)
+
+
+def test_sed_fraction_needs_mix():
+    v = api.validate({"x": {**IMG, "kind": "image", "setup": {"detector": "All", "sed_fraction": 0.5}}})
+    assert not v["x"]["ok"] and "goes with detector Mix" in " ".join(v["x"]["errors"])

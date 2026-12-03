@@ -253,9 +253,11 @@ class FakeAdapter(Adapter):
         w, h = acq["size_px"]
         frames = int(acq.get("frames", 1))
         det = acq.get("detector", "All")
-        if det in ("Sed", "Mix") and s["sed"].get("state") != "Enabled":
+        if (det == "Sed" or (det == "Mix" and self.mix_factors()["sed"] > 0)) and s["sed"].get("state") != "Enabled":
             raise AdapterError(f"the SED is {s['sed'].get('state')}: enable it first")
-        black = det in ("Sed", "Mix") and s.get("cb_for_detector", s["viewing_mode"].get("detector")) not in ("Sed", "Mix")
+        # the SED's share only matters when Mix has one (2026.12.03.8: Mix is the stored mix, the SED share in it)
+        sed_in = det == "Sed" or (det == "Mix" and self.mix_factors()["sed"] > 0)
+        black = sed_in and s.get("cb_for_detector", s["viewing_mode"].get("detector")) not in ("Sed", "Mix")
         if black:                                  # J6 (2026-12-01): the SED with the BSD's contrast: black
             img = np.zeros((int(h), int(w)))
         elif time.time() < float(s.get("signal_at", 0.0)) or s.get("sem_mode") != "Imaging":
@@ -264,9 +266,18 @@ class FakeAdapter(Adapter):
             # bsd_dead_pair "CD": the bottom segments give no signal (the XL, 2026-12-03): NorthSouth is A + B, the
             # normal image
             det_ = "All" if (det == "NorthSouth" and s.get("bsd_dead_pair") == "CD") else det
-            img = sem_image(int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
-                            s["stage"]["y_m"], s["wd_m"], sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]),
-                            frames, det_, bool(acq.get("hdr")))
+            args = (int(w), int(h), s["hfw_m"] * float(acq.get("scan_scale", 1.0)), s["stage"]["x_m"],
+                    s["stage"]["y_m"], s["wd_m"], sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]), frames)
+            if det == "Mix":
+                # the stored mix: the BSD's share and the SED's (an SED that is off adds nothing)
+                mx = self.mix_factors()
+                b = sum(mx[k] for k in ("bsdA", "bsdB", "bsdC", "bsdD"))
+                se = mx["sed"] if s["sed"].get("state") == "Enabled" else 0.0
+                img = (b * sem_image(*args, "All", False).astype(float) + se * sem_image(*args, "Sed", False)) / \
+                    max(b + se, 1e-9)
+                img = img.astype(np.uint8)
+            else:
+                img = sem_image(*args, det_, bool(acq.get("hdr")))
         px = s["hfw_m"] * float(acq.get("scan_scale", 1.0)) / int(w)
         meta = {"pixel_m": [px, px], "stage_m": [s["stage"]["x_m"], s["stage"]["y_m"]],
                 "high_tension_v": s["high_tension_v"], "kv": abs(s["high_tension_v"]) / 1000.0, "wd_m": s["wd_m"],
@@ -374,6 +385,14 @@ class FakeAdapter(Adapter):
     def set_view_detector(self, detector):
         set_state(viewing_mode={**self.s["viewing_mode"], "detector": detector})
         return detector
+
+    def mix_factors(self):
+        return dict(self.s.get("mix") or {"bsdA": 0.125, "bsdB": 0.125, "bsdC": 0.125, "bsdD": 0.125, "sed": 0.0,
+                                          "stem": 0.0})
+
+    def set_mix_factors(self, f):
+        set_state(mix={k: float(f.get(k, 0.0)) for k in self.MIX_KEYS})
+        return self.mix_factors()
 
     def start_live_scan(self):
         before, scan = self.s.get("sem_mode"), self.s["viewing_mode"].get("scan_mode")

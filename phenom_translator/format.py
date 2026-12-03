@@ -115,12 +115,13 @@ BLOCKS = {
         "spot": F("number_or_preset", "spot size (PyPhenom's unit), or a preset name",
                   lo=lambda p: p["ranges"]["spot"][0], hi=lambda p: p["ranges"]["spot"][1], choices=_spot_presets),
         "emission": F("choice", "emission current preset", choices=lambda p: tuple(p["presets"]["emission_ua"])),
-        "charge_reduction": F("choice", "vacuum charge reduction (changes the chamber pressure; slow)",
+        "charge_reduction": F("choice", "vacuum charge reduction (slow)",
                               choices=("Off", "Low", "High")),
-        "detector": F("choice", "BSD (All, a segment, NorthSouth, EastWest), the SED, or Mix", choices=DETECTORS),
+        "detector": F("choice", "BSD (All, a segment, NorthSouth, EastWest), Sed, Mix", choices=DETECTORS),
         "wd_mm": F("number", "working distance (focus)", unit="mm",
                    lo=lambda p: p["ranges"]["wd_mm"][0], hi=lambda p: p["ranges"]["wd_mm"][1]),
-        "auto_contrast": F("bool", "auto contrast/brightness first (default: on a detector or device change)"),
+        "auto_contrast": F("bool", "auto contrast first (default: on a detector/device change)"),
+        "sed_fraction": F("number", "Mix: the SED's share", default=0.5, lo=0.0, hi=1.0),
     },
     "acquire": {
         "size_px": F("pair_int", "image size [width, height]", unit="px", default=[1024, 1024], lo=16,
@@ -370,6 +371,8 @@ def _cross_checks(kind, s, prof, errors, warnings):
         warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
         eds = {}
     # beam settings against the caps a person set
+    if "sed_fraction" in setup and setup.get("detector") != "Mix":
+        errors.append("setup.sed_fraction goes with detector Mix (the SED's share of the mix)")
     if "kv" in setup:
         v = resolve_kv(setup["kv"], prof)
         cap, which = (lim["kv_max_sensitive"], "kv_max_sensitive") if sensitive else (lim["kv_max"], "kv_max")

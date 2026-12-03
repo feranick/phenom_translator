@@ -17,7 +17,7 @@ import time
 from . import config, plan, profile, store
 
 KINDS = ("image", "move", "focus", "montage", "series", "particles", "eds_point", "eds_grid", "calibration")
-SETUP_KEYS = ("kv", "spot", "detector", "charge_reduction")
+SETUP_KEYS = ("kv", "spot", "detector", "charge_reduction", "sed_fraction")
 EDS_CHOICES = ("none", "field", "spots", "particles", "grid")
 START_MIN = 3.0           # the first stub's arrival from the NavCam (2026-12-03: 3.4 min)
 MARGIN_MM = 0.5            # a study's positions stay this far inside the stub's edge

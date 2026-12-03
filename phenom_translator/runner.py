@@ -554,7 +554,14 @@ class Run:
                 if narrow:
                     tail.append("then the Phenom's autofocus for " + ", ".join(narrow) +
                                 f" (a field under {self.COARSE_WD_UM:.0f} µm)")
-        seds = [n for n in names if ((self.studies[n].get("setup") or {}).get("detector") in ("Sed", "Mix"))]
+        seds = [n for n in names if ((self.studies[n].get("setup") or {}).get("detector") == "Sed"
+                                     or self.sed_share(self.studies[n]) > 0)]
+        mixes = [n for n in names if (self.studies[n].get("setup") or {}).get("detector") == "Mix"]
+        if mixes:
+            tail.append("for " + ", ".join(mixes) + " phnt sets the detector mix itself (" +
+                        "; ".join(f"BSD {100 * (1 - self.sed_share(self.studies[n])):.0f} %, SED "
+                                  f"{100 * self.sed_share(self.studies[n]):.0f} %" for n in mixes) +
+                        ") and puts the one found back at the end")
         if seds:
             try:
                 on = (self.a.sed() or {}).get("state") == "Enabled"
@@ -897,6 +904,11 @@ class Run:
                 done["sed"] = self.a.sed_disable()
             except Exception as e:  # noqa: BLE001
                 errors["sed"] = f"{type(e).__name__}: {e}"
+        if "mix" in self.changed and f.get("mix"):
+            try:
+                done["mix"] = self.a.set_mix_factors(f["mix"])
+            except Exception as e:  # noqa: BLE001
+                errors["mix"] = f"{type(e).__name__}: {e}"
         if "view_detector" in self.changed and f.get("detector"):
             try:
                 done["view_detector"] = self.a.set_view_detector(f["detector"])
@@ -1234,9 +1246,33 @@ class Run:
         return {"target_um": [x_um, y_um], "at_um": [round(at[0], 2), round(at[1], 2)],
                 "error_um": round(math.hypot(at[0] - x_um, at[1] - y_um), 2)}
 
+    MIX_SED = 0.5     # the Phenom software's Mix (BSD + SED) button: the four segments 0.125 each, the SED 0.5
+
+    @staticmethod
+    def sed_share(s: dict) -> float:
+        st = s.get("setup") or {}
+        return float(st.get("sed_fraction", Run.MIX_SED)) if st.get("detector") == "Mix" else 0.0
+
+    def mix_for(self, s: dict) -> dict:
+        """detector Mix: phnt sets the mix itself, the BSD's four segments equally and the SED its share
+        (setup.sed_fraction, 0.5 as the Phenom software's Mix button), and puts the one found back at the end
+        (2026-12-03: Mix took whatever the software's buttons had stored: after its BSD Topo, the four segments and
+        no SED, the same as All, while phnt switched the SED on for it)."""
+        f = self.sed_share(s)
+        want = {"bsdA": (1 - f) / 4, "bsdB": (1 - f) / 4, "bsdC": (1 - f) / 4, "bsdD": (1 - f) / 4, "sed": f,
+                "stem": 0.0}
+        self.check()
+        got = self.a.set_mix_factors(want)
+        self._mix_sed = f
+        self.changed.add("mix")
+        self._view_changed = True        # another signal: the contrast again
+        return {k: round(v, 4) for k, v in got.items()}
+
     def sed_for(self, detector: str):
         if detector not in ("Sed", "Mix"):
             return
+        if detector == "Mix" and getattr(self, "_mix_sed", None) == 0.0:
+            return                       # a Mix without the SED: it stays as it is
         st = (self.a.sed() or {}).get("state")
         if st == "Enabled":
             return
@@ -1446,6 +1482,8 @@ class Run:
         self.need_device("Sem")
         set_ = self.setup(s)
         acq = self._field(s, set_)
+        if acq["detector"] == "Mix":
+            set_["mix"] = self.mix_for(s)
         self.sed_for(acq["detector"])
         cb = self.cb_for(acq["detector"], s)
         if cb:
