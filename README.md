@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.7 | 5 | The dead BSD pair's cut-off set from the XL (0.7) |
 | 2026.12.03.6 | 5 | Topography: difference images in their own passes with their own contrast, a dead BSD segment pair found and left out, slope and height PNGs; the question counts moves to picked points |
 | 2026.12.03.5 | 5 | Montages also at full resolution, tile brightness matched; a point picked on an image gone to (`move.image`, `at`); a montage in 3D (`_3d.html`, `_relief.png`) from brightness or the BSD's topography |
 | 2026.12.03.4 | 5 | The WD search picks the focus over the signal's trend (the BSD's signal rising toward short WD had drawn it there) |

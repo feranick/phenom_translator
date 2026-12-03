@@ -138,6 +138,7 @@ def test_a_dead_segment_pair_is_found_and_left_out_of_the_heights():
     assert m["ok"], m
     rel = m["relief"]
     assert rel["likeness_to_normal"]["NorthSouth"] > relief.DEAD_PAIR_LIKENESS
+    assert 0.5 < relief.DEAD_PAIR_LIKENESS <= 0.75        # XL: dead NorthSouth 0.90-0.99, EastWest under 0.1
     assert rel["likeness_to_normal"]["EastWest"] < relief.DEAD_PAIR_LIKENESS
     assert "EastWest slope only" in rel["one_direction"]
     assert any("NorthSouth is the normal image over again" in w for w in m["warnings"])

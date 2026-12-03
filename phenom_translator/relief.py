@@ -87,7 +87,9 @@ def integrate(gx, gy) -> np.ndarray:
     return np.real(np.fft.ifft2(Z))[:h, :w]
 
 
-DEAD_PAIR_LIKENESS = 0.9   # a difference image this like the normal one (correlation of their detail) follows no slope
+DEAD_PAIR_LIKENESS = 0.7   # a difference image this like the normal one (correlation of their detail) follows no slope
+# (the XL, 2026-12-03: EastWest -0.02 to -0.10; NorthSouth with C and D dead 0.90 on a 3 x 3 mosaic, 0.99 on single
+# tiles: 0.9 let the 0.899 one into the heights)
 
 
 def from_slopes(ns, ew, n: int = GRID) -> np.ndarray:
