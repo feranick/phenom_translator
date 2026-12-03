@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.10 | 5 | The Phenom's autofocus checked before and after (a worse result undone); the WD put back before the field |
 | 2026.12.03.9 | 5 | The SED settles 5 s before its contrast is set; a saturated or black image gets auto contrast and is taken again (`retaken`) |
 | 2026.12.03.8 | 5 | `detector: "Mix"`: phnt sets the BSD/SED mix itself (`setup.sed_fraction`, default 0.5) and puts the stored one back |
 | 2026.12.03.7 | 5 | The dead BSD pair's cut-off set from the XL (0.7) |

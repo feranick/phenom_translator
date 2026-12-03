@@ -283,3 +283,28 @@ def test_exposure_of_an_image():
     a[:6] = 255
     assert analysis.exposure(a) == {"saturated": 0.6, "black": 0.4}
     assert analysis.exposure(np.zeros((4, 4))) is None
+
+
+def test_a_false_autofocus_end_is_undone():
+    # 2026-12-03: from 11.97 mm on a sample the Phenom's autofocus stopped at 3.3 mm, blurred
+    wd0 = fake.state()["wd_m"]
+    fake.set_state(autofocus_false_end_m=3.3e-3, sample_wd_m=wd0)
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}},
+                    "im": {**IMG, "kind": "image"}})
+    fo = res["studies"]["fo"]
+    assert fo["ok"], fo
+    assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["wd_mm"] == pytest.approx(wd0 * 1e3, abs=1e-3)
+    assert fo["check"]["before"]["sharpness"] > fo["rejected"]["sharpness"]
+    assert any("autofocus went to WD 3.30 mm" in w for w in res["warnings"])
+
+
+def test_a_good_autofocus_stands():
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
+    fo = res["studies"]["fo"]
+    assert fo["ok"] and "rejected" not in fo and "check" in fo
+
+
+def test_the_wd_is_put_back_before_the_field():
+    import inspect
+    src = inspect.getsource(runner.Run.restore)
+    assert src.index('("wd_m", self.a.set_wd)') < src.index('("hfw_m", self.a.set_hfw)')

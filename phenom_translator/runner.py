@@ -920,8 +920,10 @@ class Run:
                                                                              f["cb"]["brightness"])
             except Exception as e:  # noqa: BLE001
                 errors["contrast_brightness"] = f"{type(e).__name__}: {e}"
-        for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("hfw_m", self.a.set_hfw),
-                        ("wd_m", self.a.set_wd)):
+        # the WD before the field: the widest field allowed depends on the WD (2026-12-03: the field 1.18 mm refused
+        # with the WD still at 3.3 mm, where 0.73 mm was the most)
+        for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("wd_m", self.a.set_wd),
+                        ("hfw_m", self.a.set_hfw)):
             if key in self.changed:
                 try:
                     done[key] = fn(self.found[key])
@@ -1343,6 +1345,9 @@ class Run:
         elif mode == "curve":
             got, out = self.focus_curve(f, s)
         else:
+            det = (s.get("setup") or {}).get("detector", "All")
+            wd0 = self.a.wd()["wd_m"]
+            before = self._focus_check(det)
             self.a.keep_awake()
             self._focusing = True
             try:
@@ -1354,6 +1359,24 @@ class Run:
                 self._focusing = False
             self.check()
             out = {"mode": mode}
+            # the Phenom's result checked against the WD it started from (2026-12-03: from 11.97 mm on a sample it
+            # stopped at 3.3 mm, its usual false end, and the images were blurred)
+            after = self._focus_check(det)
+            if before and after:
+                out["check"] = {"before": {"wd_mm": round(wd0 * 1e3, 4), "sharpness": before.get("sharpness")},
+                                "after": after.get("sharpness")}
+                if after.get("sharpness", 0) < self.FOCUS_WORSE * before.get("sharpness", 0):
+                    self.a.set_wd(wd0)
+                    out["rejected"] = {"wd_mm": round(got * 1e3, 4), "sharpness": after.get("sharpness")}
+                    got = wd0
+                    msg = (f"the Phenom's autofocus went to WD {out['rejected']['wd_mm']:.2f} mm, less sharp "
+                           f"(sharpness {after.get('sharpness')}) than at {wd0 * 1e3:.2f} mm "
+                           f"({before.get('sharpness')}): the WD put back; focus.mode curve or a smaller field")
+                    self.results.setdefault("warnings", []).append(msg)
+                    self.log(msg)
+                elif after.get("sharpness", 0) < self.ARRIVAL_MIN[1] or after.get("snr", 0) < self.ARRIVAL_MIN[0]:
+                    out["warning"] = (f"after the autofocus the image is still blurred or noisy (sharpness "
+                                      f"{after.get('sharpness')}, snr {after.get('snr')})")
         lo, hi = self.prof["ranges"]["wd_mm"]
         if not lo <= got * 1000.0 <= hi:
             raise RuntimeError(f"the focus ended at WD {got * 1000:.3f} mm, outside {lo}-{hi} mm")
@@ -1363,6 +1386,20 @@ class Run:
         except Exception as e:  # noqa: BLE001
             self.log(f"sem_focus memory: {e}")
         return out
+
+    FOCUS_WORSE = 0.8      # an autofocus whose check image is less sharp than this share of the one before: undone
+
+    def _focus_check(self, detector: str = "All") -> dict | None:
+        """A small image (512 px, 8 frames) at the field now, scored like a contact-sheet tile (snr, sharpness);
+        None when its pixels are not readable."""
+        from . import analysis
+        try:
+            img = self.a.acquire_sem({"size_px": [512, 512], "frames": 8, "detector": detector}).get("array")
+        except Exception as e:  # noqa: BLE001 - a check that cannot be taken: the autofocus stands as it was
+            self.log(f"focus check image: {type(e).__name__}: {e}")
+            return None
+        self.check()
+        return analysis.tile_metrics(img) if img is not None else None
 
     def focus_curve(self, f: dict, s: dict):
         """phnt's own focus: small fast images over a WD range around the current WD, each scored by its sharpness

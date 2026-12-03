@@ -371,6 +371,8 @@ class FakeAdapter(Adapter):
             raise AdapterError(f"OM_CONTEXT: the autofocus needs the SEM ({s['operational_mode']})")
         self._wait(float(s.get("acq_time_s", 0.02)) * (2 if algorithm == "CoarseFine" else 1))
         wd = sample_wd(s, s["stage"]["x_m"], s["stage"]["y_m"]) + (2e-6 if algorithm == "FineOnly" else 5e-6)
+        if s.get("autofocus_false_end_m"):          # the XL's false end (3.3 mm, 2026-12-03)
+            wd = float(s["autofocus_false_end_m"])
         set_state(wd_m=wd)
         return wd
 
