@@ -223,6 +223,33 @@ def sharpness(a) -> float:
     return float((gx ** 2).mean() + (gy ** 2).mean())
 
 
+def trend_peak(wds, scores, deg: int = 2) -> tuple[int, float]:
+    """The index of the sharpest WD of a sweep once the smooth trend is taken out, and how far it stands above that
+    trend (log of the ratio). The trend: a polynomial in log(score) over WD, fitted again without the points above it
+    (the peak must not pull it up). 2026-12-03, salt crystals at 10 kV in low vacuum: the raw score rose steadily
+    toward short WD (5.9 at 1 mm, 0.7-0.8 at 3-5 mm: the BSD collects more there) and the focus, at 6.6 mm (1.24), was
+    only a local peak; the raw maximum took the WD search to 2.7 mm. Only the sweep's interior local maxima are
+    candidates; none: (the raw maximum, 0)."""
+    import numpy as np
+    w = np.asarray(wds, dtype=float)
+    y = np.log(np.maximum(np.asarray(scores, dtype=float), 1e-12))
+    if len(w) < deg + 4:
+        i = int(np.argmax(y))
+        return i, float(y[i] - np.median(y))
+    keep = np.ones(len(w), bool)
+    for _ in range(3):
+        c = np.polyfit(w[keep], y[keep], deg)
+        r = y - np.polyval(c, w)
+        keep = r <= np.percentile(r, 70)
+    r = y - np.polyval(c, w)
+    # only the sweep's own local maxima: a smooth trend has none, while its knee can stand above a polynomial fit
+    cand = [k for k in range(1, len(w) - 1) if y[k] >= y[k - 1] and y[k] >= y[k + 1]]
+    if not cand:
+        return int(np.argmax(y)), 0.0
+    i = max(cand, key=lambda k: r[k])
+    return int(i), float(r[i])
+
+
 def montage_offset(i: int, j: int, nx: int, ny: int, step_x: float, step_y: float) -> tuple[float, float]:
     """Tile (i, j)'s centre as a stage offset (µm) from the montage's centre: i left to right, j top to bottom
     (stage +y is up in the image)."""
@@ -1014,11 +1041,15 @@ class Run:
             return None
         return float(np.corrcoef(a[:, :-1].ravel(), a[:, 1:].ravel())[0, 1])
 
+    SEARCH_PEAK = 1.2      # the coarse sweep's best over its trend: under this, no clear focus (salt: 1.37; noise
+                           # alone, 5 % per frame, reaches ~1.3 at most in simulation)
+
     def focus_search(self, wd_now: float) -> dict:
         """No WD known for this holder: three sweeps of small frames, each scored by its detail: the widest field
         at WD 2-20 mm in 0.5 mm steps (a wide field keeps detail over a deep focus), then a 500 µm field ±0.75 mm in
-        0.1 mm steps, then 300 µm ±0.15 mm in 0.025 mm steps. No clear peak in the first: the WD left as it was,
-        with a warning. The field put back after."""
+        0.1 mm steps, then 300 µm ±0.15 mm in 0.025 mm steps. The first two picked over their trend (`trend_peak`:
+        the BSD's signal rises toward short WD). No clear peak in the first: the WD left as it was, with a warning.
+        The field put back after."""
         import numpy as np
         t0 = time.time()
         lo, hi = self.prof["ranges"]["wd_mm"]
@@ -1044,21 +1075,23 @@ class Run:
             wide = (self.a.hfw().get("range_m") or [0, 877e-6])[1]
             coarse = [w * 1e-3 for w in np.arange(max(lo, 2.0), min(hi, 20.0) + 1e-9, 0.5)]
             sc = sweep(coarse, wide, 128)
-            i = int(np.argmax(sc))
-            peak = sc[i] / max(float(np.median(sc)), 1e-12)
-            if peak < 1.1:
+            i, lift = trend_peak(coarse, sc)
+            peak = float(np.exp(lift))          # the peak over the sweep's trend (1.4 on the salt, 2026-12-03)
+            curve = [[round(w * 1e3, 2), round(v, 4)] for w, v in zip(coarse, sc)]
+            if peak < self.SEARCH_PEAK:
                 self.a.set_wd(wd_now)
                 return {"from": "search", "warning": f"no clear focus between {coarse[0] * 1e3:.1f} and "
-                        f"{coarse[-1] * 1e3:.1f} mm (peak/median {peak:.2f}): the WD left at {wd_now * 1e3:.2f} mm",
-                        "seconds": round(time.time() - t0, 1)}
+                        f"{coarse[-1] * 1e3:.1f} mm (peak over the trend {peak:.2f}): the WD left at "
+                        f"{wd_now * 1e3:.2f} mm", "curve": curve, "seconds": round(time.time() - t0, 1)}
             mid = around(coarse[i], 0.75, 0.1)
             sm = sweep(mid, 500e-6, 256)
-            fine = around(mid[int(np.argmax(sm))], 0.15, 0.025)
+            j, _ = trend_peak(mid, sm, deg=1) if len(mid) >= 7 else (int(np.argmax(sm)), 0.0)
+            fine = around(mid[j], 0.15, 0.025)
             sf = sweep(fine, 300e-6, 256)
             got = self.a.set_wd(fine[int(np.argmax(sf))])
             self.remember_wd(got, "focus search after a switch")
             return {"from": "search", "wd_mm": round(got * 1e3, 4), "was_mm": round(wd_now * 1e3, 4),
-                    "peak_over_median": round(peak, 2), "frames": len(coarse) + len(mid) + len(fine),
+                    "peak_over_trend": round(peak, 2), "curve": curve, "frames": len(coarse) + len(mid) + len(fine),
                     "seconds": round(time.time() - t0, 1)}
         finally:
             self.hfw_safe(hfw0)
@@ -1265,7 +1298,11 @@ class Run:
             if a.ndim == 3:
                 a = a.mean(axis=-1)
             scores.append(sharpness(a))
-        i = int(np.argmax(scores))
+        if r >= 1e-3 and n >= 9:
+            # a wide sweep: the sharpest over its trend (2026-12-03: a 4 mm sweep on salt rose to its 1 mm end)
+            i, _ = trend_peak([w for w in wds], scores)
+        else:
+            i = int(np.argmax(scores))
         best = wds[i]
         if 0 < i < n - 1:
             y0, y1, y2 = scores[i - 1], scores[i], scores[i + 1]

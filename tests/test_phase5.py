@@ -475,3 +475,42 @@ def test_snr_of_a_quiet_integer_image_is_bounded():
     img[:, 128:] = 200
     m = analysis.tile_metrics(img)
     assert m["snr"] < 1e4, m
+
+
+# ---- 2026.12.03.4: the WD search on salt (2026-12-03, 2026.12.03.3) ---------------------------------------------
+
+SALT_CURVE = [[1.1346, 2.821], [1.3846, 1.414], [1.6346, 1.243], [1.8846, 1.15], [2.1346, 1.029], [2.3846, 0.992],
+              [2.6346, 0.935], [2.8846, 0.849], [3.1346, 0.8], [3.3846, 0.861], [3.6346, 0.788], [3.8846, 0.696],
+              [4.1346, 0.77], [4.3846, 0.729], [4.6346, 0.726], [4.8846, 0.776], [5.1346, 0.79], [5.3846, 0.807],
+              [5.6346, 0.905], [5.8846, 0.829], [6.1346, 1.001], [6.3846, 1.113], [6.6346, 1.239], [6.8846, 1.235],
+              [7.1346, 1.216], [7.3846, 1.142], [7.6346, 1.072], [7.8846, 1.044]]
+
+
+def test_the_focus_peak_is_found_over_the_signal_trend():
+    # measured at the XL (curve focus, 850 µm, 10 kV, charge reduction Low): the raw maximum is at the short end
+    w = [c[0] for c in SALT_CURVE]
+    sc = [c[1] for c in SALT_CURVE]
+    i, lift = runner.trend_peak(w, sc)
+    assert w[i] == pytest.approx(6.6346) and math.exp(lift) > runner.Run.SEARCH_PEAK
+    sub = [k for k in range(0, len(w), 2)]                          # the coarse sweep's 0.5 mm steps
+    i, lift = runner.trend_peak([w[k] for k in sub], [sc[k] for k in sub])
+    assert abs(w[sub[i]] - 6.63) < 0.3 and math.exp(lift) > runner.Run.SEARCH_PEAK
+    import numpy as np                                               # no focus in the sweep: no clear peak
+    flat = [5 * math.exp(-x / 1.2) + 0.7 for x in np.arange(2, 20.01, 0.5)]
+    _, lift = runner.trend_peak(list(np.arange(2, 20.01, 0.5)), flat)
+    assert math.exp(lift) < runner.Run.SEARCH_PEAK
+
+
+def test_the_wd_search_is_not_pulled_to_short_wd(monkeypatch):
+    real = runner.sharpness
+
+    def biased(a):                       # the BSD's signal growing toward short WD, as on the salt
+        return real(a) * (1.0 + 8.0 * math.exp(-fake.state()["wd_m"] * 1e3 / 1.2))
+    monkeypatch.setattr(runner, "sharpness", biased)
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    wd = res["arrivals"]["A1"]["wd"]
+    focus_mm = fake.sample_wd(fake.state(), -0.015, 0.010) * 1e3
+    assert abs(wd["wd_mm"] - focus_mm) < 0.2 and wd["curve"], (wd, focus_mm)
