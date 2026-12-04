@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.6 | 5 | `limits.max_move_mm` up to 145 mm (the whole holder from the overview) |
 | 2026.12.04.5 | 5 | Moves beyond the limit refused before the question; a failed move stops the request; the focus check's black image gets the automatic contrast; M9 passes at the XL |
 | 2026.12.04.4 | 2a | The panel's running time counts on while a request waits for its Yes; H0c steps 1-2 pass at the XL |
 | 2026.12.04.3 | 2a | A request waits for the Phenom to finish changing mode (it failed on GetSEMHFWRange); panel: the estimate and studies done |
