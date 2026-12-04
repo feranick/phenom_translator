@@ -261,6 +261,18 @@ administrators; `icacls C:\ProgramData\phnt\live` shows `BUILTIN\Users:(OI)(CI)(
 show rule name="phnt session"`; on the Mac, the entry changed to `"phnt-mcp"` (connect.txt) and a new chat reads the
 instrument as before. Then U1 is already done (check its pass list) and U2–U7 follow.
 
+**Results, 2026-12-04 (2026.12.03.18, Nicola at the XL, the Mac's Claude desktop with phnt-client.mcpb):**
+U0 passes: the per-user phnt gone (`%LOCALAPPDATA%\Programs\phnt`: False); `live\` `BUILTIN\Users:(OI)(CI)(M)`,
+`policy.json` `BUILTIN\Users:(R)`; the firewall rule *phnt session* enabled, inbound TCP 8773, Domain and Private;
+the policy's admins `WIN\ferralis` and `WIN\jalavall`; the profile still reviewed and the holder known in the facility
+folder; yesterday's requests in `jobs`. U4 and U7 in their admin form: *phnt session* gave
+`brkrspc-sem1.mit.edu:8773 UKFZ-W6XA 2726-4A77-EA6E-2A5E`; from the Mac `check_connection` read the same fingerprint
+and refused a wrong one with nothing sent; pairing as admin until 12:31 (a 12 h admin session); `instrument`,
+`study_format` (status.facility: admin) and `jobs` through the session; *End session*: the next call, after the
+port had closed, said "the session has probably ended ... pair again"; the usage line `"type": "session" ...
+"requests": 0, "outcome": "ended at the Phenom"` and `session.json` kept with `"ended"`. Not yet: U2, U3, U5, U6 and
+the user's side of U4/U7 (the second account), U7b (the client installer).
+
 **U1 The facility folder.** In a console run as Administrator: `phnt admin init`. Pass: `C:\ProgramData\phnt` with
 facility.json, profile.json (still reviewed), the holder map, policy.json (nobody allowed, you an admin), `tls\` with
 the certificate, `live\`; the output says `permissions: set`; `icacls C:\ProgramData\phnt\live` shows
