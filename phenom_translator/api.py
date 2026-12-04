@@ -413,7 +413,7 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     if pol:
         req["policy"] = pol            # the limits it was validated with hold for its whole run
     if sess is not None:
-        req["session"] = {"started_at": sess.started, "user": sess.user, "pid": os.getpid()}
+        req["session"] = {"id": sess.id, "started_at": sess.started, "user": sess.user, "pid": os.getpid()}
     if survey:
         req["survey"], req["confirm"] = survey, "survey"
     store.write_json(folder / "request.json", req)
@@ -535,7 +535,7 @@ def start_survey(sv: dict) -> dict:
     if pol:
         req["policy"] = pol
     if sess is not None:
-        req["session"] = {"started_at": sess.started, "user": sess.user, "pid": os.getpid()}
+        req["session"] = {"id": sess.id, "started_at": sess.started, "user": sess.user, "pid": os.getpid()}
     store.write_json(folder / "request.json", req)
     store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
     how = _spawn(folder)

@@ -180,6 +180,7 @@ def test_a_request_through_the_session_and_its_image(sess):
     assert r["ok"], r
     f = config.out_dir() / r["request"]
     assert store.read_json(f / "request.json")["session"]["started_at"] == sess.started
+    assert store.read_json(f / "request.json")["session"]["id"] == sess.id
     runner.Run(f).run()
     res, text = call(sess, "study_status", {"request": r["request"], "wait_s": 99}, token=tok)
     assert json.loads(text)["state"] == "done"
@@ -270,7 +271,11 @@ def test_a_session_writes_only_live_session_json_and_keeps_the_previous_one(fac)
                                                                       f"usage/{s.user}.jsonl"}
     s2 = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
     assert store.read_json(sessions.session_path())["previous"]["ended"] == "ended at the Phenom"
-    assert sessions.ended_info(s.started)["how"] == "ended at the Phenom" and sessions.ended_info(s2.started) is None
+    assert sessions.ended_info(s.started, s.id)["how"] == "ended at the Phenom" and sessions.ended_info(s2.started, s2.id) is None
+    # two sessions started within the same millisecond (a fast CI runner): told apart by their ids
+    s2.started = s.started
+    s2.write()
+    assert sessions.ended_info(s.started, s.id)["how"] == "ended at the Phenom" and sessions.ended_info(s2.started, s2.id) is None
     s2.end("test")
 
 

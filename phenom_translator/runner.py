@@ -2591,7 +2591,7 @@ class Run:
         if not ses or not config.facility_active():
             return None
         from . import sessions
-        e = sessions.ended_info(ses.get("started_at"))
+        e = sessions.ended_info(ses.get("started_at"), ses.get("id"))
         if e is None:
             return None
         how = e.get("how") or "the session ended"

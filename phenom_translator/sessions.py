@@ -98,12 +98,22 @@ def current() -> dict | None:
     return None
 
 
-def ended_info(started_at) -> dict | None:
-    """How the session that started at started_at ended, from session.json (it, or the next one's "previous");
-    None while it runs. {} when it is no longer recorded (more than one session since)."""
+def _same(rec: dict, started_at, sid) -> bool:
+    """rec is that session: by its id (2026.12.03.18: two sessions started within a millisecond, as on a fast CI
+    runner, were taken for one by their start times), or by its start time for a request of an older version."""
+    if not rec:
+        return False
+    if sid or rec.get("id"):
+        return bool(sid) and rec.get("id") == sid
+    return abs(float(rec.get("started_at") or 0) - float(started_at or 0)) < 1e-3
+
+
+def ended_info(started_at, sid: str | None = None) -> dict | None:
+    """How the session (its id, or for an older request its start time) ended, from session.json (it, or the next
+    one's "previous"); None while it runs. {} when it is no longer recorded (more than one session since)."""
     d = store.read_json(session_path())
     for rec in (d, d.get("previous") or {}):
-        if rec and abs(float(rec.get("started_at") or 0) - float(started_at or 0)) < 1e-3:
+        if _same(rec, started_at, sid):
             if rec.get("ended"):
                 return {"how": rec["ended"], "ended_at": rec.get("ended_at")}
             return None if runner.pid_alive(int(rec.get("pid") or 0)) else {"how": "ended without closing"}
@@ -176,6 +186,7 @@ class Session:
         self.unsupervised = self.mode == "admin" or bool(eff.get("unsupervised"))
         self.contact = (eff.get("email") or "") if self.mode == "user" else ""
         self.display = eff.get("name") or self.user
+        self.id = secrets.token_hex(8)
         self.started = time.time()
         self.expires = self.started + hours * 3600.0
         self.grace_until = None
@@ -195,7 +206,7 @@ class Session:
         self.network_host = network_host
         self.port = port
         old = store.read_json(session_path())
-        self.previous = ({k: old.get(k) for k in ("user", "started_at", "ended", "ended_at", "pid")}
+        self.previous = ({k: old.get(k) for k in ("id", "user", "started_at", "ended", "ended_at", "pid")}
                          if old.get("started_at") else None)
         self.server = None
         if serve:
@@ -279,7 +290,7 @@ class Session:
         return None
 
     def to_dict(self) -> dict:
-        return {"user": self.user, "display": self.display, "mode": self.mode, "pid": os.getpid(),
+        return {"id": self.id, "user": self.user, "display": self.display, "mode": self.mode, "pid": os.getpid(),
                 "host": socket.gethostname(), "started": _iso(self.started), "started_at": self.started,
                 "expires": _iso(self.expires), "expires_at": self.expires, "until": self.until_text(),
                 "paired": bool(self.token_hash), "paired_at": _iso(self.paired_at) if self.paired_at else None,
