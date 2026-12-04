@@ -167,6 +167,20 @@ class Unreachable extends Error {
 
 class Mismatch extends Error {}   // the PC's certificate is not the one the line (or an earlier pairing) names
 
+function isLoopback(host) {
+  const h = String(host || '').toLowerCase();
+  return h === 'localhost' || h === '::1' || h.startsWith('127.');
+}
+
+function unreachable(address, host, port, e) {
+  // this computer itself: the campus/VPN hint would mislead (Nicola's chat, 2026-12-03)
+  if (isLoopback(host)) {
+    return `nothing answers at ${address}, which is this computer, not the Phenom PC: give the first part of the ` +
+      `line in the session window (e.g. sem-pc.example.edu:8773) (${why(e)})`;
+  }
+  return `cannot reach the Phenom PC at ${address}: on campus or VPN? Is 'phnt session' running there? (${why(e)})`;
+}
+
 function why(e) { return e && (e.code ? `${e.code}: ${e.message}` : e.message) || String(e); }
 
 // -- HTTPS with a pinned certificate
@@ -180,8 +194,7 @@ function connect(address, timeoutS = TIMEOUT_S) {
       done = true;
       clearTimeout(timer);
       sock.destroy();
-      reject(new Unreachable(`cannot reach the Phenom PC at ${address}: on campus or VPN? Is 'phnt session' ` +
-        `running there? (${why(e)})`, e));
+      reject(new Unreachable(unreachable(address, host, port, e), e));
     };
     const opts = { host, port, rejectUnauthorized: false };   // self-signed: the fingerprint is the check
     if (!net.isIP(host)) opts.servername = host;
@@ -471,7 +484,12 @@ async function main(argv) {
   return null;
 }
 
-if (require.main === module) {
+// Start when this file is the program: run directly (require.main), or as Claude desktop's built-in Node runs an
+// extension, through a wrapper of its own (require.main is then the wrapper). With only the first test the extension
+// loaded and never answered initialize: "Unable to connect to extension server" (2026-12-03, found with Nicola).
+const IS_PROGRAM = require.main === module ||
+  (!!process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename));
+if (IS_PROGRAM) {
   main(process.argv.slice(2)).then((rc) => { if (rc !== null) process.exitCode = rc; });
 }
 

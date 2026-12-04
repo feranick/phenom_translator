@@ -298,6 +298,11 @@ go-ahead question shown word for word and answered by you; quit and reopen the a
 window: the next call says the session ended, pair again; with the Wi-Fi off: "cannot find the Phenom PC's name" or
 "cannot reach"; "check the connection to <address>" shows the window's 16 digits.
 
+Done on the Mac, 2026-12-03 (Nicola), before a session existed: the Python client as a config entry lists the 18
+tools, answers "pair first", and `check_connection` gives the plain messages; the `.mcpb` failed to start under
+Claude desktop's built-in Node until 2026.12.03.15 (diagnostic builds 1-4), then listed its tools and answered
+`check_connection`, in local and linked chats.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

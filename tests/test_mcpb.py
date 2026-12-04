@@ -199,12 +199,17 @@ def test_plain_messages_when_the_pc_does_not_answer(tmp_path, node):
     cdir = tmp_path / "c"
     x = Ext(cdir, node)
     try:
-        r = x.call("pair", {"address": "127.0.0.1:1", "code": "K7QM-3XRA", "fingerprint": "9591-194B-40A5-66F9"})
-        assert not r["ok"] and r["error"].startswith("cannot reach the Phenom PC at 127.0.0.1:1: on campus or VPN?"), r
-        r = x.call("pair", {"address": "127.0.0.1:1", "code": "K7QM-3XRA", "fingerprint": "9591"})
+        r = x.call("pair", {"address": "0.0.0.0:1", "code": "K7QM-3XRA", "fingerprint": "9591-194B-40A5-66F9"})
+        assert not r["ok"] and r["error"].startswith("cannot reach the Phenom PC at 0.0.0.0:1: on campus or VPN?"), r
+        r = x.call("pair", {"address": "0.0.0.0:1", "code": "K7QM-3XRA", "fingerprint": "9591"})
         assert "16 hex digits" in r["error"]
-        r = x.call("check_connection", {"address": "127.0.0.1:1"})
+        r = x.call("check_connection", {"address": "0.0.0.0:1"})
         assert not r["ok"] and "Is 'phnt session' running there?" in r["error"]
+        # this computer's own address: no campus/VPN hint (Nicola's chat, 2026-12-03)
+        for a in ("127.0.0.1:1", "localhost:1"):
+            r = x.call("check_connection", {"address": a})
+            assert not r["ok"] and r["error"].startswith(f"nothing answers at {a}, which is this computer"), r
+            assert "VPN" not in r["error"]
         r = x.call("check_connection", {"address": "sem-pc:notaport"})
         assert not r["ok"] and "not an address" in r["error"]
     finally:
@@ -277,3 +282,23 @@ def test_the_mcpb(tmp_path):
             assert "get_image" in x.tools() and x.call("jobs")["error"].startswith("pair first")
         finally:
             x.close()
+
+
+@needs_node
+def test_the_extension_starts_under_a_wrapper(tmp_path):
+    """Claude desktop's built-in Node runs an extension through a wrapper of its own (an Electron UtilityProcess):
+    require.main is the wrapper, argv[1] the extension. The client must start and answer then too; with only a
+    require.main test it loaded and never answered initialize ("Unable to connect to extension server", 2026-12-03)."""
+    wrap = tmp_path / "wrapper.js"
+    wrap.write_text("process.argv.splice(1, 1); require(process.argv[1]);\n", encoding="utf-8")
+    env = dict(os.environ, PHNT_CLIENT_DIR=str(tmp_path / "c"))
+    msg = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}})
+    p = subprocess.run([NODE, str(wrap), str(INDEX)], input=msg + "\n", capture_output=True, text=True, env=env,
+                       timeout=30)
+    out = [json.loads(line) for line in p.stdout.splitlines() if line.strip()]
+    assert out and out[0]["id"] == 0 and out[0]["result"]["serverInfo"]["name"] == "phnt-client", p.stdout + p.stderr
+    # required as a library (not the program): it does not start a server
+    lib = tmp_path / "lib.js"
+    lib.write_text(f"const c = require({json.dumps(str(INDEX))}); console.log(typeof c.Client);\n", encoding="utf-8")
+    p = subprocess.run([NODE, str(lib)], input="", capture_output=True, text=True, env=env, timeout=30)
+    assert p.stdout.strip() == "function", p.stdout + p.stderr

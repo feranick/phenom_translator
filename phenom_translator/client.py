@@ -165,6 +165,19 @@ def _split(address: str) -> tuple[str, int]:
     return h, int(port)
 
 
+def _is_loopback(host: str) -> bool:
+    h = str(host or "").lower()
+    return h in ("localhost", "::1") or h.startswith("127.")
+
+
+def _unreachable(address: str, host: str, port: int, exc) -> str:
+    """This computer itself: the campus/VPN hint would mislead (Nicola's chat, 2026-12-03)."""
+    if _is_loopback(host):
+        return (f"nothing answers at {address}, which is this computer, not the Phenom PC: give the first part of the "
+                f"line in the session window (e.g. sem-pc.example.edu:8773) ({exc})")
+    return f"cannot reach the Phenom PC at {address}: on campus or VPN? Is 'phnt session' running there? ({exc})"
+
+
 def _pin_key(address: str) -> str:
     """The pins' key: host:port, lower case, whatever scheme or path was typed (audit, 3 Dec)."""
     try:
@@ -202,8 +215,7 @@ class Client:
             c.connect()
             c.sock.settimeout(timeout)
         except (OSError, ssl.SSLError) as exc:
-            raise Unreachable(f"cannot reach the Phenom PC at {address}: on campus or VPN? Is 'phnt session' "
-                              f"running there? ({exc})") from exc
+            raise Unreachable(_unreachable(address, host, port, exc)) from exc
         return c, hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest().upper()
 
     def check(self, address: str) -> dict:
