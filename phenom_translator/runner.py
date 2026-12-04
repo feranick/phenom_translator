@@ -2666,6 +2666,38 @@ class Run:
         if problems:
             raise Refused("; ".join(problems))
 
+    SETTLED = ("LiveSem", "LiveNavCam", "AcquireSemImage", "AcquireNavCamImage")
+    SETTLE_S = 120.0
+
+    def settle(self):
+        """Before the settings are read (H0c at the XL, 2026-12-04: a request sent while the Phenom went from the
+        NavCam to the SEM failed on GetHFWRange, "not in NavCam or SEM mode"): wait, up to SETTLE_S, until the
+        Phenom is under the SEM or the NavCam (or its field reads), saying so; STOP works meanwhile."""
+        t0, said = time.time(), None
+        while True:
+            try:
+                om = self.a.operational_mode()
+            except Exception as e:  # noqa: BLE001
+                om = f"unreadable ({e})"
+            if om in self.SETTLED:
+                return
+            try:
+                self.a.hfw()
+                return                                 # a mode not listed, but the settings read
+            except Exception:  # noqa: BLE001
+                pass
+            r = self._stop_requested()
+            if r:
+                raise Stop(r)
+            if time.time() - t0 > self.SETTLE_S:
+                raise Refused(f"the Phenom stayed in {om} for {self.SETTLE_S:.0f} s (not under the SEM or the "
+                              "NavCam): nothing was changed; send the request again once it shows the SEM image")
+            if om != said:
+                said = om
+                self.state(message=f"waiting for the Phenom to finish ({om}) before starting")
+                self.log(f"waiting for the Phenom: {om}")
+            time.sleep(1.0)
+
     def between_studies(self, name: str):
         """Before each study after the first (long runs, 2026-12-04): the Phenom's standby timer restarted, and its
         health read: a flag that is not OK (vacuum, source, optics, stage...) stops the request before the study,
@@ -2727,6 +2759,7 @@ class Run:
                 self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": f"survey {self.survey_id}"}]
             elif policy == "request":
                 self.confirm(names)
+            self.settle()
             if exclusive_wanted():
                 self.a.exclusive_get(f"phnt: {self.id}")
                 exclusive = True

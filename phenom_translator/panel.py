@@ -111,8 +111,8 @@ def _ago(seconds: float) -> str:
 _EST: dict = {}
 
 
-def _estimate_min(folder) -> float | None:
-    """The request's estimate (minutes), worked out once per request."""
+def _estimate_s(folder) -> float | None:
+    """The request's estimate (seconds), worked out once per request."""
     if not folder:
         return None
     key = str(folder)
@@ -121,7 +121,7 @@ def _estimate_min(folder) -> float | None:
             from . import format as fmt, profile
             studies = store.read_json(Path(folder) / "request.json").get("studies") or {}
             v = fmt.validate(studies, profile.load())
-            _EST[key] = round(sum((r.get("estimate") or {}).get("minutes", 0) for r in v.values()), 1)
+            _EST[key] = sum((r.get("estimate") or {}).get("seconds", 0) for r in v.values())
         except Exception:  # noqa: BLE001 - the panel shows no estimate rather than failing
             _EST[key] = None
     return _EST[key]
@@ -174,14 +174,14 @@ def groups(s: dict, ctx: dict | None = None, when: str = "") -> list:
         held.append(("Request", st["request"], NONE))
         held.append(("State", str(st.get("state")), rv["level"]))
         held.append(("Study", f"{st.get('index')}/{st.get('of')} {st['study']}" if st.get("study") else "–", NONE))
-        est = _estimate_min(st.get("folder"))
+        est = _estimate_s(st.get("folder"))
         el = st.get("elapsed_s")
         held.append(("Running / estimate", (_ago(el) if el is not None else "–")
-                     + (f" / ~{est:g} min" if est and est >= 0.1 else " / < 0.1 min" if est is not None else ""), NONE))
+                     + (f" / ~{_ago(max(est, 1))}" if est is not None else ""), NONE))
         done = st.get("studies_ok")
-        held.append(("Studies done", f"{done} of {st.get('of')}" + (f", {st['studies_failed']} failed"
-                                                                       if st.get("studies_failed") else "")
-                     if done is not None else "–", BAD if st.get("studies_failed") else NONE))
+        held.append(("Studies done", f"{done} of {st['of']}" + (f", {st['studies_failed']} failed"
+                                                               if st.get("studies_failed") else "")
+                     if done is not None and st.get("of") else "–", BAD if st.get("studies_failed") else NONE))
         sv = store.read_json(Path(st["folder"]) / "request.json").get("survey") if st.get("folder") else None
         held.append(("Survey", str(sv) if sv else "–", NONE))
     else:

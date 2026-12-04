@@ -148,6 +148,9 @@ class FakeAdapter(Adapter):
         return [lo, hi if f == 1.0 else hi * max(0.3, f)]
 
     def hfw(self):
+        if self.s["operational_mode"] not in ("LiveSem", "LiveNavCam", "AcquireSemImage", "AcquireNavCamImage"):
+            # as the XL while it selects the SEM or the NavCam (H0c, 2026-12-04)
+            raise RuntimeError("Error (12034): GetSEMHFWRange: Instrument is not in NavCam or SEM mode")
         return {"hfw_m": self.s["hfw_m"], "range_m": self._hfw_range()}
 
     def high_tension(self):

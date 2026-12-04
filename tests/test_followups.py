@@ -96,3 +96,34 @@ def test_the_start_check_passes_on_the_fake_xl(fac):
         assert "instrument" not in s.pair(s._code)
     finally:
         s.end("test")
+
+
+def test_a_request_waits_for_the_phenom_to_finish_selecting_the_sem(monkeypatch):
+    # H0c at the XL (2026-12-04): sent while the Phenom went from the NavCam to the SEM, the request failed on
+    # GetHFWRange; now it waits (saying so), then runs; and is refused, unchanged, if the Phenom does not settle
+    import threading
+    import time as _t
+    from phenom_translator import api, fake, runner, store
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    fake.set_state(operational_mode="SelectingSem")
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {"a": {"kind": "image", "acquire": {
+        "size_px": [64, 64], "frames": 1}}}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run)
+    t.start()
+    _t.sleep(1.5)
+    assert "waiting for the Phenom to finish (SelectingSem)" in store.read_json(f / "state.json").get("message", "")
+    fake.set_state(operational_mode="LiveSem")
+    t.join(30)
+    assert store.read_json(f / "state.json")["state"] == "done"
+    monkeypatch.setattr(runner.Run, "SETTLE_S", 1.0)
+    fake.set_state(operational_mode="SelectingSem")
+    g = api._new_folder()
+    store.write_json(g / "request.json", {"request": g.name, "studies": {"a": {"kind": "image", "acquire": {
+        "size_px": [64, 64], "frames": 1}}}})
+    store.write_json(g / "state.json", {"request": g.name, "state": "queued"})
+    runner.Run(g).run()
+    st = store.read_json(g / "state.json")
+    assert st["state"] == "refused" and "stayed in SelectingSem" in str(store.read_json(g / "results.json"))
+    fake.set_state(operational_mode="LiveSem")
