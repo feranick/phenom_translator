@@ -398,6 +398,12 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     holder = runner.lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}
+    from . import sessions
+    sess = sessions.ACTIVE
+    if sess is not None:
+        why = sess.check_request(round(sum(r["estimate"]["minutes"] for r in v.values()), 2))
+        if why:
+            return {"ok": False, "error": why}
     folder = _new_folder()
     req = {"request": folder.name, "studies": studies, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "mode": config.mode(), "version": __version__, "confirm": runner.confirm_policy(),
@@ -406,11 +412,15 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     pol = facility.policy_for_request(prof)
     if pol:
         req["policy"] = pol            # the limits it was validated with hold for its whole run
+    if sess is not None:
+        req["session"] = {"started_at": sess.started, "user": sess.user, "pid": os.getpid()}
     if survey:
         req["survey"], req["confirm"] = survey, "survey"
     store.write_json(folder / "request.json", req)
     store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
     how = _spawn(folder)
+    if sess is not None:
+        sess.note_request(folder.name)
     out = {"ok": True, "request": folder.name, "state": "queued", "runner": how, "estimate_min": req["estimate_min"],
            "confirm": req["confirm"]}
     if survey and sv_warn:
@@ -507,6 +517,12 @@ def start_survey(sv: dict) -> dict:
     holder = runner.lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}
+    from . import sessions
+    sess = sessions.ACTIVE
+    if sess is not None and not sess.unsupervised:
+        why = sess.check_request(v["estimate"]["minutes"])
+        if why:
+            return {"ok": False, "error": why}
     base = config.out_dir()
     base.mkdir(parents=True, exist_ok=True)
     folder = base / f"survey_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
@@ -518,6 +534,8 @@ def start_survey(sv: dict) -> dict:
     pol = facility.policy_for_request(prof0)
     if pol:
         req["policy"] = pol
+    if sess is not None:
+        req["session"] = {"started_at": sess.started, "user": sess.user, "pid": os.getpid()}
     store.write_json(folder / "request.json", req)
     store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
     how = _spawn(folder)

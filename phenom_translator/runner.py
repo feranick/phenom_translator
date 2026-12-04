@@ -2573,6 +2573,21 @@ class Run:
         if problems:
             raise Refused("; ".join(problems))
 
+    def _session_ended(self) -> dict | None:
+        """The session this request started in, if it ended before the request did (it runs on: 2026-12-03)."""
+        ses = self.req.get("session")
+        if not ses or not config.facility_active():
+            return None
+        cur = store.read_json(config.facility_dir() / "session.json")
+        if cur and abs(float(cur.get("started_at") or 0) - float(ses.get("started_at") or 0)) < 1e-3:
+            return None
+        last = store.read_json(config.facility_dir() / "session_last.json")
+        same = last and abs(float(last.get("started_at") or 0) - float(ses.get("started_at") or 0)) < 1e-3
+        how = last.get("how") if same else "the session ended"
+        when = time.strftime("%H:%M", time.localtime(float(last["ended_at"]))) if same and last.get("ended_at") else "?"
+        return {"how": how, "when": when,
+                "note": f"the session this request started in ended at {when} ({how}); this request ran on to its end"}
+
     def run(self) -> int:
         holder = take_lock(self.id)
         if holder:
@@ -2677,6 +2692,12 @@ class Run:
             self.results["seconds"] = round(time.time() - self.started, 1)
             ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok"))
             self.results["state"] = final
+            sed = self._session_ended()
+            if sed:
+                self.results["session_ended_during_run"] = sed
+                for r in self.results["studies"].values():
+                    if isinstance(r, dict):
+                        r["session_ended_during_run"] = sed
             store.write_json(self.folder / "results.json", self.results)
             from . import facility
             facility.record_usage(facility.request_usage(self.folder, self.req, self.results, final))

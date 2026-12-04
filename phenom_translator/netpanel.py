@@ -225,6 +225,8 @@ class _NetHandler(BaseHTTPRequestHandler):
             return self._send(403, b"forbidden", "text/plain")
         url = urlparse(self.path)
         path = url.path
+        if path == "/mcp":
+            return self._send(405, b"POST /mcp", "text/plain", {"Allow": "POST"})
         code = (parse_qs(url.query).get("code") or [""])[0]
         if path == "/" and code:
             if check_code(code):
@@ -252,6 +254,8 @@ class _NetHandler(BaseHTTPRequestHandler):
             return self._send(403, b"forbidden", "text/plain")
         from . import http_util
         path = urlparse(self.path).path
+        if path == "/mcp":
+            return self._mcp()
         body, err = http_util.read_json(self, 10000)
         if err:
             return self._send(err[0], err[1].encode(), "text/plain")
@@ -268,6 +272,30 @@ class _NetHandler(BaseHTTPRequestHandler):
         self._send(200, b'{"ok": true}', "application/json")
 
 
+def _mcp_handler(self):
+    """POST /mcp: a session's MCP endpoint (sessions.py); the network panel alone says that no session runs."""
+    from . import http_util
+    raw, err = http_util.read_body(self, 1024 * 1024)
+    if err:
+        return self._send(err[0], err[1].encode(), "text/plain")
+    m = self.server.mcp
+    if m is None:
+        body = json.dumps({"jsonrpc": "2.0", "id": None, "error": {
+            "code": -32001, "message": "no phnt session runs on this PC: its network panel answered. Start "
+                                       "'phnt session' at the Phenom (close the network panel first: they share the "
+                                       "port)"}}).encode()
+        return self._send(200, body, "application/json")
+    try:
+        code, extra, body = m.handle_mcp(self.headers, raw)
+    except Exception as e:  # noqa: BLE001 - never a stack trace to a client
+        code, extra, body = 500, {}, f"{type(e).__name__}: {e}".encode()
+    ctype = "application/json" if body and body[:1] == b"{" else "text/plain"
+    return self._send(code, body, ctype, extra)
+
+
+_NetHandler._mcp = _mcp_handler
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False                # and, on Windows, exclusive: nothing listens beside it
@@ -280,7 +308,7 @@ class _Server(ThreadingHTTPServer):
         pass                                   # a browser refusing the certificate, a port scan: not worth a trace
 
 
-def make_server(src, port: int = PORT, bind: str = "0.0.0.0") -> ThreadingHTTPServer:
+def make_server(src, port: int = PORT, bind: str = "0.0.0.0", mcp=None) -> ThreadingHTTPServer:
     tls = ensure_cert()
     try:
         httpd = _Server((bind, port), _NetHandler)
@@ -294,6 +322,7 @@ def make_server(src, port: int = PORT, bind: str = "0.0.0.0") -> ThreadingHTTPSe
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
     n = names()
     httpd.src = src
+    httpd.mcp = mcp
     httpd.sessions = {}
     httpd.allowed_hosts = set(n["hosts"]) | set(n["ips"]) | {"127.0.0.1", "::1"}
     httpd.port = httpd.server_address[1]

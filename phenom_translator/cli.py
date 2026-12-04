@@ -45,6 +45,9 @@
   phnt admin init                    (an elevated Administrator, once) the facility folder (C:/ProgramData/phnt): this
                                      account's phnt data copied in, a first policy with nobody allowed
   phnt admin-feed                    (on the PC, started by admin --ssh) the admin page's data over stdin/stdout
+  phnt session [--no-window] [--port N] [--network-host NAME]
+                                     a facility user's session at the PC: a line to type in the chat on their own
+                                     computer (address, one-time code, certificate fingerprint); MCP on port 8773
   phnt connect [--user U] [--host H] [--json]
                                      how the Claude app on another computer starts phnt's MCP server here over SSH:
                                      the check command and the app's config entry, with this installation's paths
@@ -129,6 +132,10 @@ def main(argv=None) -> int:
     ad.add_argument("--port", type=int, default=0)
     ad.add_argument("--no-browser", action="store_true")
     sub.add_parser("admin-feed")
+    se = sub.add_parser("session")
+    se.add_argument("--no-window", action="store_true", help="in this console instead of a window")
+    se.add_argument("--port", type=int, default=None, metavar="N", help="the port (8773)")
+    se.add_argument("--network-host", default=None, metavar="NAME", help="the address the line shows")
     c = sub.add_parser("connect")
     c.add_argument("action", nargs="?", choices=["check"])
     c.add_argument("--user")
@@ -207,6 +214,12 @@ def main(argv=None) -> int:
                 remote = f'"{a.python or panel.default_remote_python(a.ssh)}" -m phenom_translator.cli admin-feed'
             return adminpanel.main(ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
                                    **({"remote": remote} if remote else {}))
+    elif a.cmd == "session":
+        from . import netpanel, sessions
+        if a.no_window:
+            return sessions.run_console(a.port or netpanel.PORT, a.network_host)
+        from . import sessionui
+        return sessionui.main(a.port, a.network_host)
     elif a.cmd == "admin-feed":
         from . import adminpanel
         return adminpanel.feed()

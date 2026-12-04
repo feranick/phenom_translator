@@ -96,7 +96,8 @@ class Local:
                        if x.strip()][-100:][::-1]
         except (OSError, ValueError):
             pass
-        sess = store.read_json(config.facility_dir() / "session.json")
+        from . import sessions
+        sess = sessions.current()                     # a session whose process is gone is cleared here
         return {"who": w, "version": __version__, "facility": str(config.facility_dir()),
                 "policy": p, "policy_errors": why if pol is None else [], "instrument_max": facility.instrument_max(prof),
                 "labels": facility.LIMIT_LABELS, "kinds": list(facility.KINDS), "users": users,

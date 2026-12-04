@@ -15,7 +15,7 @@ license = { text = "MIT" }
 dependencies = ["numpy>=1.22"]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.2"]
+mcp = ["mcp>=1.2", "segno>=1.5"]   # segno: the session window's QR code (pure Python)
 render = ["matplotlib>=3.5"]
 test = ["pytest>=7"]
 

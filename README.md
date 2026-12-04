@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.12 | 2c | User mode, step 2: `phnt session` (window or console): one line for the chat (address, one-time code, certificate fingerprint), a token, MCP at `https://<pc>:8773/mcp` with the user's tools; the session's end leaves a running measurement running (ADMIN_GUIDE.md §6) |
 | 2026.12.03.11 | 2c | User mode, step 1: the facility folder, admin/user modes, the policy and its admin page (`phnt admin`), refusals in the policy's words, the usage log (ADMIN_GUIDE.md) |
 | 2026.12.03.10 | 5 | The Phenom's autofocus checked before and after (a worse result undone); the WD put back before the field |
 | 2026.12.03.9 | 5 | The SED settles 5 s before its contrast is set; a saturated or black image gets auto contrast and is taken again (`retaken`) |

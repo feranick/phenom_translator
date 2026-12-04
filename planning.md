@@ -351,7 +351,14 @@ with its field fixes from the start:
   only the account's kinds, the admin page (`adminpanel.py`, local and `--ssh`), and one HTTP base for every server
   (`http_util.py`: the common headers with a CSP, a bounded JSON body reader, the loopback and POST checks;
   the network panel's exclusive bind, naming who holds the port).
-- **Step 2, the session server**, on the network panel's server and port (8773): `phnt session` (window and
+- **Step 2 (2026.12.03.12): done.** `sessions.py` (the Session: refusals, the line, the code, pairing to a token,
+  `/mcp` routed by the network panel, the user toolset from signatures and docstrings, `tick()`, `end()`,
+  `run_console`), `sessionui.py` (the window), `phnt session`, api's check of a request against the session's end
+  and `req["session"]`, the runner's `session_ended_during_run`. Decided: ending a session does not stop its
+  measurement (Nicola, 2026-12-03, as ls6t). For step 4: the facility folder needs Modify for Users on the session
+  and usage files (a user's session replaces another account's session.json and removes the admin's
+  session_end.json; ProgramData's default gives Users only their own files).
+- ~~Step 2, the session server~~, as planned, on the network panel's server and port (8773): `phnt session` (window and
   `--no-window`), the line (address, code, 16 fingerprint digits), QR, pairing to a token (only its hash kept; a new
   pairing replaces it), `/mcp` (Streamable HTTP, JSON; 405, 415, 403 Origin/Host, 202, 401 with WWW-Authenticate;
   params checked as objects), only `pair` and `study_format` before pairing, the user toolset answering within 40 s,

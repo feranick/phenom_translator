@@ -265,6 +265,25 @@ refused in the policy's words; one at 10 kV runs; its usage line in `usage\<acco
 the admin's own requests are not in the user's `jobs`; while the admin's request runs, the user sees "another
 account's request".
 
+Step 2 (2026.12.03.12), at the XL PC with the second account; the client comes with step 3, so these use the
+console and a `curl` from the Mac (`-k`: the fingerprint is checked by hand against the line).
+
+**U4 A session.** Log in as the second account, `phnt session`. Pass: the window shows the line, the code's time
+left, "No chat paired yet", the Phenom now; `C:\ProgramData\phnt\session.json` names the account; the admin page's
+Session shows it. A second `phnt session` (or the admin's) is refused naming the account. From the Mac:
+`curl -k https://<pc>:8773/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jobs","arguments":{}}}'`
+answers "pair first"; with `"name":"pair","arguments":{"code":"<code>"}` it gives a token; `jobs` with
+`-H 'Authorization: Bearer <token>'` answers; the same code again: "used already"; `openssl s_client -connect
+<pc>:8773 </dev/null | openssl x509 -noout -fingerprint -sha256` starts with the line's 16 digits.
+
+**U5 The end.** Start a 3-minute series through the session, then End session in the window. Pass: the chat's next
+call gets 401 "ended at the Phenom"; the series runs on to done; its results.json has `session_ended_during_run`;
+usage has the session line (requests 1) and the request line. Again with the admin page's End this session and
+"Also stop": the request stops, "by the admin" in its results.
+
+**U6 Leaving.** Lock the screen (Windows + L) during a session: it goes on. Log off instead: the next `phnt session`
+or the admin page clears it, with "ended without closing" in usage.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

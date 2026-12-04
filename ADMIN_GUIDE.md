@@ -111,4 +111,38 @@ call reads the policy. A request that is already running keeps the caps it was v
  "kinds": ["image"], "studies": 1, "outcome": "done"}
 ```
 
-`acquisition_s` is the time spent taking images and spectra. Session lines come with step 2.
+`acquisition_s` is the time spent taking images and spectra. A session adds a line of its own:
+
+```json
+{"type": "session", "user": "WIN\\jdoe", "start": "2026-12-03 14:30:02", "end": "2026-12-03 16:10:40",
+ "minutes": 100.6, "requests": 4, "outcome": "ended at the Phenom"}
+```
+
+## 6. Sessions
+
+A user works at the XL from their own computer through a session they start at the PC, logged in with their own
+Windows account: **Start > phnt > phnt session** (or `phnt session` in a console; `--no-window` keeps it in the
+console). The window shows one line to type into the chat:
+
+```
+sem-pc.example.edu:8773 K7QM-3XRA 9591-194B-40A5-66F9
+```
+
+the PC's address, a one-time code (5 minutes, 5 tries; New code for another chat) and the first 16 hex digits of the
+certificate's SHA-256, which the client checks before it sends anything. The session serves MCP at
+`https://<pc>:8773/mcp` on the network panel's port and certificate: close the network panel before starting a
+session (they share the port), and allow 8773 in the firewall once.
+
+- **One at a time.** A second session is refused naming who has the Phenom until when (and their contact, from the
+  policy). A session cannot start while another account's request runs.
+- **How long.** The account's `session_hours_max` (4 h by default; an admin at least 12 h). A request still running at
+  the end holds the session open; once it ends, 30 minutes to fetch its results.
+- **Unsupervised runs.** Without them, a request that would end after the session is refused when it starts.
+- **Ending.** End session in the window, closing it, the longest time, or the admin page's **End this session**. The
+  chat loses access at once (its next calls get the reason for a few seconds); **a running measurement keeps
+  running** to its end and its results say the session ended during it (`session_ended_during_run`). The admin page's
+  "Also stop the request that is running" stops it too.
+- **Leaving the PC.** Lock the screen (Windows + L). Logging off or switching user ends the session's process; the
+  next session or the admin page clears it, with "ended without closing" in usage.
+- **Files.** `session.json` (the session now), `session_end.json` (the admin page's request to end it, read only by
+  the session) and `session_last.json` (the last one's end) in the facility folder.
