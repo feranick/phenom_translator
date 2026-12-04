@@ -369,20 +369,8 @@ def test_a_point_on_the_navcam_overview_after_its_calibration():
     c = rc["studies"]["c"]
     assert c["ok"] and c["residual_mm"] < 0.01 and c["scale_mm"] == pytest.approx(100.0, rel=1e-3), c
     assert "NavCam overview" in api.image_where(f.name, "ov")
-    assert "note" in c and "no stub height" in api.image_where(f.name, "ov")
-    # the stubs' height: their discs' centres picked 0.8 mm lower on the overview than their true centres (oblique view)
-    cal_h = {"kind": "calibration", "calibration": {**cal["calibration"], "stubs": {
-        "B2": pick(0.0, -10.8), "A2": pick(0.0, 9.2)}}}
-    rh, _ = _done({"c": cal_h})
-    ch = rh["studies"]["c"]
-    assert ch["stub_shift_mm"] == pytest.approx([0.0, 0.8], abs=0.01) and "warning" not in ch, ch
-    assert "shifted" in api.image_where(f.name, "ov")
-    bad = api.validate({"c": {**cal_h, "calibration": {**cal_h["calibration"], "stubs": {"Q7": [0.5, 0.5]}}}})
-    assert "calibration.stubs Q7" in " ".join(bad["c"]["errors"])
+    assert "0.6 mm inside" in c["note"] and "0.6 mm inside" in api.image_where(f.name, "ov")
     home = dict(fake.state()["stage"])
-    rs, _ = _done({"go": {"kind": "move", "move": {"image": f"{f.name}/ov", "at": pick(5.0, -3.8)}}})
-    assert rs["studies"]["go"]["from_image"]["stage_mm"] == pytest.approx([5.0, -3.0], abs=1e-3)
-    _done({"c": cal})                                                    # back to the holes only
     res2, _ = _done({"go": {"kind": "move", "move": {"image": f"{f.name}/ov", "at": pick(5.0, -3.0)}}})
     mv = res2["studies"]["go"]
     assert mv["ok"], mv

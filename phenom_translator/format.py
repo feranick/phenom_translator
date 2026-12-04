@@ -192,7 +192,6 @@ BLOCKS = {
         "elements": F("elements", "eds_energy: elements present"),
         "overview": F("str", "navcam_offset: overview \"<request>/<name>\""),
         "sockets": F("at", "navcam_offset: {socket: [fx, fy]}, 3+"),
-        "stubs": F("at", "navcam_offset: stubs' disc centres (height)"),
     },
     "particles": {
         "threshold": F("number_or_preset", "auto (Otsu's), low (rough), dim (uneven), or 0–1 of the range", default="auto", lo=0.0, hi=1.0, choices=("auto", "low", "dim")),

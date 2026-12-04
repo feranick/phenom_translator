@@ -272,6 +272,10 @@ mm; the 850 µm image there shows the rim through its centre (within ~0.05 mm). 
 145 mm, .6): the grid chip's top corner on stub h landed with x right, y ~0.7-1 mm low (the NavCam's oblique view:
 the stub's top stands above the holes' face). From .7: `calibration.stubs` with the discs' centres of h and j;
 then the chip's corner again: within ~0.3 mm expected. **Pass** at the holder's face; on the stubs' tops to redo.
+*Stub j's rims (run_20261204_104958_814c6f):* columns of 700 µm images at the top and bottom rims picked on the
+overview: the true rims at y 6.49 and -6.19 mm, against 5.91 and -5.51 picked: both ~0.6 mm outward, the centre
+within 0.05 mm (diameter 12.68 mm). No height shift: the chip's corner was the same edge effect. **Pass** (.9
+removes `calibration.stubs`; an edge picked on the overview lands ~0.6 mm inside the real one).
 
 **T1 The topo dial** (2026.12.04.8). Read at the XL with .7 (`instrument` status's `mix_factors`, the dial set in
 the Phenom UI): centre 0.05 each; 0° A +.25 B -.25 C +.25 D -.25; 90° A +.25 B +.25 C -.25 D -.25; 45° rim A +.498
@@ -281,6 +285,10 @@ D -.498 B, C ~0; 45° part-way A +.466 B, C +.004 D -.458; no SED. Model in `run
 the previews), C and D noisy and soft (snr ~17-24), All ~ A + B (correlation 0.93 with A). C and D give a fraction of
 A's and B's signal: relief works along A-B (the dial's 0°/180°, the UI's screenshots agree), barely along 90°/270°
 (A + B against the weak C + D). Weighting C and D up would only raise their noise. **For Thermo: C and D weak.**
+*With .8 (run_20261204_110131_2be6a6, 400 µm, stub j):* `setup.topo` [0|90|180|270, 1] set the mixes exactly as the
+dial does and the mix was put back (0.05 each). 0° and 180°: relief, lit from opposite sides; 90°: A + B (bright
+crystals on dark carbon, little shading); 270°: its negative. **Pass** (phnt's side); the XL's C and D as above.
+Report for Thermo: Phenom_XL_BSD_segments_C_D_report.pdf (Justin Lavallee).
 
 **M10 Long runs** (2026.12.04.1). (a) A survey of an hour or more with the Phenom's standby timer short (Settings):
 the instrument never goes to Standby during it. (b) Open the door's interlock or let a health flag go false during

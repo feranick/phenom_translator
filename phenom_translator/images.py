@@ -15,10 +15,9 @@ A NavCam overview (2026.12.04.1): the Phenom's overview of the whole holder, whi
 fractions map to the stage by an affine fit (scale, rotation, offset) of three or more sockets whose centres are
 picked on it and known from the holder map: the `navcam_offset` calibration, kept per holder type
 (navcam_map.json). Then a point picked on any later overview of that holder is gone to like one on an SEM image.
-The NavCam looks at the holder obliquely (M9 at the XL, 2026-12-04: a corner on a stub's top landed ~0.8 mm off in y,
-x right): what stands higher than the holder's face shows shifted. With `stubs` (the centres of loaded stubs' discs
-picked on the overview, their true centres from the holder map) the shift at the stubs' height is measured and
-added to every point picked on the overview: points are taken to be on the stubs' tops.
+M9 at the XL (2026-12-04): fitted to five sockets' holes, within 0.05 mm; on a stub's top too (stub j's rims, found
+under the SEM, were both ~0.6 mm outside where the overview shows them, in opposite directions: the centre within
+0.05 mm, no height shift). An edge on the overview shows ~0.6 mm inside the real one (the stub's bevel, the blur).
 """
 from __future__ import annotations
 
@@ -72,8 +71,7 @@ def navcam_geometry(htype=None) -> dict:
         raise ValueError(f"the NavCam overview is not mapped to the stage for holder type {t} yet: a calibration "
                          "study with target navcam_offset first (calibration.overview: the overview, "
                          "calibration.sockets: three or more sockets' centres picked on it, as [fx, fy])")
-    return {"affine": m["affine"], "holder_type": t, "calibrated": m.get("when"), "residual_mm": m.get("residual_mm"),
-            **({"shift_mm": m["stub_shift_mm"]} if m.get("stub_shift_mm") else {})}
+    return {"affine": m["affine"], "holder_type": t, "calibrated": m.get("when"), "residual_mm": m.get("residual_mm")}
 
 
 def offset_errors(c: dict, prof: dict) -> list:
@@ -89,9 +87,6 @@ def offset_errors(c: dict, prof: dict) -> list:
     bad = [k for k in c["sockets"] if k not in known]
     if bad:
         errs.append(f"calibration.sockets {', '.join(bad)} not in the holder map ({', '.join(sorted(known)) or 'none'})")
-    bad = [k for k in (c.get("stubs") or {}) if k not in known]
-    if bad:
-        errs.append(f"calibration.stubs {', '.join(bad)} not in the holder map")
     req, _, nm = str(c["overview"]).partition("/")
     try:
         side = folder(req) / f"{Path(nm).stem}.json"
@@ -123,8 +118,7 @@ def point_mm(geom: dict, at) -> tuple[float, float]:
     fx, fy = float(at[0]), float(at[1])
     if "affine" in geom:
         (a, b, c), (d, e, f) = geom["affine"]
-        sx, sy = geom.get("shift_mm") or (0.0, 0.0)
-        return a * fx + b * fy + c + sx, d * fx + e * fy + f + sy
+        return a * fx + b * fy + c, d * fx + e * fy + f
     x0, y0 = geom["top_left_mm"]
     w, h = geom["extent_um"]
     return x0 + fx * w / 1000.0, y0 - fy * h / 1000.0
@@ -134,9 +128,7 @@ def describe(geom: dict) -> str:
     if "affine" in geom:
         return (f"a NavCam overview, mapped to the stage by the navcam_offset calibration of {geom.get('calibrated')} "
                 f"(within {geom.get('residual_mm')} mm at the sockets"
-                + (f"; points taken on the stubs' tops, shifted {geom['shift_mm']} mm" if geom.get("shift_mm") else
-                   "; no stub height measured: a point on a stub's top may be up to ~1 mm off")
-                + "). To go to a point on it, give move "
+                + "; an edge seen on it is ~0.6 mm inside the real one). To go to a point on it, give move "
                 "{\"image\": \"<request>/<name>\", \"at\": [fx, fy]}: fractions of its width and height from its "
                 "top-left (the stage moves under the SEM)")
     w, h = geom["extent_um"]
