@@ -358,6 +358,12 @@ with its field fixes from the start:
   measurement (Nicola, 2026-12-03, as ls6t). For step 4: the facility folder needs Modify for Users on the session
   and usage files (a user's session replaces another account's session.json and removes the admin's
   session_end.json; ProgramData's default gives Users only their own files).
+- **2026.12.03.16, the client installer** (Nicola: one executable with no Node; NSIS on Windows; a one-line
+  `curl | sh` on macOS for now, no Apple Developer ID; phnt only; a document for ls6t). `install`/`uninstall`/
+  `status` in the client itself (`mcpb/server/index.js`), `installer/build_client_exe.py` (Node SEA),
+  `installer/phnt-client.nsi`, `installer/install-phnt-client.sh`, CI on the three OSes,
+  `docs/CLIENT_INSTALLER_FOR_LS6T.md`. Later, if wanted: a signed and notarized `.pkg` (an Apple Developer ID),
+  Windows code signing, VS Code.
 - **Step 3 (2026.12.03.14): done.** `phenom_translator/client.py` (the reference, standard library),
   `mcpb/server/index.js` (Node, no packages), `installer/build_mcpb.py` (the `.mcpb` and the standalone `.js`),
   `client_tools.json` (equal to `sessions.tool_list()`, tested), USER_GUIDE.md, the CI `client` job attaching both

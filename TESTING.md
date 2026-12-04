@@ -303,6 +303,12 @@ tools, answers "pair first", and `check_connection` gives the plain messages; th
 Claude desktop's built-in Node until 2026.12.03.15 (diagnostic builds 1-4), then listed its tools and answered
 `check_connection`, in local and linked chats.
 
+**U7b The client installer** (2026.12.03.16), on a computer with ChatGPT desktop or Gemini CLI or LM Studio
+(Mac: the one line in Terminal, USER_GUIDE 1b; Windows: `phnt-client-setup.exe`). Pass: it lists each app found
+with "added"; `phnt-client status` shows the entries; the app, reopened, lists the phnt tools and answers "pair
+first"; running it again says "already there"; `phnt-client uninstall` (Windows: *Settings > Apps*) removes the
+entries and the app no longer lists them; the `.phnt-backup` files are the settings as they were before.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

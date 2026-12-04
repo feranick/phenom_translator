@@ -160,9 +160,10 @@ session (they share the port), and allow 8773 in the firewall once.
 - **Leaving the PC.** Lock the screen (Windows + L). Logging off or switching user ends the session's process; the
   next session or the admin page clears it, with "ended without closing" in usage.
 - **The client.** Users connect with the phnt client (USER_GUIDE.md): `phnt-client.mcpb` for the Claude desktop
-  app, `phnt-client.js` for ChatGPT / Codex, Gemini CLI and LM Studio Bionic (with Node.js), or
-  `python -m phenom_translator.client` without Node. All three are on every release:
-  `https://github.com/feranick/phenom_translator/releases/latest/download/phnt-client.mcpb` (and `.js`). The
+  app; for the other chat apps, `phnt-client-setup.exe` on Windows or one line in Terminal on a Mac or Linux
+  (`curl -fsSL https://github.com/feranick/phenom_translator/releases/latest/download/install-phnt-client.sh | sh`),
+  which install the client (one program, no Node.js or Python needed) and add it to the apps they find. Every
+  release has them under `https://github.com/feranick/phenom_translator/releases/latest/download/`. The
   client checks the PC's certificate against the line's 16 digits before it sends the code, and remembers it
   (`~/.phnt-client`): a certificate made again (`phnt admin init` on a new folder) makes every client refuse the PC
   until its user pairs again with the new line.

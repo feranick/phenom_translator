@@ -13,16 +13,16 @@ the admin; phnt refuses anything beyond them and says why.
 ## 1. One-time set-up on your own computer
 
 You need a chat app that runs MCP tools and the **phnt client**, which connects your chat to a session at the Phenom
-PC. The client comes in three forms; use the first that fits your app.
+PC. Nothing else is needed: no Node.js, no Python.
 
-| Your app | Client | You install |
+| Your app | Install | |
 |---|---|---|
-| Claude desktop app | **phnt-client.mcpb**, the one-click extension (1a) | nothing else |
-| ChatGPT desktop app / Codex, Gemini CLI, LM Studio Bionic | **phnt-client.js**, the same client as one script (1b) | Node.js (Gemini CLI and Codex CLI already need it) |
-| Any of them, without Node.js | the Python client (1c) | Python 3.8 or newer |
+| Claude desktop app | **phnt-client.mcpb**, the one-click extension | 1a |
+| ChatGPT desktop / Codex, Gemini CLI, LM Studio, LM Studio Bionic, Claude Code, Cursor | **the phnt client installer**: on Windows a setup program, on a Mac or Linux one line in Terminal. It finds these apps and adds phnt to each | 1b |
+| Anything else, or if you prefer | the client by hand | 1c |
 
-All three are the same client and keep their data (the session's token, each PC's fingerprint) in the same folder,
-`~/.phnt-client` (Windows: `C:\Users\you\.phnt-client`). Use the name `phnt-sem` in your app.
+Every form is the same client and keeps its data (the session's token, each PC's fingerprint) in the same folder,
+`~/.phnt-client` (Windows: `C:\Users\you\.phnt-client`). In your apps it is called `phnt-sem`.
 
 ### 1a. Claude desktop app: the extension
 
@@ -34,7 +34,44 @@ All three are the same client and keep their data (the session's token, each PC'
 To update: download the file again and open it. If you had added the Python client to `claude_desktop_config.json`
 before, remove that entry so the tools are not listed twice.
 
-### 1b. ChatGPT / Codex, Gemini CLI, LM Studio Bionic: the client script
+### 1b. The other chat apps: the phnt client installer
+
+**Quit your chat apps first** (LM Studio Bionic especially: it writes its settings when it quits).
+
+- **Windows:** download **<https://github.com/feranick/phenom_translator/releases/latest/download/phnt-client-setup.exe>**
+  and run it. It installs for your account only (no administrator rights) and shows, app by app, what it did. If
+  Windows says it "protected your PC", choose *More info > Run anyway* (the installer is not signed).
+- **Mac or Linux:** in Terminal, paste:
+
+  ```
+  curl -fsSL https://github.com/feranick/phenom_translator/releases/latest/download/install-phnt-client.sh | sh
+  ```
+
+  It downloads the client for your computer (Apple Silicon or Intel), checks it against its published checksum,
+  puts it in `~/.phnt-client/bin` and adds phnt to your apps, then says what it did.
+
+Then open your apps again: the phnt tools are in a new chat. What it changes: one entry, `phnt-sem`, in each app's
+settings file, nothing else; the file as it was before is kept next to it as `<name>.phnt-backup`. A file it cannot
+read is left alone, with the reason (add the entry by hand, 1c). An app installed later: run the installer again,
+which also updates the client.
+
+The client itself can do the same from a terminal: `phnt-client status` (which apps have phnt),
+`phnt-client install --apps codex,gemini` (only those; `--apps claude` adds it to Claude desktop's settings instead
+of the extension: use one or the other, not both), `phnt-client uninstall` (removes the entries). On Windows it is
+`%LOCALAPPDATA%\Programs\phnt-client\phnt-client.exe`, and *Settings > Apps* uninstalls it; on a Mac or Linux
+`~/.phnt-client/bin/phnt-client`.
+
+### 1c. By hand
+
+Only if the installer does not cover your app, or you prefer to set it up yourself.
+
+#### The client alone, no Node.js
+
+The release also has the client built for each computer: `phnt-client-windows-x64.exe`, `phnt-client-macos-arm64.gz`
+(Apple Silicon), `phnt-client-macos-x64.gz` (Intel), `phnt-client-linux-x64.gz`. Unzip, keep it somewhere permanent,
+and give its full path as the `command` of the entries below, with no `args`.
+
+#### With Node.js: the client script
 
 These apps don't install `.mcpb` files; they run the same client as one script with Node.js.
 
@@ -94,7 +131,7 @@ The `id` must be unique in that list: any new UUID will do (`uuidgen` on a Mac, 
 If the file does not exist yet, start Bionic once, quit it, and look again. Check that `phnt-sem` is switched on in
 Bionic's Settings > MCP.
 
-### 1c. Without Node.js: the Python client
+#### With Python: the Python client
 
 The same client as a small Python program that needs no extra packages: Python 3.8 or newer (macOS has
 `/usr/bin/python3`; on Windows, install Python 3 from python.org).
@@ -102,7 +139,7 @@ The same client as a small Python program that needs no extra packages: Python 3
 1. Download phnt: **<https://github.com/feranick/phenom_translator/archive/refs/heads/main.zip>** and unzip it. It
    makes a folder named **`phenom_translator-main`** (note the `-main`), with a `phenom_translator` folder inside.
    Move it somewhere permanent, e.g. `~/Software/phenom_translator-main`.
-2. In each entry of 1b, replace the command and arguments: the command is your Python's full path (Mac
+2. In each entry above, replace the command and arguments: the command is your Python's full path (Mac
    `/usr/bin/python3`; Windows, in PowerShell, `py -3 -c "import sys; print(sys.executable)"`), the arguments
    `["-m", "phenom_translator.client"]`, and add an environment variable **`PYTHONPATH` set to the outer folder,
    `…/phenom_translator-main`** (not the inner `phenom_translator` folder). For Claude desktop, the entry goes in
@@ -197,7 +234,7 @@ they are not, the path is the usual cause: the full path of `node` (or Python) a
 | "this session token is not valid any more ... pair again" | The session ended, or another chat paired with it (only one at a time). Connect again with a new code. |
 | "no phnt session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (kV, kind of study, time). Ask for less, or ask the admin. |
-| The tools don't appear in the chat | Quit the chat app completely and reopen it. Claude desktop: check that *phnt: Phenom XL SEM* is installed and switched on in *Settings > Extensions*. Other apps: check the full paths of `node` and `phnt-client.js` (Python client: `PYTHONPATH` is the `phenom_translator-main` folder) and the commas. |
+| The tools don't appear in the chat | Quit the chat app completely and reopen it. Claude desktop: check that *phnt: Phenom XL SEM* is installed and switched on in *Settings > Extensions*. Other apps: run `phnt-client status` (1b) to see which apps have phnt and whether its program is still there; set up by hand, check the full paths of `node` and `phnt-client.js` (Python client: `PYTHONPATH` is the `phenom_translator-main` folder) and the commas. |
 | After updating the client, nothing changed | Quit the chat app completely and reopen it: the client loads its code when the app starts. |
 
 To check the connection without using a code: ask the chat to *"check the connection to sem-pc.example.edu:8773"*.
