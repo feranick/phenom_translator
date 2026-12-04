@@ -189,6 +189,10 @@ def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
     rows = {facility.norm(u["user"]): u for u in src.state()["users"]}
     assert rows[facility.norm(facility.current_user())]["admin"] is True
     assert "<b>admin</b>" in adminpanel.PAGE and "every kind" in adminpanel.PAGE
+    # an admin's own row is shown beside "admin", and Edit starts allowed for a row that never set it, an unticked
+    # allowed said beside it (2026-12-04, U2 on the Pure)
+    assert "its own row (used with --access user" in adminpanel.PAGE
+    assert '(r.allowed??true)?"checked"' in adminpanel.PAGE and "this account may run nothing" in adminpanel.PAGE
     _as_user(monkeypatch)
     assert not src.who()["ok"]
     with pytest.raises(adminpanel.Refused):

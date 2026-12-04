@@ -68,7 +68,7 @@ run.
 |---|---|---|
 | Limits | the policy's caps, each next to the instrument's own (the profile's) | each cap, never above the instrument's |
 | Defaults | for accounts without a row of their own | allowed, kinds, unsupervised, longest request and session |
-| Users | every account the policy lists or that ran a request; "(defaults)" when it has no row; admins marked | add an account (`DOMAIN\user`), edit (allowed, kinds, unsupervised, hours, own caps, name, email, note), remove its own settings |
+| Users | every account the policy lists or that ran a request; "(defaults)" when it has no row; admins marked, with their own row if they have one (it applies to an admin only with `--access user`, or once it is no longer an admin); in Edit, *allowed* starts ticked for a row that never set it, and an unticked one is said beside it | add an account (`DOMAIN\user`), edit (allowed, kinds, unsupervised, hours, own caps, name, email, note), remove its own settings |
 | Admins | one account per line | the list |
 | Session | the session now (from step 2) | End this session, optionally stopping its request |
 | Usage | a line per request: who, when, minutes, acquisition seconds, kinds, outcome | filter by dates and account; Download CSV |

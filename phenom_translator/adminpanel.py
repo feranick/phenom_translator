@@ -389,7 +389,10 @@ function render(){
   h+=`<section><h2>Users</h2><div class="scroll"><table><tr><th>Account</th><th>Allowed</th><th>Kinds</th><th>Unsup.</th><th>Request / session h</th><th>kV cap</th><th>Contact</th><th>Last use</th><th>Requests</th><th></th></tr>`+
     S.users.map((u,i)=>{const e=u.effective;const A=u.admin;
     // an admin is not limited by the policy: its row says so, instead of the defaults' "Allowed: no" (2026-12-04, U2)
-    const note=A?`<br><span class="tag">admin: every tool, the instrument's own limits${u.own?"; its own settings (Edit) apply only if it stops being an admin":""}</span>`:"";
+    // and its own row, when it has one: it applies with --access user, or if it stops being an admin (2026-12-04, U2
+    // on the Pure: the row's kinds and cap were not shown anywhere but in Edit)
+    const own=u.own?`; its own row (used with --access user, or if it stops being an admin): ${e.allowed?"allowed":"<b>not allowed</b>"}, ${esc((e.kinds||[]).join(", ")||"no kinds")}, kV cap ${e.limits?.kv_max??""}`:"";
+    const note=A?`<br><span class="tag">admin: every tool, the instrument's own limits${own}</span>`:"";
     return `<tr><td>${esc(u.user)}${(u.own||A)?"":' <span class="tag">(defaults)</span>'}${note}</td>
     <td>${A?"<b>admin</b>":(e.allowed?"yes":"no")}</td><td>${A?"every kind":esc((e.kinds||[]).join(", "))}</td><td>${A?"yes":(e.unsupervised?"yes":"no")}</td>
     <td class="n">${A?"&ndash; / 12+":`${e.limits.request_hours_max??""} / ${e.session_hours_max??""}`}</td><td class="n">${A?"the instrument's":(e.limits.kv_max??"")}</td>
@@ -422,7 +425,7 @@ function bind(){
 function editor(e){
   const r=e.row||{}, l=r.limits||{};
   $("editor").innerHTML=`<h2>${esc(e.user)}</h2>
-   <p><label><input type="checkbox" id="e_allowed" ${r.allowed?"checked":""}> allowed</label>
+   <p><label><input type="checkbox" id="e_allowed" ${(r.allowed??true)?"checked":""}> allowed</label> <b class="err" id="e_warn"></b>
    <label><input type="checkbox" id="e_unsup" ${r.unsupervised?"checked":""}> unsupervised runs</label>
    · longest request <input type="number" step="any" id="e_req" value="${r.request_hours_max??""}"> h
    · longest session <input type="number" step="any" id="e_sess" value="${r.session_hours_max??""}"> h</p>
@@ -430,6 +433,10 @@ function editor(e){
    <p>Own caps (lower only): `+Object.keys(S.labels).map(k=>`${esc(S.labels[k][0])} <input type="number" step="any" id="el_${k}" value="${l[k]??""}">`).join(" · ")+`</p>
    <p>Name <input type="text" id="e_name" value="${esc(r.name||"")}"> Email <input type="text" id="e_email" value="${esc(r.email||"")}"> Note <input type="text" id="e_note" value="${esc(r.note||"")}"></p>
    <button class="p" id="e_save">Save ${esc(e.user)}</button> <button id="e_rm">Remove its own settings</button> <button id="e_cancel">Cancel</button>`;
+  // allowed starts ticked for a row that never set it, as Add does; unticked is said beside it (2026-12-04, U2 on the
+  // Pure: an admin's row saved unallowed, unnoticed)
+  const warn=()=>{$("e_warn").textContent=$("e_allowed").checked?"":"not allowed: this account may run nothing";};
+  $("e_allowed").onchange=warn; warn();
   $("e_save").onclick=()=>{const lim={};Object.keys(S.labels).forEach(k=>{const v=num($("el_"+k).value);if(v!==null)lim[k]=v;});
     act("set_user",{user:e.user,row:{allowed:$("e_allowed").checked,unsupervised:$("e_unsup").checked,kinds:kindsOf("e_kinds"),
       request_hours_max:num($("e_req").value),session_hours_max:num($("e_sess").value),limits:lim,

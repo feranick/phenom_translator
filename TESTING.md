@@ -386,12 +386,23 @@ account, `echo x > C:\ProgramData\phnt\x.txt` is refused and `echo x > C:\Progra
 **U2 The admin page.** `phnt admin` (elevated) and `phnt admin --ssh you@pc` from the Mac. Pass: limits next to the
 instrument's own; add `WIN\<second account>` allowed for image and navcam with kV 10; a cap above the instrument's is
 refused with its reason; the change in Changes; a non-elevated admin account sees it read-only.
+*2026-12-04 on the Pure's PC (2026.12.04.14, PyPhenom's simulator):* `phnt admin --ssh ferralis@brkrspc-sem2.mit.edu`
+from the Mac, writable; an own kV cap of 25 refused (above the instrument's 15), nothing saved: **pass**. Found: Edit on
+an account that already has a row opens with *allowed* unticked (Add starts ticked): the first saves went through
+unallowed; and an admin's row shows only "admin, every kind", not its own settings.
 
 **U3 A user's view.** A chat entry with `phnt-mcp --access user` (or the second account). Pass: before U2's row,
 "not allowed ... ask the instrument's admin"; after it, study_format lists image and navcam only; an image at 15 kV is
 refused in the policy's words; one at 10 kV runs; its usage line in `usage\<account>.jsonl` and the page's Usage;
 the admin's own requests are not in the user's `jobs`; while the admin's request runs, the user sees "another
 account's request".
+*2026-12-04 on the Pure's PC (2026.12.04.14, PyPhenom's simulator), with no second account:* a `phnt-pure-user` entry
+over SSH with `phnt-mcp --access user` (the admin's account acting as a user, its own policy row). Before the row:
+every kind refused ("not allowed ... ask the instrument's admin"), study_format's status `allowed: false`. With the
+row (allowed, image and navcam, kV cap 10): 15 kV refused in the cap's words, 10 kV and navcam valid, move and series
+refused naming the allowed kinds; a 10 kV image run: refused before any question (the simulator is Off); `jobs` only
+that request; its usage line (request, image, refused): **pass**. Not covered: the image taken (a real instrument);
+another account's requests hidden (a second account).
 
 Step 2 (2026.12.03.12), at the XL PC with the second account. U4 as first written uses `curl` from the Mac (`-k`: the
 fingerprint is checked by hand against the line); with step 3, U7 does the same through the client.
@@ -413,6 +424,10 @@ usage has the session line (requests 1) and the request line. Again with the adm
 or the admin page clears it, with "ended without closing" in usage. From 2026.12.04.1: log off during a 3-minute
 series instead: the next `study_status` (or `jobs`) says `interrupted`, with the studies done and not done; the
 lock is free; the next session's pairing lists it.
+*2026-12-04 on the Pure's PC (2026.12.04.14):* *phnt session* started, the screen locked: still listed on the admin page
+(from the Mac), the window running on unlocking; signed out of Windows: the admin page cleared it, usage "ended
+without closing (a log-off, or its process was ended)" (18:08-18:13); a new *phnt session* after logging back in
+started normally: **pass**. The log-off during a series: to do at the XL (it needs imaging).
 
 **U8 The Phenom out of reach** (2026.12.04.1). Leave the Phenom UI running in the other account (or the instrument
 off) and start `phnt session`. Pass: within a few seconds the session window shows the red line (cannot reach the
