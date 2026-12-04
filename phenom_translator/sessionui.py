@@ -16,8 +16,9 @@ import time
 from . import __version__, panel, sessions
 
 USER_GUIDE = "https://github.com/feranick/phenom_translator/blob/main/USER_GUIDE.md"
-CLIENT_LINKS = ("Claude desktop: phnt-client.mcpb · ChatGPT, Gemini, LM Studio: phnt-client.js "
-                "(github.com/feranick/phenom_translator/releases/latest)")
+CLIENT_LINKS = ("The client for your computer: Claude desktop phnt-client.mcpb; ChatGPT, Gemini, LM Studio "
+                "phnt-client.js; both at github.com/feranick/phenom_translator/releases/latest "
+                "(guide: USER_GUIDE.md)")
 
 
 def qr_png(text: str, scale: int = 5) -> bytes | None:

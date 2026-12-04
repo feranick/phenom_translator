@@ -54,7 +54,10 @@ def panel_dir() -> Path:
 
 def tls_dir() -> Path:
     """PHNT_HOME/panel/tls in every mode: the certificate belongs to the PC, not to a simulation (a simulated run keeps
-    its other panel files apart, in PHNT_OUT/sim_panel)."""
+    its other panel files apart, in PHNT_OUT/sim_panel). On a facility PC <facility>\\tls, made by `phnt admin init`
+    and read-only for users (a user cannot put in a certificate of their own)."""
+    if config.facility_active():
+        return config.facility_dir() / "tls"
     return config.home() / "panel" / "tls"
 
 
@@ -102,10 +105,14 @@ def ensure_cert(force: bool = False) -> dict:
              .add_extension(x509.SubjectAlternativeName(alt), critical=False)
              .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
              .sign(k, hashes.SHA256()))
-        d.mkdir(parents=True, exist_ok=True)
-        key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                        serialization.NoEncryption()))
-        cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption()))
+            cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
+        except PermissionError:
+            raise RuntimeError(f"this PC has no certificate for the network panel and sessions ({d}), and this "
+                               "account may not make one: an admin runs `phnt admin init` once") from None
         made = True
     return {"cert": str(cert), "key": str(key), "fingerprint": fingerprint(cert), "made": made}
 

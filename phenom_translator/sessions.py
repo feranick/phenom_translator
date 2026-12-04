@@ -19,8 +19,11 @@ panel and /mcp: one port, one firewall rule), with the user-mode tools; the runn
   Ending the session does not stop a running measurement (Nicola, 2026-12-03, as ls6t): it runs on to its end and its
     results say so (session_ended_during_run); the admin page's End this session can also stop it. After the end the
     port answers every call for a few seconds with the reason (a definite 401, not a timeout: ls6t's T9.64).
-  The admin page ends a session through session_end.json, a file of its own: only the session reads and removes it
-    (never two processes read-modify-writing one file: ls6t lost end requests written into session.json).
+  The admin page ends a session through session_end.json, a file of its own that only the session reads (never two
+    processes read-modify-writing one file: ls6t lost end requests written into session.json).
+  On a facility PC the session writes one file, live\\session.json, and deletes none: it is rewritten at the end
+    with how the session ended, and the next session keeps that as "previous" (2026.12.03.13: live\\ is the only
+    folder of the facility folder users may change).
   Usage: a line per session in usage/<account>.jsonl.
 
 Built from ls6t's sessions.py as its USER_MODE_FOR_PHNT.md describes it, with its field fixes.
@@ -59,15 +62,16 @@ class Refused(Exception):
 
 
 def session_path():
-    return config.facility_dir() / "session.json"
+    """The one file a session writes (in live\\, the folder users may change). Never deleted: at its end it says how
+    it ended ("ended"), and the next session keeps that under "previous" for a request still running."""
+    return config.live_dir() / "session.json"
 
 
 def end_path():
+    """The admin page's request to end the session: in the facility folder itself, where only admins write (a user
+    cannot end another's session), read by the session (its pid and time say which session it is for, so one left
+    behind is never taken for a new session's)."""
     return config.facility_dir() / "session_end.json"
-
-
-def last_path():
-    return config.facility_dir() / "session_last.json"
 
 
 def _hm(t: float) -> str:
@@ -84,18 +88,26 @@ def current() -> dict | None:
     if not config.facility_active():
         return None
     d = store.read_json(session_path())
-    if not d:
+    if not d or d.get("ended"):
         return None
     if runner.pid_alive(int(d.get("pid") or 0)):
         return d
-    _usage(d, "ended without closing (a log-off, or its process was ended)", time.time())
-    store.write_json(last_path(), {"started_at": d.get("started_at"), "user": d.get("user"), "ended_at": time.time(),
-                                   "how": "ended without closing (a log-off, or its process was ended)"})
-    try:
-        session_path().unlink()
-    except OSError:
-        pass
+    how, t = "ended without closing (a log-off, or its process was ended)", time.time()
+    _usage(d, how, t)
+    store.write_json(session_path(), {**d, "ended": how, "ended_at": t, "paired": False, "request": None})
     return None
+
+
+def ended_info(started_at) -> dict | None:
+    """How the session that started at started_at ended, from session.json (it, or the next one's "previous");
+    None while it runs. {} when it is no longer recorded (more than one session since)."""
+    d = store.read_json(session_path())
+    for rec in (d, d.get("previous") or {}):
+        if rec and abs(float(rec.get("started_at") or 0) - float(started_at or 0)) < 1e-3:
+            if rec.get("ended"):
+                return {"how": rec["ended"], "ended_at": rec.get("ended_at")}
+            return None if runner.pid_alive(int(rec.get("pid") or 0)) else {"how": "ended without closing"}
+    return {}
 
 
 def _usage(d: dict, outcome: str, end_t: float):
@@ -182,10 +194,9 @@ class Session:
         self._last_write = 0.0
         self.network_host = network_host
         self.port = port
-        try:
-            end_path().unlink()                     # one left for an earlier session
-        except OSError:
-            pass
+        old = store.read_json(session_path())
+        self.previous = ({k: old.get(k) for k in ("user", "started_at", "ended", "ended_at", "pid")}
+                         if old.get("started_at") else None)
         self.server = None
         if serve:
             self.server = netpanel.make_server(src or _NoPanel(), port, mcp=self)
@@ -274,11 +285,10 @@ class Session:
                 "paired": bool(self.token_hash), "paired_at": _iso(self.paired_at) if self.paired_at else None,
                 "request": self.request, "requests": self.requests, "unsupervised": self.unsupervised,
                 "contact": self.contact, "port": self.port, "line_host": line_host(self.network_host),
-                "fingerprint": self.fingerprint, "version": __version__, "ended": self.ended}
+                "fingerprint": self.fingerprint, "version": __version__, "ended": self.ended,
+                "ended_at": self.ended_at, "previous": self.previous}
 
     def write(self):
-        if self.ended:
-            return
         self._last_write = time.time()
         store.write_json(session_path(), self.to_dict())
 
@@ -304,11 +314,7 @@ class Session:
         if self.ended:
             return self.ended
         e = store.read_json(end_path())
-        if e and (not e.get("pid") or int(e["pid"]) == os.getpid()) and float(e.get("time") or 0) >= self.started - 1:
-            try:
-                end_path().unlink()
-            except OSError:
-                pass
+        if e and int(e.get("pid") or 0) == os.getpid() and float(e.get("time") or 0) >= self.started - 1:
             return self.end(f"ended by the admin {e.get('by')}", stop_request=bool(e.get("stop_request")),
                             by=f"the admin {e.get('by')}")
         now = time.time()
@@ -342,13 +348,8 @@ class Session:
                 api.cancel(h.get("request"), by=f"{by} (the session ended)")
         d = self.to_dict()
         _usage(d, reason, self.ended_at)
-        store.write_json(last_path(), {"started_at": self.started, "user": self.user, "ended_at": self.ended_at,
-                                       "how": reason})
-        try:
-            if store.read_json(session_path()).get("pid") == os.getpid():
-                session_path().unlink()
-        except OSError:
-            pass
+        if store.read_json(session_path()).get("pid") in (os.getpid(), None):
+            store.write_json(session_path(), {**d, "paired": False})       # kept, saying how it ended
         global ACTIVE
         if ACTIVE is self:
             ACTIVE = None

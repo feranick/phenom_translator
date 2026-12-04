@@ -11,9 +11,9 @@ From 2026.12.03.11 (phase 2c, step 1). phnt has three modes:
 The limits are guardrails on what an LLM does through phnt. They are not a security boundary: anyone with a Windows
 login at the PC can use the Phenom UI. Every refusal ends with "ask the instrument's admin".
 
-Users will reach phnt from their own computers through a session started at the PC (step 2, next). Until then a
-facility user is any non-admin account that runs phnt on the PC, and an admin can see exactly what a user sees with
-a second chat entry that starts `phnt-mcp --access user`.
+Users reach phnt from their own computers through a session they start at the PC (section 6) and the phnt client
+in their chat app (USER_GUIDE.md). An admin can see exactly what a user sees with a second chat entry that starts
+`phnt-mcp --access user`.
 
 ## 1. Setting up the facility folder (once)
 
@@ -33,9 +33,24 @@ From then on every account's phnt uses that folder for the instrument's state (o
 panel folder), and ignores `PHNT_HOME` and `PHNT_PROFILE` (`phnt status` lists them under
 `ignored_on_this_facility_pc`). Each account's requests and images stay in its own `%USERPROFILE%\phnt_runs`.
 
-The per-machine installer (step 4) will run this itself and set the folder's permissions. Until then, give users
-write access to the folder (they write the lock, the panel files and the usage log) and keep `policy.json` and
-`profile.json` writable by Administrators only.
+It also moves what changes while the Phenom runs into `live\` and the network panel's certificate into `tls\`
+(making one if there is none), and sets the permissions (on Windows; the per-machine installer of step 4 runs it
+too). Run it again after an update: nothing is overwritten.
+
+| Where | Users | Why |
+|---|---|---|
+| `live\` | **change** | the session (`session.json`), the instrument lock, the panel's files (status, STOP, the panel's pairing), the active survey, the learned focus and the EDS calibration: a user's own runner writes them |
+| `usage\` | add their own file, change only it | each account's usage log |
+| everything else (`policy.json`, `policy_log.jsonl`, `facility.json`, `profile.json`, the holder maps, `tls\`, `session_end.json`) | read | only admins change the policy, the profile and the certificate, or end a session |
+
+Administrators and SYSTEM have full control everywhere. The commands use well-known SIDs (any Windows language) and
+are listed with their exit codes in what `phnt admin init` prints; check with
+`icacls C:\ProgramData\phnt\live` (`BUILTIN\Users:(OI)(CI)(M)`) and `icacls C:\ProgramData\phnt\policy.json`
+(`BUILTIN\Users:(R)`).
+
+`live\` is shared by every account, so one user could disturb another's files there. The lock is held open by the
+runner for its whole request, so on Windows no other account can delete or replace it to take the Phenom during a
+run.
 
 ## 2. The admin page
 
@@ -144,5 +159,14 @@ session (they share the port), and allow 8773 in the firewall once.
   "Also stop the request that is running" stops it too.
 - **Leaving the PC.** Lock the screen (Windows + L). Logging off or switching user ends the session's process; the
   next session or the admin page clears it, with "ended without closing" in usage.
-- **Files.** `session.json` (the session now), `session_end.json` (the admin page's request to end it, read only by
-  the session) and `session_last.json` (the last one's end) in the facility folder.
+- **The client.** Users connect with the phnt client (USER_GUIDE.md): `phnt-client.mcpb` for the Claude desktop
+  app, `phnt-client.js` for ChatGPT / Codex, Gemini CLI and LM Studio Bionic (with Node.js), or
+  `python -m phenom_translator.client` without Node. All three are on every release:
+  `https://github.com/feranick/phenom_translator/releases/latest/download/phnt-client.mcpb` (and `.js`). The
+  client checks the PC's certificate against the line's 16 digits before it sends the code, and remembers it
+  (`~/.phnt-client`): a certificate made again (`phnt admin init` on a new folder) makes every client refuse the PC
+  until its user pairs again with the new line.
+- **Files.** `live\session.json`, the only file a session writes: the session now, or how the last one ended (never
+  deleted; the next session keeps the last one's end under `previous`, for a request that outlived it).
+  `session_end.json`, in the facility folder itself where only admins write: the admin page's request to end it, which
+  only the session reads (a user cannot end another's session).

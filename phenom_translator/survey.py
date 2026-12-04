@@ -43,7 +43,7 @@ FORMAT = {
 
 
 def active_path():
-    return config.home() / "survey.json"
+    return config.live_dir() / "survey.json"
 
 
 def active() -> dict:

@@ -364,6 +364,82 @@ def protect(paths) -> list:
     return done
 
 
+SID_ADMINS, SID_SYSTEM, SID_USERS, SID_CREATOR = "*S-1-5-32-544", "*S-1-5-18", "*S-1-5-32-545", "*S-1-3-0"
+# What changes while the Phenom runs, kept in live\\ (2026.12.03.13), each also as sim_<name> with a simulator
+LIVE_NAMES = ("instrument.lock", "panel", "sem_focus.json", "calibration.json", "eds_calibration.json",
+              "fake_state.json", "survey.json", "session.json")
+
+
+def migrate_live() -> list:
+    """Move what changes while the Phenom runs from the facility folder into live\\, and the certificate from
+    panel\\tls to tls\\ (an admin, once: `phnt admin init`; nothing in live\\ or tls\\ is overwritten)."""
+    f = config.facility_dir()
+    live = f / "live"
+    live.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for old in (f / "panel" / "tls", f / "sim_panel" / "tls"):
+        if old.is_dir() and not (f / "tls").exists():
+            shutil.move(str(old), str(f / "tls"))
+            moved.append("tls")
+    for name in LIVE_NAMES:
+        for n in (name, f"sim_{name}"):
+            src, dst = f / n, live / n
+            if src.exists() and not dst.exists():
+                shutil.move(str(src), str(dst))
+                moved.append(n)
+    for n in ("session_last.json",):                    # 2026.12.03.12's, no longer used
+        try:
+            (f / n).unlink()
+        except OSError:
+            pass
+    return moved
+
+
+def acl_plan(root) -> list:
+    """The icacls commands for the facility folder (well-known SIDs: any Windows language). Users read everywhere,
+    change only live\\ (the session, the lock, the panel's files, the survey, the learned data), add their own file to
+    usage\\, and read the policy files; Administrators and SYSTEM full control. Root first, then its reset, then the
+    folders and files the reset would otherwise undo (ls6t's order)."""
+    r = str(root)
+    lv, us = str(Path(root) / "live"), str(Path(root) / "usage")
+    plan = [["icacls", r, "/inheritance:r", "/grant:r", f"{SID_ADMINS}:(OI)(CI)F", f"{SID_SYSTEM}:(OI)(CI)F",
+             f"{SID_USERS}:(OI)(CI)RX"],
+            ["icacls", str(Path(root) / "*"), "/reset", "/T", "/C", "/Q"],
+            ["icacls", lv, "/inheritance:r", "/grant:r", f"{SID_ADMINS}:(OI)(CI)F", f"{SID_SYSTEM}:(OI)(CI)F",
+             f"{SID_USERS}:(OI)(CI)M"],
+            ["icacls", str(Path(lv) / "*"), "/reset", "/T", "/C", "/Q"],
+            ["icacls", us, "/inheritance:r", "/grant:r", f"{SID_ADMINS}:(OI)(CI)F", f"{SID_SYSTEM}:(OI)(CI)F",
+             f"{SID_USERS}:(RD,WD,AD,X,RA,REA,RC)", f"{SID_CREATOR}:(OI)(IO)M"],
+            ["icacls", str(Path(us) / "*"), "/reset", "/C", "/Q"]]
+    return plan + _protect_cmds([Path(root) / n for n in ("policy.json", "policy_log.jsonl", "facility.json")])
+
+
+def _protect_cmds(paths) -> list:
+    return [["icacls", str(p), "/inheritance:r", "/grant:r", f"{SID_ADMINS}:F", f"{SID_SYSTEM}:F", f"{SID_USERS}:R"]
+            for p in paths]
+
+
+def apply_acls(root=None, run=None) -> list:
+    """Run acl_plan on Windows (elsewhere nothing). A wildcard on an empty folder fails in icacls: skipped. Returns each
+    command with its exit code."""
+    root = Path(root or config.facility_dir())
+    if os.name != "nt" and run is None:
+        return []
+    run = run or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=120).returncode)
+    out = []
+    for c in acl_plan(root):
+        target = Path(c[1])
+        if target.name == "*" and not (target.parent.is_dir() and any(target.parent.iterdir())):
+            continue
+        if target.name != "*" and not target.exists():
+            continue
+        try:
+            out.append({"cmd": " ".join(c), "exit": run(c)})
+        except Exception as e:  # noqa: BLE001
+            out.append({"cmd": " ".join(c), "error": f"{type(e).__name__}: {e}"})
+    return out
+
+
 def init() -> dict:
     """`phnt admin init` (an elevated Administrator): the facility folder with facility.json, this account's phnt
     folder copied in (nothing there overwritten; live files skipped), and a first policy from the profile with
@@ -403,9 +479,19 @@ def init() -> dict:
         pol["admins"] = [current_user()]
         save_policy(pol, "the first policy (phnt admin init): nobody allowed, the creator an admin")
         policy_made = True
-    protect([f / "facility.json"])
+    moved = migrate_live()
+    cert = None
+    try:
+        from . import netpanel
+        cert = netpanel.ensure_cert()["fingerprint"]      # made here, by an admin: read-only for users
+    except Exception as e:  # noqa: BLE001
+        cert = f"not made: {type(e).__name__}: {e}"
+    acls = apply_acls(f)
+    bad = [a for a in acls if a.get("exit") not in (0, None) or a.get("error")]
     return {"ok": True, "facility": str(f), "made": made, "policy_made": policy_made, "copied": len(copied),
-            "already_there": len(there),
+            "already_there": len(there), "moved_to_live": moved, "certificate": cert,
+            "permissions": ("set" if acls and not bad else "not on this OS" if not acls else
+                            f"{len(bad)} icacls command(s) failed: {bad}"),
             "next": "phnt admin (elevated) to allow accounts and set their limits; each user then runs phnt as "
                     "themselves (their requests in their own phnt_runs)"}
 

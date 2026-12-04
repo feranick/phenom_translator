@@ -150,10 +150,11 @@ class Local:
             pol["admins"] = adm
             change = f"admins: {', '.join(adm)}"
         elif op == "end_session":
-            sess = store.read_json(config.facility_dir() / "session.json")
+            from . import sessions
+            sess = sessions.current()
             if not sess:
                 return {"ok": False, "error": "no session runs"}
-            store.write_json(config.facility_dir() / "session_end.json",
+            store.write_json(sessions.end_path(),
                              {"by": facility.current_user(), "time": time.time(),
                               "stop_request": bool(a.get("stop_request")), "pid": sess.get("pid")})
             with open(facility.policy_log_path(), "a", encoding="utf-8") as fh:

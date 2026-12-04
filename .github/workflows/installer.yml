@@ -160,3 +160,47 @@ jobs:
             gh release create $tag --title $tag --notes "Windows installer: phnt-setup-$tag.exe (INSTALL.md, 'The installer')."
           }
           gh release upload $tag (Get-ChildItem dist\phnt-setup-*).FullName --clobber
+
+  # The users' client (phase 2c, step 3): tested in both forms against a real session over HTTPS, then
+  # phnt-client.mcpb (Claude desktop) and phnt-client.js (other chat apps) attached to the tag's release.
+  # .../releases/latest/download/phnt-client.mcpb (and .js) always give the latest.
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+
+      - name: Test the client against a session
+        run: |
+          python -m pip install numpy cryptography pytest
+          python -m pytest -q -p no:cacheprovider tests/test_mcpb.py tests/test_session.py
+
+      - name: Build
+        run: python installer/build_mcpb.py
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: phnt-client
+          path: |
+            dist/phnt-client.mcpb
+            dist/phnt-client.js
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "phnt $tag" || true
+          for i in 1 2 3; do
+            gh release upload "$tag" dist/phnt-client.mcpb dist/phnt-client.js --clobber && break
+            sleep 10
+          done

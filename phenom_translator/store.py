@@ -17,9 +17,10 @@ from . import config
 
 def path(name: str) -> Path:
     """PHNT_HOME/<name> on the instrument; PHNT_OUT/sim_<name> with a simulator. On a facility PC the facility
-    folder for every account (sim_<name> there with a simulator), so that one lock and one record serve them all."""
+    folder's live\\ for every account (sim_<name> there with a simulator), so that one lock and one record serve them
+    all; live\\ is the only folder there that users may change."""
     if config.facility_active():
-        return config.home() / (f"sim_{name}" if config.simulated() else name)
+        return config.live_dir() / (f"sim_{name}" if config.simulated() else name)
     return (config.out_dir() / f"sim_{name}") if config.simulated() else (config.home() / name)
 
 

@@ -252,8 +252,11 @@ Step 1 (2026.12.03.11), at the XL PC. Before: note the profile's `reviewed` and 
 account (or `phnt-mcp --access user` from the Mac) for the user's side.
 
 **U1 The facility folder.** In a console run as Administrator: `phnt admin init`. Pass: `C:\ProgramData\phnt` with
-facility.json, profile.json (still reviewed), the holder map, policy.json (nobody allowed, you an admin); `phnt status`
-shows `facility_active: true`; an image from the Mac over SSH works as before (admin).
+facility.json, profile.json (still reviewed), the holder map, policy.json (nobody allowed, you an admin), `tls\` with
+the certificate, `live\`; the output says `permissions: set`; `icacls C:\ProgramData\phnt\live` shows
+`BUILTIN\Users:(OI)(CI)(M)` and `icacls C:\ProgramData\phnt\policy.json` shows `BUILTIN\Users:(R)`; as the second
+account, `echo x > C:\ProgramData\phnt\x.txt` is refused and `echo x > C:\ProgramData\phnt\live\x.txt` works
+(delete it); `phnt status` shows `facility_active: true`; an image from the Mac over SSH works as before (admin).
 
 **U2 The admin page.** `phnt admin` (elevated) and `phnt admin --ssh you@pc` from the Mac. Pass: limits next to the
 instrument's own; add `WIN\<second account>` allowed for image and navcam with kV 10; a cap above the instrument's is
@@ -265,8 +268,8 @@ refused in the policy's words; one at 10 kV runs; its usage line in `usage\<acco
 the admin's own requests are not in the user's `jobs`; while the admin's request runs, the user sees "another
 account's request".
 
-Step 2 (2026.12.03.12), at the XL PC with the second account; the client comes with step 3, so these use the
-console and a `curl` from the Mac (`-k`: the fingerprint is checked by hand against the line).
+Step 2 (2026.12.03.12), at the XL PC with the second account. U4 as first written uses `curl` from the Mac (`-k`: the
+fingerprint is checked by hand against the line); with step 3, U7 does the same through the client.
 
 **U4 A session.** Log in as the second account, `phnt session`. Pass: the window shows the line, the code's time
 left, "No chat paired yet", the Phenom now; `C:\ProgramData\phnt\session.json` names the account; the admin page's
@@ -283,6 +286,17 @@ usage has the session line (requests 1) and the request line. Again with the adm
 
 **U6 Leaving.** Lock the screen (Windows + L) during a session: it goes on. Log off instead: the next `phnt session`
 or the admin page clears it, with "ended without closing" in usage.
+
+Step 3 (2026.12.03.14), the client, from the Mac (and a Windows computer if one is at hand), with a session of the
+second account running at the XL.
+
+**U7 The client.** Install `phnt-client.mcpb` from the release in Claude desktop (USER_GUIDE.md 1a); add
+`phnt-client.js` to one other app (1b). Pass: before pairing the tools are listed and `jobs` answers "pair first";
+"Connect to the Phenom: <line>" pairs (the window says paired); a line with one fingerprint digit changed gives "the
+code was NOT sent" and the code still works afterwards; `instrument`, then a small image through the chat, and the
+go-ahead question shown word for word and answered by you; quit and reopen the app: still paired; End session in the
+window: the next call says the session ended, pair again; with the Wi-Fi off: "cannot find the Phenom PC's name" or
+"cannot reach"; "check the connection to <address>" shows the window's 16 digits.
 
 ## The installer
 

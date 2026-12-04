@@ -358,6 +358,16 @@ with its field fixes from the start:
   measurement (Nicola, 2026-12-03, as ls6t). For step 4: the facility folder needs Modify for Users on the session
   and usage files (a user's session replaces another account's session.json and removes the admin's
   session_end.json; ProgramData's default gives Users only their own files).
+- **Step 3 (2026.12.03.14): done.** `phenom_translator/client.py` (the reference, standard library),
+  `mcpb/server/index.js` (Node, no packages), `installer/build_mcpb.py` (the `.mcpb` and the standalone `.js`),
+  `client_tools.json` (equal to `sessions.tool_list()`, tested), USER_GUIDE.md, the CI `client` job attaching both
+  files to each release. Next: step 4, the per-machine installer (it calls `phnt admin init` for the folder, `live\`
+  and the ACLs; adds the firewall rule for 8773 and Start > phnt > phnt session).
+- **2026.12.03.13: `live\`** (Nicola: users get write access to as little as possible). The facility folder is
+  read-only for Users except `live\` (session.json, the lock, the panel files, the survey, the learned focus and
+  calibration) and their own usage file; `phnt admin init` migrates and sets the ACLs (`facility.acl_plan`); the
+  certificate in `tls\`, made by an admin; a session writes only `live\session.json` and deletes nothing; the end
+  request outside `live\`; the lock held open while a request runs. Step 4's installer calls the same `init`.
 - ~~Step 2, the session server~~, as planned, on the network panel's server and port (8773): `phnt session` (window and
   `--no-window`), the line (address, code, 16 fingerprint digits), QR, pairing to a token (only its hash kept; a new
   pairing replaces it), `/mcp` (Streamable HTTP, JSON; 405, 415, 403 Origin/Host, 202, 401 with WWW-Authenticate;

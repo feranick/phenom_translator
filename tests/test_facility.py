@@ -72,7 +72,7 @@ def test_init_makes_the_folder_and_a_first_policy(fac):
     assert pol["limits"]["kv_max"] == profile.load()["limits"]["kv_max"]
     assert (fac / "focus_memory.json").exists()              # the account's data copied in
     assert config.home() == fac and config.profile_path() == fac / "profile.json"
-    assert store.path("instrument.lock").parent == fac       # one lock for every account
+    assert store.path("instrument.lock").parent == fac / "live"   # one lock for every account, in live
     assert facility.access()["mode"] == "admin"
     log = (fac / "policy_log.jsonl").read_text().splitlines()
     assert "first policy" in json.loads(log[-1])["change"]

@@ -11,6 +11,9 @@ for the HORIBA Raman, and print3d_translator (p3dt) for OrcaSlicer, it lives out
 the instrument PC, one request at a time, with no SLURM and no router. Design and state: [planning.md](planning.md);
 the evidence behind every fact about the instrument: [docs/discovery](docs/discovery/README.md).
 
+On a shared facility PC, users work from their own computers: a session started at the PC and the phnt client in
+their chat app ([USER_GUIDE.md](USER_GUIDE.md)); the admin sets who may run what ([ADMIN_GUIDE.md](ADMIN_GUIDE.md)).
+
 **Scope.** Imaging (BSD, SED), focus, stage moves, NavCam; montages, series, particles, calibration; EDS spectra at
 spots or on grids with element identification. Out of scope: EDS quantification and EDS maps (Thermo licenses this XL
 does not have), anything that changes the instrument's calibration, alignment, power, users or licenses.
@@ -208,6 +211,8 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.14 | 2c | User mode, step 3: the phnt client (`phnt-client.mcpb` for Claude desktop, `phnt-client.js` for other chat apps, the Python client): the certificate checked before the code is sent, the token kept, the PC's tools listed before pairing (USER_GUIDE.md) |
+| 2026.12.03.13 | 2c | `live\`: the only folder of the facility folder users may change (session, lock, panel files, survey, learned data); the rest read-only; `phnt admin init` moves files there and sets the permissions (ADMIN_GUIDE.md §1) |
 | 2026.12.03.12 | 2c | User mode, step 2: `phnt session` (window or console): one line for the chat (address, one-time code, certificate fingerprint), a token, MCP at `https://<pc>:8773/mcp` with the user's tools; the session's end leaves a running measurement running (ADMIN_GUIDE.md §6) |
 | 2026.12.03.11 | 2c | User mode, step 1: the facility folder, admin/user modes, the policy and its admin page (`phnt admin`), refusals in the policy's words, the usage log (ADMIN_GUIDE.md) |
 | 2026.12.03.10 | 5 | The Phenom's autofocus checked before and after (a worse result undone); the WD put back before the field |

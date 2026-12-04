@@ -206,7 +206,9 @@ def test_the_admins_end_and_a_request_that_outlives_the_session(sess):
     store.write_json(sessions.end_path(), {"by": "WIN\\admin", "time": time.time(), "stop_request": False,
                                            "pid": os.getpid()})
     assert sess.tick() == "ended by the admin WIN\\admin"
-    assert not sessions.end_path().exists() and not sessions.session_path().exists()
+    d = store.read_json(sessions.session_path())                   # kept (nothing is deleted), saying how it ended
+    assert d["ended"] == "ended by the admin WIN\\admin" and sessions.current() is None
+    assert sessions.session_path().parent.name == "live" and sessions.end_path().parent == config.facility_dir()
     st, _, b = post(sess, {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}, tok)
     assert st == 401 and "ended by the admin" in b["error"]["message"]          # the reason, not a timeout
     runner.Run(f).run()                                                          # it ran on
@@ -256,3 +258,43 @@ def test_console_session_prints_the_line(fac, monkeypatch, capsys):
     assert sessions.run_console(port=0, network_host="127.0.0.1") == 0
     out = capsys.readouterr().out
     assert "Type this line in the chat" in out and "session ended: ended at the Phenom" in out
+
+
+def test_a_session_writes_only_live_session_json_and_keeps_the_previous_one(fac):
+    before = {p for p in fac.rglob("*") if p.is_file()}
+    s = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    s.end("ended at the Phenom")
+    after = {p for p in fac.rglob("*") if p.is_file()}
+    assert {p.relative_to(fac).as_posix() for p in after - before} <= {"live/session.json",
+                                                                      f"usage/{facility.norm(s.user)}.jsonl",
+                                                                      f"usage/{s.user}.jsonl"}
+    s2 = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    assert store.read_json(sessions.session_path())["previous"]["ended"] == "ended at the Phenom"
+    assert sessions.ended_info(s.started)["how"] == "ended at the Phenom" and sessions.ended_info(s2.started) is None
+    s2.end("test")
+
+
+def test_live_holds_what_changes_and_the_permissions_plan(tmp_path, monkeypatch):
+    f = tmp_path / "fac"
+    monkeypatch.setenv("PHNT_FACILITY", str(f))
+    (f / "panel" / "tls").mkdir(parents=True)
+    (f / "panel" / "tls" / "cert.pem").write_text("x")
+    (f / "panel" / "status.json").write_text("{}")
+    (f / "sem_focus.json").write_text("{}")
+    (f / "session_last.json").write_text("{}")
+    store.write_json(f / "facility.json", {})
+    moved = facility.migrate_live()
+    assert (f / "tls" / "cert.pem").exists() and (f / "live" / "panel" / "status.json").exists()
+    assert (f / "live" / "sem_focus.json").exists() and not (f / "session_last.json").exists()
+    assert set(moved) == {"tls", "panel", "sem_focus.json"}
+    assert runner.lock_path().parent.name == "live" and netpanel.tls_dir() == f / "tls"
+    from phenom_translator import survey
+    assert survey.active_path().parent.name == "live"
+    plan = [" ".join(c) for c in facility.acl_plan(f)]
+    assert plan[0].endswith("*S-1-5-32-545:(OI)(CI)RX")                    # users read the rest
+    assert plan[2] == f"icacls {f / 'live'} /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F " \
+                      "*S-1-5-32-545:(OI)(CI)M"
+    assert plan[-1].startswith(f"icacls {f / 'facility.json'}") and plan[-1].endswith("*S-1-5-32-545:R")
+    ran = []
+    out = facility.apply_acls(f, run=lambda c: ran.append(c) or 0)
+    assert ran and all(o["exit"] == 0 for o in out)

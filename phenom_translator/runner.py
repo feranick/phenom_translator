@@ -117,8 +117,13 @@ def lock_holder() -> dict | None:
     return d
 
 
+_HELD = {}
+
+
 def take_lock(request: str) -> dict | None:
-    """None when taken; else the holder."""
+    """None when taken; else the holder. The lock stays open in this process until release_lock: on Windows nobody
+    can delete or replace an open file, so another account's process cannot remove it to take the Phenom (live\\ is
+    a folder every account may change)."""
     p = lock_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     for _ in range(2):
@@ -133,11 +138,18 @@ def take_lock(request: str) -> dict | None:
             from . import facility
             json.dump({"request": request, "pid": os.getpid(), "since": time.strftime("%Y-%m-%d %H:%M:%S"),
                        "user": facility.current_user()}, fh)
+        try:
+            _HELD[request] = open(p, "rb")      # noqa: SIM115 - held until release_lock
+        except OSError:
+            pass
         return None
     return lock_holder() or {"request": "?", "pid": None}
 
 
 def release_lock(request: str):
+    fh = _HELD.pop(request, None)
+    if fh is not None:
+        fh.close()
     d = store.read_json(lock_path())
     if d.get("request") == request:
         try:
@@ -2578,13 +2590,12 @@ class Run:
         ses = self.req.get("session")
         if not ses or not config.facility_active():
             return None
-        cur = store.read_json(config.facility_dir() / "session.json")
-        if cur and abs(float(cur.get("started_at") or 0) - float(ses.get("started_at") or 0)) < 1e-3:
+        from . import sessions
+        e = sessions.ended_info(ses.get("started_at"))
+        if e is None:
             return None
-        last = store.read_json(config.facility_dir() / "session_last.json")
-        same = last and abs(float(last.get("started_at") or 0) - float(ses.get("started_at") or 0)) < 1e-3
-        how = last.get("how") if same else "the session ended"
-        when = time.strftime("%H:%M", time.localtime(float(last["ended_at"]))) if same and last.get("ended_at") else "?"
+        how = e.get("how") or "the session ended"
+        when = time.strftime("%H:%M", time.localtime(float(e["ended_at"]))) if e.get("ended_at") else "?"
         return {"how": how, "when": when,
                 "note": f"the session this request started in ended at {when} ({how}); this request ran on to its end"}
 

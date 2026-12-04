@@ -1,0 +1,236 @@
+[
+ {
+  "name": "cancel",
+  "description": "STOP a request of this account (the newest when none is given).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "confirm",
+  "description": "The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer for them.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request": {
+     "type": "string"
+    },
+    "answer": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "answer"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "end_survey",
+  "description": "End this account's active survey: what was found at its start is put back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "get_image",
+  "description": "A study's image (its preview PNG) of this account's request, with where it lies on the stage: to go to a point on it, a move study with image \"<request>/<name>\" and at [fx, fy] (fractions of its width and height).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "name"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "holder_map",
+  "description": "The holder's sockets as a person recorded them (codes, centres, stub sizes).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "instrument",
+  "description": "The instrument now, read only: mode, door, holder, stage, kV, spot, WD, field, SED, vacuum, health; with a summary (can_image) and warnings.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "jobs",
+  "description": "This account's latest requests, and whether the instrument is busy.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "pair",
+  "description": "Pair this chat with the session: the code from the line the session window shows (the client checks the certificate against the line's fingerprint before it sends this).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "code": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "code"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "panel_access",
+  "description": "Only when the person asks to open the operator panel in their own browser: a one-time link (5 minutes, one use) and the certificate's fingerprint. Give both to the person; never open the link yourself.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "run_studies",
+  "description": "Validate and start {name: study} (with survey: inside the active survey of this account). Returns at once with the request; follow it with study_status. The runner asks the operator first (awaiting_confirmation).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "studies": {
+     "type": "object"
+    },
+    "survey": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "start_survey",
+  "description": "Ask the operator once for a whole survey (study_status on the request it returns, confirm with the person's own answer).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "survey": {
+     "type": "object"
+    }
+   },
+   "required": [
+    "survey"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "study_format",
+  "description": "The study template for this account: its kinds, blocks, units, ranges and caps; status.facility says whom phnt acts for.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "study_status",
+  "description": "A request's state and results (this account's own; the newest when none is given). wait_s (up to 40): wait until it is final or asks a question.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request": {
+     "type": "string"
+    },
+    "wait_s": {
+     "type": "number"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "survey_format",
+  "description": "The survey format (the stubs in a holder, approved once), the workflow and an example.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "survey_status",
+  "description": "The active survey: per stub the studies done, the time used and left.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "validate_studies",
+  "description": "Check {name: study} against this account's caps without running: each error says the fix.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "studies": {
+     "type": "object"
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "validate_survey",
+  "description": "Check a survey and its time estimate per stub.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "survey": {
+     "type": "object"
+    }
+   },
+   "required": [
+    "survey"
+   ],
+   "additionalProperties": false
+  }
+ }
+]

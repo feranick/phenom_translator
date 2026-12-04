@@ -55,6 +55,14 @@ def home() -> Path:
     return _path("PHNT_HOME", Path.home() / "phnt")
 
 
+def live_dir() -> Path:
+    """What changes while the Phenom runs: on a facility PC <facility>\\live, the one folder every account may change
+    (the session, the lock, the panel's files, the survey, the learned focus and calibration); elsewhere home()."""
+    if facility_active():
+        return facility_dir() / "live"
+    return home()
+
+
 def out_dir() -> Path:
     return _path("PHNT_OUT", Path.home() / "phnt_runs")
 
