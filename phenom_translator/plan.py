@@ -109,10 +109,13 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
             parts["images"] = (2 * c.get("repeats", 5) + 1) * image_s(acq, prof)
         elif t == "eds_energy":
             parts["spectra"] = spectrum_s(eds or {"live_s": 10, "repeats": 3}, prof)
+        elif t == "navcam_offset":
+            parts["fit"] = 0.1                    # a fit of picked points: nothing moves or is imaged (M9, 2026-12-04)
         else:
             parts["images"] = 3 * image_s(acq, prof)
             parts["moves"] = 2 * move_s(200.0, prof)
-        parts["focus"] = focus_s(focus, acq, prof)
+        if t != "navcam_offset":
+            parts["focus"] = focus_s(focus, acq, prof)
     elif kind == "particles":
         parts["focus"] = focus_s(focus, acq, prof)
         parts["images"] = image_s(acq, prof)

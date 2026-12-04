@@ -310,6 +310,29 @@ def test_a_rejected_autofocus_is_followed_by_the_wd_sweep():
     assert any("phnt's WD sweep then focused" in w for w in res["warnings"])
 
 
+def test_a_black_focus_check_gets_the_automatic_contrast_first(monkeypatch):
+    # M11 at the XL (2026-12-04): the check images black (contrast set for bright crystals, then on carbon): sharpness
+    # 0 before and after, the autofocus not judged. Now the automatic contrast first, then the check again.
+    wd0 = fake.state()["wd_m"]
+    fake.set_state(autofocus_false_end_m=3.3e-3, sample_wd_m=wd0 + 0.1e-3)
+    real, calls = runner.Run._focus_check, {"cb": 0}
+    flat = {"sharpness": 0.0, "snr": 0.0, "contrast": 0.0, "coverage": 0.0}
+
+    def check(self, det="All"):
+        return flat if calls["cb"] == 0 else real(self, det)
+    monkeypatch.setattr(runner.Run, "_focus_check", check)
+    monkeypatch.setattr(fake.FakeAdapter, "auto_contrast",
+                        lambda self: calls.__setitem__("cb", calls["cb"] + 1) or {"contrast": 2.0, "brightness": 0.5})
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
+    fo = res["studies"]["fo"]
+    assert calls["cb"] >= 1 and fo["check_auto_contrast"] == {"contrast": 2.0, "brightness": 0.5}
+    assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["fallback"]["mode"] == "curve", fo
+    # flat even after it: said, not judged
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All": flat)
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
+    assert "could not be checked" in res["studies"]["fo"]["warning"]
+
+
 def test_a_good_autofocus_stands():
     res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
     fo = res["studies"]["fo"]
@@ -353,3 +376,23 @@ def test_a_point_on_the_navcam_overview_after_its_calibration():
     assert mv["from_image"]["stage_mm"] == pytest.approx([5.0, -3.0], abs=1e-3)
     assert mv["target_um"] == pytest.approx([(5.0 - home["x_m"] * 1e3) * 1e3, (-3.0 - home["y_m"] * 1e3) * 1e3],
                                             abs=1.0)
+
+
+def test_a_move_beyond_the_limit_is_refused_before_the_question_and_a_failed_move_stops(monkeypatch):
+    # M9 at the XL (2026-12-04): a move to a point of the overview 30.8 mm away was asked about, then refused by the
+    # move itself, and the image after it was taken where the stage still was
+    res, f = _done({"a": {"kind": "image", "acquire": {"size_px": [64, 64], "frames": 1, "hfw_um": 100}}})
+    st = fake.state()["stage"]
+    fake.set_state(stage={**st, "x_m": st["x_m"] + 0.012})               # 12 mm away from that image
+    res2, g = _done({"go": {"kind": "move", "move": {"image": f"{f.name}/a", "at": [0.5, 0.5]}},
+                     "im": {"kind": "image", "acquire": {"size_px": [64, 64], "frames": 1}}})
+    s2 = store.read_json(g / "state.json")
+    assert s2["state"] == "refused" and "beyond the profile's limits.max_move_mm" in str(res2), (s2, res2)
+    assert not res2.get("studies")
+    # a move that fails at run time: the studies after it are not run
+    monkeypatch.setattr(runner.Run, "run_move", lambda self, n, s: {"ok": False, "kind": "move", "error": "boom"})
+    res3, h = _done({"1_go": {"kind": "move", "move": {"x_um": 10, "y_um": 0}},
+                     "2_im": {"kind": "image", "acquire": {"size_px": [64, 64], "frames": 1}}})
+    assert store.read_json(h / "state.json")["state"] == "stopped"
+    assert res3["studies"]["2_im"]["not_done"] and "the move 1_go failed" in res3["stopped"]
+    fake.set_state(stage=st)

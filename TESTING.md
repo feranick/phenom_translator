@@ -74,8 +74,9 @@ NavCam mapping after M9.
 *2026-12-04 at the XL (2026.12.04.2):* boxes readable on the PC and the Mac (`--ssh`), the same on both; the first
 request, sent while the Phenom went from the NavCam to the SEM, failed on GetSEMHFWRange (fixed in .3: it waits);
 the second (09:22): Holder `WIN\ferralis, since 09:22`, the question with No / Yes, then done, 2 of 2, the latest
-image (`wide.png`) shown, Holder back to nobody. The question's time stayed at "(0 s)" (fixed in .4). Pass so far;
-STOP (step 3) and the browser panel to do.
+image (`wide.png`) shown, Holder back to nobody. The question's time stayed at "(0 s)" (fixed in .4). STOP (09:28,
+four 2048 px images): stopped from the PC panel ("STOP (panel)"), `phnt jobs` stopped, the lock freed, the panel
+running seen. **Pass** (the browser panel not tried).
 
 **H0b The panel on the Mac.** As INSTALL.md, "The operator panel on another computer": `phnt panel --ssh
 <user>@<pc>` on the Mac. Pass: the window shows the same as the panel on the PC, within a second or two; in H6, the
@@ -262,6 +263,13 @@ near the overview's field (~100 mm); then a `move` with `image` the overview and
 corner, a particle cluster seen in the overview) lands under the SEM within ~0.5 mm of it (a 1 mm image there shows
 it). Again after unloading and loading the holder: the same calibration still lands within that.
 
+*2026-12-04 at the XL (2026.12.04.2):* the Phenom's overview (`run_20261204_093152_7dc4dd/1_overview`: stubs in h,
+the grid chip, and j, crystals on carbon); `navcam_offset` from the holes of sockets 1, 6, 31, 36 and i found on it:
+residual 0.049 mm, scale 100.09 mm, rotation -0.04°. A move to the grid chip's corner (30.8 mm) was refused at the
+move by `limits.max_move_mm` 10 mm, after the question (now refused before it, .5) and the image after it ran at the
+old spot (now the request stops, .5). Within 10 mm: stub j's rim picked at (0.591, 0.500) -> stage (9.408, -0.125)
+mm; the 850 µm image there shows the rim through its centre (within ~0.05 mm). **Pass** (the reload part not tried).
+
 **M10 Long runs** (2026.12.04.1). (a) A survey of an hour or more with the Phenom's standby timer short (Settings):
 the instrument never goes to Standby during it. (b) Open the door's interlock or let a health flag go false during
 a survey (or simulate: the vacuum vented in the UI between two requests' studies): the request stops between
@@ -273,6 +281,10 @@ studies with `health` in its results. (c) STOP a survey after two stubs, `end_su
 **M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
 paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the
 image after it sharp. With `"fallback": "none"` the request goes on at the WD as it was, with the warning.
+*2026-12-04 at the XL (2026.12.04.2):* on stub j the Phenom's autofocus was good (WD 17 -> 6.80 mm, sharpness
+0.38 -> 2.9): not rejected. On bare carbon at 10 µm, from WD 6.80: the check images were black (the contrast set
+for the crystals), sharpness 0 before and after, so nothing could be judged (fixed in .5: the automatic contrast
+first). Not yet seen: a rejection at the XL. To try again with .5.
 
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the

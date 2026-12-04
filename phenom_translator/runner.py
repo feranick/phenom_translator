@@ -1414,6 +1414,16 @@ class Run:
             det = (s.get("setup") or {}).get("detector", "All")
             wd0 = self.a.wd()["wd_m"]
             before = self._focus_check(det)
+            check_cb = None
+            if before is not None and before.get("contrast", 1.0) < self.FLAT_CONTRAST:
+                # M11 at the XL (2026-12-04): on carbon, with the contrast set for bright crystals, the check images
+                # were black (sharpness 0 before and after): the autofocus could not be judged, nor fall back
+                try:
+                    self.changed.add("cb")
+                    check_cb = {k: round(v, 4) for k, v in (self.a.auto_contrast() or {}).items()}
+                    before = self._focus_check(det)
+                except Exception as e:  # noqa: BLE001 - judged as it is
+                    self.log(f"auto contrast for the focus check: {type(e).__name__}: {e}")
             self.a.keep_awake()
             self._focusing = True
             try:
@@ -1424,7 +1434,7 @@ class Run:
             finally:
                 self._focusing = False
             self.check()
-            out = {"mode": mode}
+            out = {"mode": mode, **({"check_auto_contrast": check_cb} if check_cb else {})}
             # the Phenom's result checked against the WD it started from (2026-12-03: from 11.97 mm on a sample it
             # stopped at 3.3 mm, its usual false end, and the images were blurred)
             after = self._focus_check(det)
@@ -1448,6 +1458,9 @@ class Run:
                         msg += "; focus.mode curve or a smaller field"
                     self.results.setdefault("warnings", []).append(msg)
                     self.log(msg)
+                elif before.get("contrast", 1.0) < self.FLAT_CONTRAST:
+                    out["warning"] = ("the autofocus could not be checked: the check images were flat (no signal) even "
+                                      "after the automatic contrast; the focus is the Phenom's, unjudged")
                 elif after.get("sharpness", 0) < self.ARRIVAL_MIN[1] or after.get("snr", 0) < self.ARRIVAL_MIN[0]:
                     out["warning"] = (f"after the autofocus the image is still blurred or noisy (sharpness "
                                       f"{after.get('sharpness')}, snr {after.get('snr')})")
@@ -2657,6 +2670,14 @@ class Run:
                     problems.append("the stage is not homed")
             except Exception:  # noqa: BLE001
                 pass
+        lim = float(self.prof["limits"]["max_move_mm"])
+        for n, st_ in self.studies.items():
+            far = max((math.hypot(*p) for p in self._offsets(st_)), default=0.0)
+            if far > lim * 1000.0:
+                # M9 at the XL (2026-12-04): a move to a point of the NavCam overview 30.8 mm away was asked about,
+                # then refused by run_move: refused before the question instead
+                problems.append(f"{n}: the stage would go {far / 1000:.2f} mm from where it is, beyond the profile's "
+                                f"limits.max_move_mm ({lim:g} mm): a point nearer, or a person raises the limit")
         if any(_uses_eds(s) for s in self.studies.values()):
             # before the question, not after (L7 at the XL, 2026-12-02: asked, then refused on the Yes)
             try:
@@ -2806,6 +2827,14 @@ class Run:
                     self.log(f"{name}: {r['error']}")
                 r.setdefault("seconds", round(time.time() - t0, 2))
                 self.results["studies"][name] = r
+                if s["kind"] == "move" and not r.get("ok"):
+                    # M9 at the XL (2026-12-04): the move failed and the next study imaged where the stage was
+                    later = names[i:]
+                    for x in later:
+                        self.results["studies"][x] = {"ok": False, "kind": self.studies[x]["kind"], "not_done": True,
+                                                      "error": f"not run: the move {name} before it failed"}
+                    raise Stop(f"the move {name} failed ({r.get('error')}): the studies after it ("
+                               f"{', '.join(later) or 'none'}) were not run, they would have been in the wrong place")
                 self.allowed_modes = ()
                 try:                                 # kept if the runner is ended (a log-off): interrupted()
                     store.write_json(self.folder / "partial_results.json", {"studies": self.results["studies"]})
