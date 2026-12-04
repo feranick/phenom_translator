@@ -108,6 +108,20 @@ def _ago(seconds: float) -> str:
     return f"{s} s" if s < 90 else f"{s // 60} min" if s < 5400 else f"{s // 3600} h {s % 3600 // 60} min"
 
 
+def elapsed(st: dict) -> float | None:
+    """Seconds since the request started, counted on while it runs or waits for an answer (the runner writes its
+    state only when something changes: at the XL, 2026-12-04, the question showed 0 s for a minute)."""
+    el = st.get("elapsed_s")
+    if el is None:
+        return None
+    if st.get("state") not in runner.FINAL and st.get("updated"):
+        try:
+            el += max(0.0, time.time() - time.mktime(time.strptime(st["updated"], "%Y-%m-%d %H:%M:%S")))
+        except (ValueError, OverflowError):
+            pass
+    return el
+
+
 _EST: dict = {}
 
 
@@ -175,7 +189,7 @@ def groups(s: dict, ctx: dict | None = None, when: str = "") -> list:
         held.append(("State", str(st.get("state")), rv["level"]))
         held.append(("Study", f"{st.get('index')}/{st.get('of')} {st['study']}" if st.get("study") else "–", NONE))
         est = _estimate_s(st.get("folder"))
-        el = st.get("elapsed_s")
+        el = elapsed(st)
         held.append(("Running / estimate", (_ago(el) if el is not None else "–")
                      + (f" / ~{_ago(max(est, 1))}" if est is not None else ""), NONE))
         done = st.get("studies_ok")
@@ -261,8 +275,9 @@ def request_view(st: dict | None) -> dict:
     line = f"{st['request']}: {state}"
     if state == "running" and st.get("study"):
         line += f", study {st.get('index')}/{st.get('of')} {st['study']}"
-    if st.get("elapsed_s") is not None:
-        line += f" ({st['elapsed_s']:.0f} s)"
+    el = elapsed(st)
+    if el is not None:
+        line += f" ({_ago(el)})"
     if state in runner.FINAL and st.get("message"):
         line += f": {st['message']}"
     level = (OK if state == "done" else BAD if state in ("failed",) else WARN if state in runner.FINAL else

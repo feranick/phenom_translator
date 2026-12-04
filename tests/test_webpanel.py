@@ -204,3 +204,11 @@ def test_the_panel_in_boxes_with_the_latest_image():
     v = webpanel.without_known_picture({"latest": dict(lt)}, f"/view?k=x&have={lt['key']}")
     assert "png" not in v["latest"] and v["latest"]["key"] == lt["key"]
     assert "png" in webpanel.without_known_picture({"latest": dict(lt)}, "/view?k=x&have=")["latest"]
+
+
+def test_the_time_counts_on_while_the_request_waits_for_its_answer():
+    # H0c at the XL (2026-12-04): the question showed "(0 s)" for a minute (the runner writes only on changes)
+    then = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 40))
+    st = {"request": "run_x", "state": "awaiting_confirmation", "elapsed_s": 0.5, "updated": then}
+    assert 39 <= panel.elapsed(st) <= 45 and "(4" in panel.request_view(st)["line"]
+    assert panel.elapsed({**st, "state": "done"}) == 0.5

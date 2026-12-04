@@ -71,6 +71,11 @@ the account, the study and the time against the estimate, the Request box asks w
 and STOP stops it; the latest image appears when the request saves one (over SSH within a few seconds, and not
 sent again each second: the window stays responsive); Last checks shows the EDS calibration after an L1 and the
 NavCam mapping after M9.
+*2026-12-04 at the XL (2026.12.04.2):* boxes readable on the PC and the Mac (`--ssh`), the same on both; the first
+request, sent while the Phenom went from the NavCam to the SEM, failed on GetSEMHFWRange (fixed in .3: it waits);
+the second (09:22): Holder `WIN\ferralis, since 09:22`, the question with No / Yes, then done, 2 of 2, the latest
+image (`wide.png`) shown, Holder back to nobody. The question's time stayed at "(0 s)" (fixed in .4). Pass so far;
+STOP (step 3) and the browser panel to do.
 
 **H0b The panel on the Mac.** As INSTALL.md, "The operator panel on another computer": `phnt panel --ssh
 <user>@<pc>` on the Mac. Pass: the window shows the same as the panel on the PC, within a second or two; in H6, the

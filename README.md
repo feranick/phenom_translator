@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.4 | 2a | The panel's running time counts on while a request waits for its Yes; H0c steps 1-2 pass at the XL |
 | 2026.12.04.3 | 2a | A request waits for the Phenom to finish changing mode (it failed on GetSEMHFWRange); panel: the estimate and studies done |
 | 2026.12.04.2 | 2a | The operator panel in boxes as ls6t's status window (Phenom, held by, beam, stage, last checks, window), the buttons kept, the latest image |
 | 2026.12.04.1 | 2c, 5 | A run cut short marked `interrupted`; the session checks it reaches the Phenom; autofocus falls back to the WD sweep; surveys: stub size, health between studies, resume, report; a point on the NavCam overview (`navcam_offset`) |
