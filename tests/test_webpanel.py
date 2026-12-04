@@ -156,3 +156,51 @@ def test_a_post_without_the_page_header_or_from_another_site_is_refused(web):
             assert code == want, (headers, code)
         r = urllib.request.urlopen(f"{base}/?k={httpd.key}", timeout=5)
         assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+
+def test_the_panel_in_boxes_with_the_latest_image():
+    # 2026.12.04.2: the panel in boxes as ls6t's status window, the latest image of the latest request below
+    import base64
+    import io
+    import numpy as np
+    from phenom_translator import panel, render
+    a = (np.arange(64 * 48) % 251).astype(np.uint8).reshape(48, 64)
+    assert (render.read_png(render.png_bytes(a)) == a).all()
+    rgb = np.stack([a, a[::-1], a.T[:48, :48].repeat(2, axis=1)[:, :64]], axis=-1)
+    assert (render.read_png(render.png_bytes(rgb)) == rgb).all()
+    assert render.thumbnail(np.zeros((1024, 1024))).shape == (256, 256)
+    s = panel.merge(fake.FakeAdapter().status(), None)
+    g = {x["title"]: {n: (t, lv) for n, t, lv in x["rows"]} for x in panel.groups(s, panel.context(), "read now")}
+    assert list(g) == ["Phenom", "Instrument held by", "Beam and detectors", "Stage", "Last checks"]
+    assert g["Phenom"]["Instrument"][0] == "Operational / LiveSem" and g["Phenom"]["Read"][0] == "read now"
+    assert g["Instrument held by"]["Holder"] == ("nobody: the instrument is free", "ok")
+    assert g["Stage"]["Under"][0] == "SEM" and g["Last checks"]["Health"] == ("all OK", "ok")
+    assert "navcam_offset" in g["Last checks"]["NavCam overview"][0]
+    # a request done: its image is the latest, sent over the feed once
+    from phenom_translator import api
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {"a": {"kind": "image", "acquire": {
+        "size_px": [128, 128], "frames": 1}}}})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    import os
+    os.environ["PHNT_CONFIRM"] = "never"
+    try:
+        runner.Run(f).run()
+    finally:
+        os.environ.pop("PHNT_CONFIRM", None)
+    lt = panel.latest_image(panel.current_request())
+    assert lt["label"].startswith(f"{f.name}/a.png") and render.read_png(base64.b64decode(lt["png"])).shape[:2] == (128, 128)
+    r_fd, w_fd = os.pipe()
+    out = io.StringIO()
+    with os.fdopen(r_fd, encoding="utf-8") as inp:
+        t = threading.Thread(target=panel.feed, kwargs={"every_s": 0.05, "out": out, "inp": inp})
+        t.start()
+        time.sleep(0.6)
+        os.close(w_fd)                                                  # the SSH connection ends
+        t.join(10)
+    lines = [json.loads(x) for x in out.getvalue().splitlines() if x.startswith("{")]
+    assert len(lines) >= 3 and lines[0]["latest"]["png"] and all("png" not in x["latest"] for x in lines[1:])
+    assert [x["title"] for x in lines[0]["groups"]][0] == "Phenom"
+    v = webpanel.without_known_picture({"latest": dict(lt)}, f"/view?k=x&have={lt['key']}")
+    assert "png" not in v["latest"] and v["latest"]["key"] == lt["key"]
+    assert "png" in webpanel.without_known_picture({"latest": dict(lt)}, "/view?k=x&have=")["latest"]

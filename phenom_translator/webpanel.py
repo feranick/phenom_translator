@@ -28,31 +28,39 @@ PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>phnt: Phenom XL</title>
 <style>
-:root { --ok:#1b7f3b; --warn:#a86400; --bad:#b3261e; --none:#555; --bg:#fff; --fg:#1d1d1f; --line:#ddd; }
-@media (prefers-color-scheme: dark) { :root { --ok:#5cc97a; --warn:#e0a040; --bad:#ff6b5e; --none:#aaa; --bg:#1c1c1e;
-  --fg:#f2f2f2; --line:#3a3a3c; } }
-body { font: 15px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg);
-  max-width: 560px; margin: 1.2em auto; padding: 0 1em; }
-h1 { font-size: 1.15em; margin: 0 0 .4em; display: flex; justify-content: space-between; align-items: baseline; }
-h1 small { font-weight: normal; color: var(--none); font-size: .8em; }
-h2 { font-size: 1.05em; margin: 1.2em 0 .3em; border-top: 1px solid var(--line); padding-top: .8em; }
+:root { --ok:#1b7f3b; --warn:#a86400; --bad:#b3261e; --none:#555; --bg:#f4f4f4; --box:#fff; --fg:#1d1d1f;
+  --line:#ccc; }
+@media (prefers-color-scheme: dark) { :root { --ok:#5cc97a; --warn:#e0a040; --bad:#ff6b5e; --none:#aaa;
+  --bg:#1c1c1e; --box:#2a2a2c; --fg:#f2f2f2; --line:#48484a; } }
+body { font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg);
+  max-width: 1120px; margin: .8em auto; padding: 0 1em; }
+h1 { font-size: 1.1em; margin: 0 0 .5em; display: flex; justify-content: space-between; align-items: baseline; }
+h1 small { font-weight: normal; color: var(--none); font-size: .85em; }
+.boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .7em; }
+fieldset { border: 1px solid var(--line); border-radius: 6px; background: var(--box); margin: 0;
+  padding: .3em .8em .6em; min-width: 0; }
+legend { color: var(--none); padding: 0 .3em; }
 table { border-collapse: collapse; width: 100%; }
-td { padding: .15em 0; vertical-align: top; } td:first-child { width: 8.5em; color: var(--none); }
+td { padding: .12em 0; vertical-align: top; overflow-wrap: anywhere; }
+td:first-child { width: 9.5em; color: var(--none); padding-right: .6em; overflow-wrap: normal; }
+td:last-child { font-weight: 600; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .none { color: var(--fg); }
-#warnings { color: var(--warn); margin: .5em 0 0; padding-left: 1.2em; } #when { color: var(--none); font-size: .85em; }
-#question { color: #0b63c4; margin: .4em 0; }
-.buttons { display: flex; gap: .6em; margin-top: .8em; align-items: center; }
+#warnings { color: var(--bad); margin: .7em 0 0; padding-left: 1.2em; } #when { color: var(--none); }
+.wide { margin-top: .7em; }
+#req { font-weight: 600; } #question { color: #0b63c4; margin: .3em 0; }
+.buttons { display: flex; gap: .6em; margin-top: .6em; align-items: center; }
 button { font: inherit; padding: .5em 1em; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
 button:disabled { opacity: .35; cursor: default; }
 #no { background: #e8e8e8; color: #222; } #yes { background: #d8f0dc; color: #1b5e20; margin-left: 2.5em; }
-#stop { margin-left: auto; background: #b3261e; color: #fff; font-weight: bold; padding: .55em 1.6em; border: 0; }
+#stop { margin-left: auto; background: #b3261e; color: #fff; font-weight: bold; padding: .55em 1.8em; border: 0; }
+#latest-label { color: var(--none); font-size: .9em; } #latest img { display: block; margin: .4em auto 0;
+  max-width: 100%; image-rendering: auto; }
 #gone { display: none; color: var(--bad); margin-top: .6em; }
 </style></head><body>
-<h1>The SEM now <small id="where"></small></h1>
-<table id="rows"></table>
+<h1>phnt: Phenom XL <small id="where"></small></h1>
+<div class="boxes" id="boxes"></div>
 <ul id="warnings"></ul>
-<div id="when"></div>
-<h2>Request</h2>
+<fieldset class="wide"><legend>Request</legend>
 <div id="req">No request</div>
 <div id="question"></div>
 <div class="buttons">
@@ -60,10 +68,14 @@ button:disabled { opacity: .35; cursor: default; }
   <button id="yes" disabled tabindex="-1">Yes, go ahead</button>
   <button id="stop" disabled>STOP</button>
 </div>
+</fieldset>
+<fieldset class="wide" id="latest"><legend>Latest image</legend>
+<div id="latest-label">none yet</div><img id="latest-img" alt="" hidden>
+</fieldset>
 <div id="gone">phnt's panel server is not answering (closed?): restart it with phnt panel --web.</div>
 <script>
 const KEY = "__KEY__";
-let request = null;
+let request = null, haveImg = "";
 const $ = id => document.getElementById(id);
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c])); }
 async function post(path, body) {
@@ -85,15 +97,22 @@ function yesButton() {
   if (canAnswer && wait > 0) setTimeout(yesButton, Math.min(wait, 250));
 }
 $("stop").onclick = () => post("/stop", {request});
+function box(title, rows) {
+  return `<fieldset><legend>${esc(title)}</legend><table>` + rows.map(([n, t, l]) =>
+    `<tr><td>${esc(n)}</td><td class="${esc(l)}">${esc(t)}</td></tr>`).join("") + "</table></fieldset>";
+}
 async function refresh() {
   let v;
-  try { const r = await fetch("/view?k=" + KEY, {cache: "no-store"}); if (!r.ok) throw 0; v = await r.json(); }
+  try { const r = await fetch("/view?k=" + KEY + "&have=" + encodeURIComponent(haveImg), {cache: "no-store"});
+        if (!r.ok) throw 0; v = await r.json(); }
   catch (e) { $("gone").style.display = "block"; return; }
   $("gone").style.display = "none";
-  $("where").textContent = v.where || "";
-  $("rows").innerHTML = v.rows.map(([n, t, l]) => `<tr><td>${esc(n)}</td><td class="${esc(l)}">${esc(t)}</td></tr>`).join("");
+  $("where").textContent = (v.where || "") + (v.version ? " · phnt " + v.version : "") +
+    (v.mode && v.mode !== "phenom" ? " · " + v.mode : "");
+  const gs = v.groups || [{title: "The SEM now", rows: v.rows}];      // a PC before 2026.12.04.2
+  $("boxes").innerHTML = gs.map(g => box(g.title, g.rows)).join("") +
+    `<fieldset><legend>Window</legend><div id="when">${esc(v.when || "")}</div></fieldset>`;
   $("warnings").innerHTML = (v.warnings || []).map(w => `<li>${esc(w)}</li>`).join("");
-  $("when").textContent = v.when || "";
   const q = v.request; request = q.request;
   $("req").textContent = q.line; $("req").className = q.level;
   $("question").textContent = q.question || "";
@@ -103,10 +122,24 @@ async function refresh() {
   $("no").disabled = !q.can_answer;
   yesButton();
   $("stop").disabled = !q.can_stop;
+  const lt = v.latest || {};
+  $("latest-label").textContent = lt.label || "none yet";
+  if (lt.png) { $("latest-img").src = "data:image/png;base64," + lt.png; $("latest-img").hidden = false; }
+  if (!lt.key) $("latest-img").hidden = true;
+  haveImg = lt.png || lt.key === haveImg ? (lt.key || "") : "";
 }
 refresh(); setInterval(refresh, 1000);
 </script></body></html>
 """
+
+
+def without_known_picture(v: dict, path: str) -> dict:
+    """The view without the latest image's pixels when the page says it has that image already (?have=<key>)."""
+    have = (parse_qs(urlparse(path).query).get("have") or [""])[0]
+    lt = v.get("latest")
+    if lt and have and lt.get("key") == have:
+        v["latest"] = {k: x for k, x in lt.items() if k != "png"}
+    return v
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -135,7 +168,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/view":
             v = dict(self.server.src.view())
             v["where"] = f"via {self.server.src.where}" if self.server.src.where != "this PC" else "this PC"
-            return self._json(200, v)
+            return self._json(200, without_known_picture(v, self.path))
         self._send(404, b"not found", "text/plain")
 
     def do_POST(self):

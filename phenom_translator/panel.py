@@ -1,10 +1,17 @@
 """panel.py — the operator panel on the instrument PC (`phnt panel`; Start > phnt > phnt panel): a tkinter window.
 
-  - the SEM now: modes, door, vacuum and pressure, SED, kV and spot, WD and field width, stage, EDS detector,
-    exclusive access, whether it can image, the warnings; read on its own connection (quick reads every second, a
-    full status every 15 s: the same reads as `phnt report --watch`, read only);
-  - the request that runs (from the runner's status file): its state, study and time;
-  - STOP (for the running request: the runner stops within about a second), and Yes / No when the runner asks.
+In boxes, as ls6t's status window (2026.12.04.2, Nicola: easier to find a reading by where it sits):
+  - Phenom: the instrument and operational modes, whether it can image, door, vacuum, exclusive access, the read;
+  - Instrument held by: phnt's lock (which request, which account), the session, the request's state, study,
+    time against its estimate, studies done, its survey;
+  - Beam and detectors: kV, spot, detector, SED, charge reduction, emission, EDS;
+  - Stage: x / y, under the SEM or the NavCam, WD, field, the sample holder;
+  - Last checks: the EDS energy calibrations, the NavCam overview's mapping, the focus kept, the health flags;
+  - Window: always on top, when it was read, phnt's version;
+  - the warnings (red), the request with Yes / No and STOP (for the running request: the runner stops within about
+    a second), and the latest image or plot of the latest request.
+The instrument is read on the panel's own connection (quick reads every second, a full status every 15 s: the same
+reads as `phnt report --watch`, read only).
 
 Optional: without it, the runner asks in the chat and STOP is the `cancel` tool or `phnt stop`. With it, the
 runner says the question can also be answered here, and the first answer counts (chat or panel). It writes
@@ -83,6 +90,166 @@ def rows(s: dict) -> list:
                 WARN if ex.get("held") else NONE))
     out.append(("Can image", "yes" if sm.get("can_image") else "no", OK if sm.get("can_image") else WARN))
     return out
+
+
+def _when(t) -> str:
+    """'HH:MM' today, else 'MM-DD HH:MM', from 'YYYY-MM-DD HH:MM:SS' or epoch seconds."""
+    try:
+        if isinstance(t, (int, float)):
+            t = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+        d, hm = str(t).split(" ", 1)
+        return hm[:5] if d == time.strftime("%Y-%m-%d") else f"{d[5:]} {hm[:5]}"
+    except (ValueError, TypeError):
+        return str(t or "–")
+
+
+def _ago(seconds: float) -> str:
+    s = int(max(0, seconds))
+    return f"{s} s" if s < 90 else f"{s // 60} min" if s < 5400 else f"{s // 3600} h {s % 3600 // 60} min"
+
+
+_EST: dict = {}
+
+
+def _estimate_min(folder) -> float | None:
+    """The request's estimate (minutes), worked out once per request."""
+    if not folder:
+        return None
+    key = str(folder)
+    if key not in _EST:
+        try:
+            from . import format as fmt, profile
+            studies = store.read_json(Path(folder) / "request.json").get("studies") or {}
+            v = fmt.validate(studies, profile.load())
+            _EST[key] = round(sum((r.get("estimate") or {}).get("minutes", 0) for r in v.values()), 1)
+        except Exception:  # noqa: BLE001 - the panel shows no estimate rather than failing
+            _EST[key] = None
+    return _EST[key]
+
+
+def context() -> dict:
+    """What the boxes show besides the instrument's reads: the request, phnt's lock, the session, the records."""
+    from . import images
+    st = current_request()
+    sess = {}
+    if config.facility_active():
+        from . import sessions
+        sess = store.read_json(sessions.session_path())
+    return {"request": st, "holder": runner.lock_holder(), "session": sess, "facility": config.facility_active(),
+            "eds": store.read(runner.Run.CALIBRATION), "navcam": store.read(images.MAP),
+            "focus": store.read(runner.Run.MEMORY)}
+
+
+def groups(s: dict, ctx: dict | None = None, when: str = "") -> list:
+    """[{title, rows: [(label, text, level)]}]: the boxes of the window (the web page draws the same)."""
+    ctx = ctx or {}
+    r = {n: (t, lv) for n, t, lv in rows(s)}
+    sm = s.get("summary") or {}
+    om = s.get("operational_mode")
+    g = []
+    g.append({"title": "Phenom", "rows": [
+        ("Instrument", *r.get("Instrument", ("–", NONE))), ("Can image", *r.get("Can image", ("–", NONE))),
+        ("Door", *r.get("Door", ("–", NONE))), ("Vacuum", *r.get("Vacuum", ("–", NONE))),
+        ("Exclusive", *r.get("Exclusive", ("–", NONE))),
+        ("Read", when or "not read yet", BAD if "could not read" in when else NONE)]})
+    st = ctx.get("request") or {}
+    h = ctx.get("holder")
+    held = []
+    if h:
+        held.append(("Holder", (f"{h['user']}" if h.get("user") else "a request")
+                     + f", since {_when(h.get('since'))}", WARN))
+    else:
+        held.append(("Holder", "nobody: the instrument is free", OK))
+    se = ctx.get("session") or {}
+    if not ctx.get("facility"):
+        held.append(("Session", "– (single mode)", NONE))
+    elif se.get("started_at") and not se.get("ended") and runner.pid_alive(int(se.get("pid") or 0)):
+        held.append(("Session", f"{se.get('user')}, {'paired' if se.get('paired') else 'waiting for the code'}"
+                     + (f", until {se['until']}" if se.get("until") else ""), OK))
+    else:
+        held.append(("Session", "none" + (f" (the last ended {_when(se.get('ended_at'))})" if se.get("ended_at")
+                                          else ""), NONE))
+    rv = request_view(st)
+    if st.get("request"):
+        held.append(("Request", st["request"], NONE))
+        held.append(("State", str(st.get("state")), rv["level"]))
+        held.append(("Study", f"{st.get('index')}/{st.get('of')} {st['study']}" if st.get("study") else "–", NONE))
+        est = _estimate_min(st.get("folder"))
+        el = st.get("elapsed_s")
+        held.append(("Running / estimate", (_ago(el) if el is not None else "–")
+                     + (f" / ~{est:g} min" if est and est >= 0.1 else " / < 0.1 min" if est is not None else ""), NONE))
+        done = st.get("studies_ok")
+        held.append(("Studies done", f"{done} of {st.get('of')}" + (f", {st['studies_failed']} failed"
+                                                                       if st.get("studies_failed") else "")
+                     if done is not None else "–", BAD if st.get("studies_failed") else NONE))
+        sv = store.read_json(Path(st["folder"]) / "request.json").get("survey") if st.get("folder") else None
+        held.append(("Survey", str(sv) if sv else "–", NONE))
+    else:
+        held += [("Request", "none", NONE), ("State", "–", NONE), ("Study", "–", NONE), ("Running / estimate", "–", NONE),
+                 ("Studies done", "–", NONE), ("Survey", "–", NONE)]
+    g.append({"title": "Instrument held by", "rows": held})
+    vm = s.get("viewing_mode") or {}
+    cr = s.get("charge_reduction") or {}
+    em = (s.get("emission") or {}).get("current_a")
+    kv, sp = sm.get("kv"), (s.get("spot") or {}).get("value")
+    g.append({"title": "Beam and detectors", "rows": [
+        ("kV", _f(kv, "{:g}"), NONE), ("Spot", _f(sp, "{:g}"), NONE), ("Detector", vm.get("detector") or "–", NONE),
+        ("SED", *r.get("SED", ("–", NONE))), ("Charge reduction", cr.get("target") or "–", NONE),
+        ("Emission", f"{em * 1e6:.1f} µA" if em else "–", NONE), ("EDS", *r.get("EDS", ("–", NONE)))]})
+    stg = sm.get("stage_mm") or [None, None]
+    hd = s.get("holder") or {}
+    under = ("SEM" if om in ("LiveSem", "AcquireSemImage", "SelectingSem") else
+             "NavCam" if om in ("LiveNavCam", "AcquireNavCamImage", "SelectingNavCam") else "–")
+    g.append({"title": "Stage", "rows": [
+        ("X / Y", f"{_f(stg[0], '{:.3f}')} / {_f(stg[1], '{:.3f}')} mm", NONE), ("Under", under, NONE),
+        ("Moving", (s.get("stage") or {}).get("mode") or "–", NONE),
+        ("WD", f"{_f(sm.get('wd_mm'), '{:.3f}')} mm", NONE), ("Field", f"{_f(sm.get('hfw_um'), '{:.4g}')} µm", NONE),
+        ("Holder", f"{hd.get('type_name') or '–'}" + (f" ({hd['status']})" if hd.get("status") else ""),
+         NONE if hd.get("status") in (None, "Present") else WARN)]})
+    eds = ctx.get("eds") or {}
+    cal = sorted(((v.get("when") or "", k) for k, v in eds.items() if isinstance(v, dict)), reverse=True)
+    nav = (ctx.get("navcam") or {}).get(str(hd.get("type"))) if hd.get("type") is not None else None
+    foc = (ctx.get("focus") or {}).get(str(hd.get("id"))) if hd.get("id") else None
+    hl = s.get("health") or {}
+    bad = [k for k, v in hl.items() if (k.endswith("OK") and v is False) or (k == "DoorOpen" and v)]
+    g.append({"title": "Last checks", "rows": [
+        ("EDS energy", ", ".join(f"{k} kV {_when(w)}" for w, k in cal[:2]) + (" …" if len(cal) > 2 else "")
+         if cal else "none yet (calibration eds_energy)", NONE if cal else WARN),
+        ("NavCam overview", f"mapped {_when(nav.get('when'))}, within {nav.get('residual_mm')} mm" if nav else
+         "not mapped (calibration navcam_offset)", NONE),
+        ("Focus kept", f"WD {foc['wd_m'] * 1e3:.3f} mm ({foc.get('how')}, {_when(foc.get('time'))})"
+         if foc and foc.get("wd_m") else "–", NONE),
+        ("Health", ("not OK: " + ", ".join(bad)) if bad else "all OK" if hl else "–",
+         BAD if bad else OK if hl else NONE)]})
+    return g
+
+
+def latest_image(st: dict | None, cache: dict = {}) -> dict | None:  # noqa: B006 - a cache on purpose
+    """The newest PNG of the latest request (an image, a mosaic, a sheet or a plot): {key, label, png (a small copy,
+    base64)}, or None."""
+    import base64
+    from . import render
+    folder = (st or {}).get("folder")
+    if not folder:
+        return None
+    try:
+        pngs = [p for p in Path(folder).glob("*.png")]
+        if not pngs:
+            return None
+        p = max(pngs, key=lambda q: q.stat().st_mtime)
+        mt = p.stat().st_mtime
+    except OSError:
+        return None
+    key = f"{Path(folder).name}/{p.name}@{mt:.0f}"
+    if cache.get("key") != key:
+        try:
+            a = render.thumbnail(render.read_png(p.read_bytes()))
+            cache.clear()
+            cache.update(key=key, label=f"{Path(folder).name}/{p.name}  ({time.strftime('%H:%M:%S', time.localtime(mt))})",
+                         png=base64.b64encode(render.png_bytes(a)).decode("ascii"))
+        except (OSError, ValueError, Exception):  # noqa: BLE001 - no picture rather than no panel
+            return {"key": key, "label": f"{Path(folder).name}/{p.name} (no preview)", "png": None}
+    return dict(cache)
 
 
 def request_view(st: dict | None) -> dict:
@@ -176,8 +343,10 @@ def view(reader: "Reader") -> dict:
     when = ((f"read {reader.when}" + (f" in {reader.read_s:.2f} s" if reader.read_s else "")) if reader.when
             else "reading…") + (f"   could not read: {reader.error}" if reader.error else "") \
         + (f"   read errors: {errs}" if errs else "")
-    return {"rows": rows(s), "warnings": s.get("warnings") or [], "when": when,
-            "request": request_view(current_request()), "mode": config.mode(), "version": __version__}
+    ctx = context()
+    return {"rows": rows(s), "groups": groups(s, ctx, when), "warnings": s.get("warnings") or [], "when": when,
+            "request": request_view(ctx["request"]), "latest": latest_image(ctx["request"]),
+            "mode": config.mode(), "version": __version__}
 
 
 class Local:
@@ -233,13 +402,20 @@ def feed(every_s: float = 1.0, out=None, inp=None) -> int:
                 print(json.dumps({"error": f"{type(e).__name__}: {e}"}), file=out, flush=True)
         done.set()
     threading.Thread(target=commands, name="feed-commands", daemon=True).start()
+    sent = None
     try:
         while not done.is_set():
             try:
                 touch_alive()
             except OSError:
                 pass
-            print(json.dumps(view(reader), default=str), file=out, flush=True)
+            v = view(reader)
+            lt = v.get("latest")
+            if lt and lt.get("key") == sent:
+                v["latest"] = {k: x for k, x in lt.items() if k != "png"}      # the picture once, when it changes
+            elif lt:
+                sent = lt.get("key")
+            print(json.dumps(v, default=str), file=out, flush=True)
             done.wait(every_s)
     except (BrokenPipeError, OSError):
         pass
@@ -274,6 +450,7 @@ class Remote:
     def __init__(self, cmd: list, label: str):
         self.cmd, self.where = cmd, label
         self.latest, self.error, self.proc = None, None, None
+        self._png = {}                                 # the latest picture, by its key (sent once)
         self.done = threading.Event()
         self.lock = threading.Lock()
         threading.Thread(target=self._run, name="panel-remote", daemon=True).start()
@@ -289,6 +466,11 @@ class Remote:
                         continue
                     d = json.loads(line)
                     if "rows" in d:
+                        lt = d.get("latest") or {}
+                        if lt.get("png"):
+                            self._png = {lt["key"]: lt["png"]}
+                        elif lt.get("key") in self._png:
+                            lt["png"] = self._png[lt["key"]]
                         self.latest, self.error = d, None
                     elif d.get("error"):
                         self.error = d["error"]
@@ -301,7 +483,7 @@ class Remote:
                     self.error = "the connection ended" + (f": {err[-1]}" if err else "")
             except Exception as e:  # noqa: BLE001
                 self.error = f"{type(e).__name__}: {e}"
-            self.latest = None
+            self.latest, self._png = None, {}
             self.done.wait(5.0)                        # then connect again
 
     def _send(self, cmd: dict):
@@ -317,7 +499,7 @@ class Remote:
             if self.error:
                 v["when"] = f"{v.get('when', '')}   {self.error}"
             return v
-        return {"rows": rows({}), "warnings": [], "request": request_view({}),
+        return {"rows": rows({}), "groups": groups({}, {}, ""), "warnings": [], "request": request_view({}),
                 "when": f"connecting to {self.where}…" + (f"   {self.error}" if self.error else "")}
 
     def stop(self, request):
@@ -361,35 +543,54 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     base = tkfont.nametofont("TkDefaultFont")
     big = base.copy()
     big.configure(size=base.cget("size") + 2, weight="bold")
-    pad = {"padx": 8, "pady": 2}
+    bold = base.copy()
+    bold.configure(weight="bold")
+    PAD = {"padx": 6, "pady": 4}
 
+    # the boxes, as ls6t's status window: three across, the Window box last; drawn again if what the PC sends
+    # changes shape (a PC on another version)
+    boxes = tk.Frame(root)
+    boxes.pack(fill="x", padx=6, pady=(6, 0))
+    for c in range(3):
+        boxes.grid_columnconfigure(c, weight=1, uniform="box")
+    cells, shape = {}, {"key": None}
     top = tk.BooleanVar(value=True)
-    head = tk.Frame(root)
-    head.pack(fill="x", **pad)
-    tk.Label(head, text="The SEM now", font=big).pack(side="left")
-    tk.Checkbutton(head, text="always on top", variable=top,
-                   command=lambda: root.attributes("-topmost", top.get())).pack(side="right")
-    grid = tk.Frame(root)
-    grid.pack(fill="x", **pad)
-    labels = {}
-    for i, (name, _, _) in enumerate(rows({"summary": {}, "instrument_mode": "x"})):
-        tk.Label(grid, text=name, anchor="w", width=12).grid(row=i, column=0, sticky="w")
-        v = tk.Label(grid, text="–", anchor="w", width=46)
-        v.grid(row=i, column=1, sticky="w")
-        labels[name] = v
-    warn = tk.Label(root, text="", fg=COLORS[WARN], justify="left", anchor="w", wraplength=460)
-    warn.pack(fill="x", **pad)
-    when = tk.Label(root, text="", fg=COLORS[NONE], anchor="w", justify="left", wraplength=460)
-    when.pack(fill="x", **pad)
 
-    tk.Label(root, text="Request", font=big, anchor="w").pack(fill="x", padx=8, pady=(10, 2))
-    req = tk.Label(root, text="No request", anchor="w", justify="left", wraplength=460)
-    req.pack(fill="x", **pad)
-    q = tk.Label(root, text="", anchor="w", justify="left", wraplength=460, fg="#0b3d91")
-    q.pack(fill="x", **pad)
-    buttons = tk.Frame(root)
-    buttons.pack(fill="x", padx=8, pady=8)
-    state = {"request": None, "key": None, "asked": time.monotonic()}
+    def build(gs):
+        for w in boxes.winfo_children():
+            w.destroy()
+        cells.clear()
+        n = 0
+        for g in gs:
+            f = tk.LabelFrame(boxes, text=g["title"], padx=6, pady=4)
+            f.grid(row=n // 3, column=n % 3, sticky="nsew", **PAD)
+            for i, (name, _, _) in enumerate(g["rows"]):
+                tk.Label(f, text=name, anchor="w").grid(row=i, column=0, sticky="nw", padx=(0, 10))
+                v = tk.Label(f, text="–", anchor="w", justify="left", font=bold, wraplength=200)
+                v.grid(row=i, column=1, sticky="w")
+                cells[(g["title"], name)] = v
+            n += 1
+        win = tk.LabelFrame(boxes, text="Window", padx=6, pady=4)
+        win.grid(row=n // 3, column=n % 3, sticky="nsew", **PAD)
+        tk.Checkbutton(win, text="always on top", variable=top,
+                       command=lambda: root.attributes("-topmost", top.get())).pack(anchor="w")
+        cells["when"] = tk.Label(win, text="", fg=COLORS[NONE], anchor="w", justify="left", wraplength=260)
+        cells["when"].pack(anchor="w", pady=(6, 0))
+        tk.Label(win, text=f"phnt {__version__}" + (f" · {config.mode()}" if config.mode() != "phenom" else ""),
+                 fg=COLORS[NONE], anchor="w").pack(anchor="w")
+
+    warn = tk.Label(root, text="", fg=COLORS[BAD], justify="left", anchor="w", wraplength=760)
+    warn.pack(fill="x", padx=12, pady=(4, 0))
+
+    rq = tk.LabelFrame(root, text="Request", padx=8, pady=4)
+    rq.pack(fill="x", padx=12, pady=(6, 0))
+    req = tk.Label(rq, text="No request", anchor="w", justify="left", wraplength=760, font=bold)
+    req.pack(fill="x")
+    q = tk.Label(rq, text="", anchor="w", justify="left", wraplength=760, fg="#0b3d91")
+    q.pack(fill="x")
+    buttons = tk.Frame(rq)
+    buttons.pack(fill="x", pady=(6, 2))
+    state = {"request": None, "key": None, "asked": time.monotonic(), "img": None, "img_key": None}
     # No first and apart from Yes, each with its own colour and words: they were easy to mix up (2026-12-01, H6)
     no = tk.Button(buttons, text="No, do not run", width=14, bg="#e8e8e8", takefocus=0,
                    command=lambda: src.answer(state["request"], False))
@@ -405,13 +606,27 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     yes.pack(side="left", padx=(40, 0))
     stp.pack(side="right")
 
+    lt = tk.LabelFrame(root, text="Latest image", padx=8, pady=4)
+    lt.pack(fill="both", expand=True, padx=12, pady=(6, 10))
+    lt_label = tk.Label(lt, text="none yet", fg=COLORS[NONE], anchor="w")
+    lt_label.pack(fill="x")
+    lt_img = tk.Label(lt)
+    lt_img.pack()
+
     def refresh():
         v = src.view()
-        for name, text, level in v["rows"]:
-            if name in labels:
-                labels[name].configure(text=text, fg=COLORS.get(level, COLORS[NONE]))
-        warn.configure(text="\n".join("• " + w for w in v.get("warnings") or []))
-        when.configure(text=v.get("when", ""))
+        gs = v.get("groups") or [{"title": "The SEM now", "rows": v["rows"]}]    # a PC before 2026.12.04.2
+        key = tuple((g["title"], tuple(r[0] for r in g["rows"])) for g in gs)
+        if key != shape["key"]:
+            build(gs)
+            shape["key"] = key
+        for g in gs:
+            for name, text, level in g["rows"]:
+                c = cells.get((g["title"], name))
+                if c is not None:
+                    c.configure(text=text, fg=COLORS.get(level, COLORS[NONE]) if level != NONE else "black")
+        cells["when"].configure(text=v.get("when", ""))
+        warn.configure(text="\n".join(v.get("warnings") or []))
         rv = v["request"]
         state["request"] = rv.get("request")
         req.configure(text=rv["line"], fg=COLORS.get(rv["level"], COLORS[NONE]))
@@ -425,6 +640,15 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
                       text="Yes, go ahead" if ready or not rv["can_answer"] else f"Yes, go ahead ({math.ceil(wait)})")
         no.configure(state="normal" if rv["can_answer"] else "disabled")
         stp.configure(state="normal" if rv["can_stop"] else "disabled")
+        la = v.get("latest") or {}
+        if la.get("key") != state["img_key"] and (la.get("png") or not la):
+            state["img_key"] = la.get("key")
+            try:
+                state["img"] = tk.PhotoImage(data=la["png"]) if la.get("png") else None
+            except (tk.TclError, KeyError):
+                state["img"] = None
+            lt_img.configure(image=state["img"] or "")
+        lt_label.configure(text=la.get("label") or "none yet")
         root.after(250 if rv["can_answer"] and wait > 0 else 500, refresh)
 
     def close():

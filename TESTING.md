@@ -64,6 +64,14 @@ SEM in focus, in live imaging, unless a step says otherwise. Each step from the 
 state as the Phenom UI does (modes, kV, spot, WD, field, vacuum, SED, stage, EDS) and follows a change made in the
 Phenom UI (the field width) within a few seconds; no read errors. Note how it looks and what is missing.
 
+**H0c The panel in boxes** (2026.12.04.2, as ls6t's status window). `phnt panel` on the PC, then `--ssh` and
+`--web` from the Mac. Pass: the six boxes filled (Phenom, Instrument held by, Beam and detectors, Stage, Last checks,
+Window), nothing cut off at the PC's display scaling (long values wrap); during a request, *Instrument held by* shows
+the account, the study and the time against the estimate, the Request box asks with No / Yes (Yes counting down)
+and STOP stops it; the latest image appears when the request saves one (over SSH within a few seconds, and not
+sent again each second: the window stays responsive); Last checks shows the EDS calibration after an L1 and the
+NavCam mapping after M9.
+
 **H0b The panel on the Mac.** As INSTALL.md, "The operator panel on another computer": `phnt panel --ssh
 <user>@<pc>` on the Mac. Pass: the window shows the same as the panel on the PC, within a second or two; in H6, the
 Yes/No and in H3 the STOP also work from this window.

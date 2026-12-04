@@ -253,6 +253,7 @@ class _NetHandler(BaseHTTPRequestHandler):
         if path == "/view":
             v = dict(self.server.src.view())
             v["where"] = "this PC, from the network"
+            v = webpanel.without_known_picture(v, self.path)
             return self._send(200, json.dumps(v, default=str).encode("utf-8"), "application/json")
         self._send(404, b"not found", "text/plain")
 

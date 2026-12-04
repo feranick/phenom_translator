@@ -103,6 +103,42 @@ def tiff(path, a) -> Path:
     return p
 
 
+def read_png(data: bytes) -> np.ndarray:
+    """PNG bytes as written by png_bytes (8-bit grey or RGB, filters None or Up) -> an array; ValueError for
+    anything else (phnt reads back only its own PNGs: the panel's latest image)."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, w = 8, b"", 0
+    while pos < len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or color not in (0, 2) or interlace:
+                raise ValueError(f"PNG depth {depth}, colour type {color}, interlace {interlace}: not phnt's")
+            ch = 3 if color == 2 else 1
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    if not w:
+        raise ValueError("PNG without IHDR")
+    raw = np.frombuffer(zlib.decompress(idat), dtype=np.uint8).reshape(h, 1 + w * ch)
+    filt, px = raw[:, 0], raw[:, 1:].copy()
+    for i in range(h):
+        if filt[i] == 2 and i:
+            px[i] = (px[i].astype(np.uint16) + px[i - 1]).astype(np.uint8)
+        elif filt[i] not in (0, 2):
+            raise ValueError(f"PNG filter {filt[i]}: not phnt's")
+    return px.reshape(h, w, ch) if ch == 3 else px.reshape(h, w)
+
+
+def thumbnail(a, max_w: int = 640, max_h: int = 300) -> np.ndarray:
+    """A copy that fits max_w x max_h (block means by a whole factor)."""
+    a = np.asarray(a)
+    n = int(np.ceil(max(a.shape[0] / max_h, a.shape[1] / max_w, 1.0)))
+    return preview(a, int(np.ceil(max(a.shape[0], a.shape[1]) / n))) if n > 1 else a
+
+
 def read_png_size(data: bytes) -> tuple[int, int]:
     """(width, height) of PNG bytes (for tests and checks)."""
     assert data[:8] == b"\x89PNG\r\n\x1a\n"

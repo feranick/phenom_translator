@@ -77,7 +77,7 @@ PC's screen (planning.md, Q23).
 | `phnt run studies.json` | Runs the studies (2b: `image`, `navcam`, `move`, `focus`) in the background; prints the request id |
 | `phnt request status / confirm ID yes\|no / cancel [ID]` | A request's state and results; the operator's answer; STOP |
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
-| `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live, the request, STOP, Yes/No |
+| `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live in boxes (Phenom, held by, beam, stage, last checks), the request with STOP and Yes/No, the latest image |
 | `phnt panel --ssh USER@PC` | The same window on another computer (a Mac), fed over SSH by `phnt panel-feed` on the PC (INSTALL.md) |
 | `phnt panel --web [--ssh USER@PC]` | The panel in a web browser, on the PC or (with `--ssh`) on another computer; local only, with a random key in its address |
 | `phnt panel --web --network`, `phnt panel-code` | The PC's browser panel also from other computers: HTTPS (port 8773), opened with a one-time link from the chat (`panel_access`) or `panel-code` |
@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.2 | 2a | The operator panel in boxes as ls6t's status window (Phenom, held by, beam, stage, last checks, window), the buttons kept, the latest image |
 | 2026.12.04.1 | 2c, 5 | A run cut short marked `interrupted`; the session checks it reaches the Phenom; autofocus falls back to the WD sweep; surveys: stub size, health between studies, resume, report; a point on the NavCam overview (`navcam_offset`) |
 | 2026.12.03.19 | 2c | The admin page marks an admin's row as admin (it showed the defaults' "Allowed: no") |
 | 2026.12.03.18 | 2c | A session is known by an id of its own, not its start time (CI: two sessions in one millisecond were taken for one) |
