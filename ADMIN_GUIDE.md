@@ -17,7 +17,9 @@ in their chat app (USER_GUIDE.md). An admin can see exactly what a user sees wit
 
 ## 1. Setting up the facility folder (once)
 
-In a console run as Administrator on the PC:
+**The installer does it** (from 2026.12.03.17): `phnt-setup` installs phnt for every account and sets up the facility
+folder, with your account and the ones on its *Admins* page as admins (INSTALL.md). By hand, or again after
+changing something, in a console run as Administrator on the PC:
 
 ```
 phnt admin init
@@ -34,8 +36,8 @@ panel folder), and ignores `PHNT_HOME` and `PHNT_PROFILE` (`phnt status` lists t
 `ignored_on_this_facility_pc`). Each account's requests and images stay in its own `%USERPROFILE%\phnt_runs`.
 
 It also moves what changes while the Phenom runs into `live\` and the network panel's certificate into `tls\`
-(making one if there is none), and sets the permissions (on Windows; the per-machine installer of step 4 runs it
-too). Run it again after an update: nothing is overwritten.
+(making one if there is none), and sets the permissions (on Windows; the installer runs it too). Run it again after
+an update: nothing is overwritten.
 
 | Where | Users | Why |
 |---|---|---|
@@ -54,9 +56,11 @@ run.
 
 ## 2. The admin page
 
-- **On the PC:** `phnt admin` in a console run as Administrator. It opens a page on 127.0.0.1 with a random key in its
-  address. An admin account that is not elevated sees it read-only.
-- **From your own computer:** `phnt admin --ssh you@pc` (add `--python PATH` if the PC's phnt is not the installer's).
+- **On the PC:** *Start > phnt > phnt admin* (administrators only; it asks Windows for administrator rights), or
+  `phnt admin` in a console run as Administrator. It opens a page on 127.0.0.1 with a random key in its address. An
+  admin account that is not elevated sees it read-only.
+- **From your own computer:** `phnt admin --ssh you@pc` (it runs `phnt admin-feed` on the PC's PATH; `--python
+  PATH` for a phnt that is not on it, such as the per-user install of before 2026.12.03.17).
   The page runs on your computer, fed by `phnt admin-feed` on the PC over one SSH connection; nothing new listens on
   the PC. An SSH login on Windows is elevated, so it can change the policy.
 

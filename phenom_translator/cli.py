@@ -113,7 +113,8 @@ def main(argv=None) -> int:
     pn.add_argument("--every", type=float, default=1.0, metavar="S")
     pn.add_argument("--close-after", type=float, default=None, metavar="S", help=argparse.SUPPRESS)
     pn.add_argument("--ssh", metavar="USER@PC", help="run the panel here, fed by the instrument PC over SSH")
-    pn.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: the installer's)")
+    pn.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: phnt on its PATH; a per-user "
+                    "install of before 2026.12.03.17: C:\\Users\\<you>\\AppData\\Local\\Programs\\phnt\\python\\python.exe)")
     pn.add_argument("--web", action="store_true", help="in a web browser instead of a tkinter window")
     pn.add_argument("--port", type=int, default=0, help="--web: the local port (default: any free one)")
     pn.add_argument("--no-browser", action="store_true", help="--web: print the address, do not open it")
@@ -128,7 +129,7 @@ def main(argv=None) -> int:
     ad = sub.add_parser("admin")
     ad.add_argument("action", nargs="?", choices=["init"])
     ad.add_argument("--ssh", metavar="USER@PC", help="run the page here, fed by the instrument PC over SSH")
-    ad.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: the installer's)")
+    ad.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: phnt on its PATH)")
     ad.add_argument("--port", type=int, default=0)
     ad.add_argument("--no-browser", action="store_true")
     sub.add_parser("admin-feed")
@@ -211,7 +212,7 @@ def main(argv=None) -> int:
             remote = None
             if a.ssh:
                 from . import panel
-                remote = f'"{a.python or panel.default_remote_python(a.ssh)}" -m phenom_translator.cli admin-feed'
+                remote = panel.remote_cli(a.python, "admin-feed")
             return adminpanel.main(ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
                                    **({"remote": remote} if remote else {}))
     elif a.cmd == "session":

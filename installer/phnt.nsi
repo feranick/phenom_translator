@@ -1,8 +1,14 @@
 ; phnt.nsi - the Windows installer of phenom-translator (phnt). Built by installer/build_installer.py:
 ;   makensis /DVERSION=<version> /DSTAGE=<staged files> /DOUTFILE=<setup exe> phnt.nsi
 ; STAGE holds python\ (the embeddable Python 3.12 with every package in Lib\site-packages), bin\ (launchers), docs\,
-; examples\. Per-user install (no administrator rights): %LOCALAPPDATA%\Programs\phnt.
-; Python does the rest (phenom_translator.winsetup): checks, PyPhenom, PATH, connect.txt.
+; examples\. Per machine (2026.12.03.17, phase 2c step 4, as ls6t's): an administrator installs it in
+; C:\Program Files\phnt for every account; the facility folder C:\ProgramData\phnt (the instrument's state, the
+; policy, live\ where users may write) is set up, with the admins from the Admins page; phnt and phnt-mcp on the
+; machine's PATH (every account, SSH logins); Start menu for every account (phnt session for users; phnt admin and
+; Uninstall for administrators only); the firewall rule for sessions (TCP 8773). A per-user phnt of before is removed
+; first (its data kept, and copied into the facility folder).
+; Python does the rest (phenom_translator.winsetup --machine): checks, PyPhenom, the facility folder, PATH,
+; connect.txt, the folder's permissions (last).
 ; Modelled on ls6t's installer; no LLM app is connected on this PC (the Claude app does not run on Windows 10):
 ; the app on another computer starts phnt here over SSH (connect.txt, INSTALL.md).
 
@@ -29,13 +35,14 @@ ManifestDPIAware true
 !define APPNAME "phenom-translator (phnt)"
 !define PUBLISHER "Nicola Ferralis"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\phnt"
+!define PORT 8773
 !define PY "$INSTDIR\python\python.exe"
 
 Name "${APPNAME} ${VERSION}"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\phnt"
-InstallDirRegKey HKCU "Software\phnt" "InstallDir"
-RequestExecutionLevel user
+InstallDir "$PROGRAMFILES64\phnt"
+InstallDirRegKey HKLM "Software\phnt" "InstallDir"
+RequestExecutionLevel admin
 BrandingText "${APPNAME} ${VERSION}"
 ShowInstDetails show
 ShowUninstDetails show
@@ -53,12 +60,16 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 !include "Sections.nsh"
+!include "nsDialogs.nsh"
+
+Var Admins
+Var AdminsBox
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs phnt, which lets an LLM app (the Claude desktop app) read and, in later versions, drive a Thermo Scientific Phenom XL through PyPhenom, with checked limits.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python and the phnt commands. PyPhenom is not part of it: phnt uses the one the Phenom software installed (C:\Program Files\Python312\DLLs).$\r$\n$\r$\nInstall it with the Windows account that the Claude app on your other computer will log in as over SSH.$\r$\n$\r$\nphnt's running processes are ended for the update (the Claude app's phnt connection, panels; a running request is stopped cleanly first): open the Claude app and the panel again afterwards. The Phenom software can stay open."
+!define MUI_WELCOMEPAGE_TEXT "This installs phnt for every account on this PC: LLM apps read and drive the Thermo Scientific Phenom XL through PyPhenom, with checked limits. Facility users start a session here (Start > phnt > phnt session) and work from their own computers; you set who may run what on the admin page.$\r$\n$\r$\nIt goes to C:\Program Files\phnt, with the instrument's state in C:\ProgramData\phnt. A per-user phnt of before is removed first; its profile and results are kept and copied in. PyPhenom is not part of it: phnt uses the one the Phenom software installed.$\r$\n$\r$\nphnt's running processes are ended for the update (a session is asked to end; a running request is stopped cleanly first). The Phenom software can stay open."
 !define MUI_FINISHPAGE_TITLE "phnt is installed"
-!define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md):$\r$\n$\r$\n1. Start > phnt > phnt PowerShell, then: phnt instrument status.$\r$\n2. From the Claude app on another computer: connect.txt (below) has its entry."
+!define MUI_FINISHPAGE_TEXT "Next steps:$\r$\n$\r$\n1. Start > phnt > phnt admin: allow accounts and set their limits (ADMIN_GUIDE).$\r$\n2. Users: Start > phnt > phnt session, and the client on their computer (USER_GUIDE).$\r$\n3. Your own Claude app over SSH: connect.txt (below) has the entry; it is now phnt-mcp."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Show how to connect from another computer"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenConnect
@@ -70,6 +81,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 !define MUI_CUSTOMFUNCTION_ABORT PhntAbort
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
+Page custom AdminsPage AdminsLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -91,11 +103,69 @@ Function OpenGuide
   !insertmacro OpenWithExplorer "$INSTDIR\docs\INSTALL.html"
 FunctionEnd
 
-Function OpenConnect
-  ${If} ${FileExists} "$PROFILE\phnt\connect.txt"
-    Exec '"$WINDIR\notepad.exe" "$PROFILE\phnt\connect.txt"'
+Function OpenConnect                                ; in the facility folder ($APPDATA is ProgramData: context all)
+  ${If} ${FileExists} "$APPDATA\phnt\connect.txt"
+    Exec '"$WINDIR\notepad.exe" "$APPDATA\phnt\connect.txt"'
   ${EndIf}
 FunctionEnd
+
+; The Admins page: the policy's admins besides the installing account (every tool, e.g. over SSH). The account is read
+; at run time (ReadEnvStr): $%USERNAME% would be the build machine's, fixed at compile time (ls6t's lesson).
+Function AdminsPage
+  !insertmacro MUI_HEADER_TEXT "Admins" "Who has every tool on this PC"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ReadEnvStr $R0 USERDOMAIN
+  ReadEnvStr $R1 USERNAME
+  ${NSD_CreateLabel} 0 0 100% 60u "Your account ($R0\$R1) is an admin. Add other Windows accounts that should have every tool (for example the account your Claude app logs in as over SSH), as DOMAIN\name, separated by ';'.$\r$\n$\r$\nEvery other account is a facility user, with the limits set on the admin page. Admins already in the policy are kept; leave this empty to add none."
+  Pop $0
+  ${NSD_CreateText} 0 66u 100% 13u "$Admins"
+  Pop $AdminsBox
+  nsDialogs::Show
+FunctionEnd
+
+Function AdminsLeave
+  ${NSD_GetText} $AdminsBox $Admins
+FunctionEnd
+
+; A per-user phnt of before 2026.12.03.17 (HKCU, %LOCALAPPDATA%\Programs\phnt): its processes ended, its own uninstaller
+; run in place (it removes its PATH entry), what is left deleted with its keys and its Start menu and log-in
+; shortcuts. Its data (%USERPROFILE%\phnt, phnt_runs) are kept: the setup step copies them into the facility folder.
+Function RemovePerUser
+  SetShellVarContext current
+  ReadRegStr $R5 HKCU "Software\phnt" "InstallDir"
+  ${If} $R5 != ""
+  ${AndIf} $R5 != $INSTDIR
+    DetailPrint "Removing the per-user phnt in $R5 (your profile and results are kept and copied into the facility folder)"
+    ${If} ${FileExists} "$R5\python\python.exe"
+      InitPluginsDir
+      File "/oname=$PLUGINSDIR\phnt-end.ps1" "phnt-end.ps1"
+      nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\phnt-end.ps1" -InstDir "$R5"'
+      Pop $0
+    ${EndIf}
+    ${If} ${FileExists} "$R5\uninstall.exe"
+      ExecWait '"$R5\uninstall.exe" /S _?=$R5' $0
+      DetailPrint "the per-user phnt's uninstaller: exit $0"
+    ${EndIf}
+    RMDir /r "$R5"
+    DeleteRegKey HKCU "${UNINSTKEY}"
+    DeleteRegKey HKCU "Software\phnt"
+    RMDir /r "$SMPROGRAMS\phnt"
+    Delete "$SMSTARTUP\phnt panel.lnk"
+    Delete "$SMSTARTUP\phnt panel (browser).lnk"
+    Delete "$SMSTARTUP\phnt panel (network).lnk"
+  ${EndIf}
+  SetShellVarContext all
+FunctionEnd
+
+; Shortcuts only administrators see: their permissions without Users (well-known SIDs: any Windows language)
+!macro AdminsOnly LNK
+  nsExec::Exec 'icacls "${LNK}" /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F'
+  Pop $0
+!macroend
 
 ; phnt's own processes end first (phnt-end.ps1: a running request gets STOP and 30 s to stop cleanly; then the MCP
 ; servers the Claude app started over SSH, panel feeds and panels from this folder end): nobody has to find which app
@@ -216,6 +286,7 @@ FunctionEnd
 
 Section "phnt (required)" SecCore
   SectionIn RO
+  Call RemovePerUser
   CreateDirectory "$INSTDIR"
   FileOpen $0 "$INSTDIR\phnt-installing" w
   FileWrite $0 "phnt ${VERSION} is being installed$\r$\n"
@@ -231,77 +302,77 @@ Section "phnt (required)" SecCore
   !insertmacro MoveAside bin
   !insertmacro MoveAside docs
   !insertmacro MoveAside examples
-  Delete "$SMSTARTUP\phnt panel.lnk"                 ; the log-in options are set again by this installation's ticks
-  Delete "$SMSTARTUP\phnt panel (browser).lnk"
+  Delete "$SMSTARTUP\phnt panel.lnk"                 ; no log-in options any more: a session and the network panel
+  Delete "$SMSTARTUP\phnt panel (browser).lnk"       ; share port ${PORT}
   Delete "$SMSTARTUP\phnt panel (network).lnk"
   File /r "${STAGEFILES}"
   Call RemoveMarker
   RMDir /r "$INSTDIR\.old"                         ; what is still held stays until the next installation
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  WriteRegStr HKCU "Software\phnt" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\phnt" "Version" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
-  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-  WriteRegStr HKCU "${UNINSTKEY}" "URLInfoAbout" "https://github.com/feranick/phenom_translator"
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  WriteRegStr HKLM "Software\phnt" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "Software\phnt" "Version" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegStr HKLM "${UNINSTKEY}" "URLInfoAbout" "https://github.com/feranick/phenom_translator"
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
-  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+  WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" "$0"
 SectionEnd
 
-Section "Add phnt to PATH" SecPath
+Section "Add phnt to every account's PATH" SecPath
 SectionEnd
 
-Section "Start menu shortcuts" SecMenu
+Section "Start menu for every account" SecMenu
   CreateDirectory "$SMPROGRAMS\phnt"
-  CreateShortcut "$SMPROGRAMS\phnt\phnt PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
-    '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\phnt-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
-  CreateShortcut "$SMPROGRAMS\phnt\Connect from another computer.lnk" "$PROFILE\phnt\connect.txt"
-  CreateShortcut "$SMPROGRAMS\phnt\phnt panel (browser).lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli panel --web" \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
-  CreateShortcut "$SMPROGRAMS\phnt\phnt panel (network).lnk" "$INSTDIR\python\python.exe" \
-    "-m phenom_translator.cli panel --web --network" "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
 !ifdef HAS_TK
+  CreateShortcut "$SMPROGRAMS\phnt\phnt session.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli session" \
+    "$INSTDIR\python\pythonw.exe" 0
   CreateShortcut "$SMPROGRAMS\phnt\phnt panel.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli panel" \
     "$INSTDIR\python\pythonw.exe" 0
+!else
+  CreateShortcut "$SMPROGRAMS\phnt\phnt session.lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli session --no-window" \
+    "$INSTDIR\python\python.exe" 0
 !endif
+  CreateShortcut "$SMPROGRAMS\phnt\phnt PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\phnt-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
+  CreateShortcut "$SMPROGRAMS\phnt\phnt panel (browser).lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli panel --web" \
+    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
   CreateShortcut "$SMPROGRAMS\phnt\phnt guides.lnk" "$INSTDIR\docs"
-  CreateShortcut "$SMPROGRAMS\phnt\Uninstall phnt.lnk" "$INSTDIR\uninstall.exe"
-SectionEnd
-
-!ifdef HAS_TK
-Section /o "Start the operator panel when you log in" SecPanel
-  CreateShortcut "$SMSTARTUP\phnt panel.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli panel" \
-    "$INSTDIR\python\pythonw.exe" 0
-SectionEnd
-!endif
-
-; the browser panel at log-in: its console window (which keeps it running and shows the page's address) minimized;
-; the network one includes the local page, so it replaces it when both are ticked
-Section /o "Start the browser panel, also for other computers, when you log in" SecNetPanel
-  CreateShortcut "$SMSTARTUP\phnt panel (network).lnk" "$INSTDIR\python\python.exe" \
+  ; administrators only
+  CreateShortcut "$SMPROGRAMS\phnt\phnt admin.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    "-WindowStyle Hidden -Command $\"Start-Process -FilePath '$INSTDIR\bin\phnt.cmd' -ArgumentList 'admin' -Verb RunAs$\"" \
+    "$INSTDIR\python\python.exe" 0
+  CreateShortcut "$SMPROGRAMS\phnt\phnt panel (network).lnk" "$INSTDIR\python\python.exe" \
     "-m phenom_translator.cli panel --web --network" "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
+  CreateShortcut "$SMPROGRAMS\phnt\Connect from another computer (SSH).lnk" "$APPDATA\phnt\connect.txt"
+  CreateShortcut "$SMPROGRAMS\phnt\Uninstall phnt.lnk" "$INSTDIR\uninstall.exe"
+  !insertmacro AdminsOnly "$SMPROGRAMS\phnt\phnt admin.lnk"
+  !insertmacro AdminsOnly "$SMPROGRAMS\phnt\phnt panel (network).lnk"
+  !insertmacro AdminsOnly "$SMPROGRAMS\phnt\Connect from another computer (SSH).lnk"
+  !insertmacro AdminsOnly "$SMPROGRAMS\phnt\Uninstall phnt.lnk"
 SectionEnd
 
-Section /o "Start the browser panel when you log in" SecWebPanel
-  ${IfNot} ${SectionIsSelected} ${SecNetPanel}
-    CreateShortcut "$SMSTARTUP\phnt panel (browser).lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli panel --web" \
-      "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
-  ${EndIf}
+Section "Allow sessions through the Windows firewall (TCP ${PORT})" SecFirewall
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="phnt session"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="phnt session" dir=in action=allow protocol=TCP localport=${PORT} profile=domain,private'
+  Pop $0
+  DetailPrint "firewall rule 'phnt session' (TCP ${PORT}, domain and private networks): exit $0"
 SectionEnd
 
 Section "-setup" SecSetup
-  StrCpy $1 "--compile"
+  StrCpy $1 "--compile --machine"
   ${If} ${SectionIsSelected} ${SecPath}
     StrCpy $1 "$1 --path"
   ${EndIf}
-  DetailPrint "Setting up (checks, PyPhenom, precompiling, PATH): this takes a minute"
-  nsExec::ExecToLog '"${PY}" -m phenom_translator.winsetup install $1'
+  DetailPrint "Setting up (checks, PyPhenom, precompiling, the facility folder, PATH, permissions): a minute or two"
+  nsExec::ExecToLog '"${PY}" -m phenom_translator.winsetup install $1 --admins "$Admins"'
   Pop $0
   ${If} $0 == "1"
     MessageBox MB_OK|MB_ICONSTOP "The setup check failed: see the details above and $INSTDIR\install.log." /SD IDOK
@@ -315,14 +386,10 @@ Section "-setup" SecSetup
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run phnt and phnt-mcp."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: phnt PowerShell, phnt panel (window and browser), Connect from another computer, the guides, Uninstall."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecNetPanel} "As below, and reachable from other computers' browsers: HTTPS on port 8773, opened with a one-time link from the chat (ask Claude for panel access). Windows' firewall must allow the port once (INSTALL.md)."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWebPanel} "The operator panel opens in your browser when you log in to this PC (its small window, minimized, keeps it running and shows its address). Also: Start > phnt > phnt panel (browser)."
-!ifdef HAS_TK
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPanel} "The operator panel (the SEM's state, the request, STOP, Yes/No) opens when you log in to this PC (also: Start > phnt > phnt panel)."
-!endif
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides; the facility folder C:\ProgramData\phnt with its permissions."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "phnt and phnt-mcp for every account, also over SSH (the Claude app's entry is then simply phnt-mcp)."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: phnt session, phnt panel, phnt PowerShell, the guides. Administrators only: phnt admin, the network panel, Connect from another computer, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Lets users' computers reach a session here: TCP ${PORT}, domain and private networks (rule 'phnt session'; removed by the uninstaller)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
@@ -330,31 +397,33 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "phnt needs 64-bit Windows (10 or 11)." /SD IDOK
     Abort
   ${EndIf}
-  ; silent installs: /WEBPANEL ticks "Start the browser panel when you log in"
+  SetShellVarContext all
+  SetRegView 64
+  ; /ADMINS=DOMAIN\a;DOMAIN\b: the Admins page's box (silent installs)
   ${GetParameters} $R0
   ClearErrors
-  ${GetOptions} $R0 "/WEBPANEL" $R1
-  ${IfNot} ${Errors}
-    !insertmacro SelectSection ${SecWebPanel}
-  ${EndIf}
-  ; /NETPANEL: the browser panel also for other computers, at log-in
-  ClearErrors
-  ${GetOptions} $R0 "/NETPANEL" $R1
-  ${IfNot} ${Errors}
-    !insertmacro SelectSection ${SecNetPanel}
+  ${GetOptions} $R0 "/ADMINS=" $Admins
+  ${If} ${Errors}
+    StrCpy $Admins ""
   ${EndIf}
 FunctionEnd
-
 ; ------------------------------------------------------------------------------------------------ uninstall
+
+Function un.onInit
+  SetShellVarContext all
+  SetRegView 64
+FunctionEnd
 
 Section "Uninstall"
   !insertmacro EndPhnt
   !insertmacro WaitUnlocked
   ${If} ${FileExists} "${PY}"
-    DetailPrint "Removing the PATH entry"
-    nsExec::ExecToLog '"${PY}" -m phenom_translator.winsetup uninstall'
+    DetailPrint "Removing the PATH entries"
+    nsExec::ExecToLog '"${PY}" -m phenom_translator.winsetup uninstall --machine'
     Pop $0
   ${EndIf}
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="phnt session"'
+  Pop $0
   RMDir /r "$SMPROGRAMS\phnt"
   Delete "$SMSTARTUP\phnt panel.lnk"
   Delete "$SMSTARTUP\phnt panel (browser).lnk"
@@ -368,7 +437,7 @@ Section "Uninstall"
   Delete "$INSTDIR\install.log"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  DeleteRegKey HKCU "${UNINSTKEY}"
-  DeleteRegKey HKCU "Software\phnt"
-  DetailPrint "Kept: $PROFILE\phnt (profile, discoveries, connect.txt) and $PROFILE\phnt_runs (results)."
+  DeleteRegKey HKLM "${UNINSTKEY}"
+  DeleteRegKey HKLM "Software\phnt"
+  DetailPrint "Kept: the facility folder $APPDATA\phnt (the instrument's state, the policy, the usage log) and every account's phnt_runs (results)."
 SectionEnd

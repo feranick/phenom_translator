@@ -6,55 +6,61 @@ SSH ([From another computer, over SSH](#from-another-computer-over-ssh)).
 
 ## The installer (recommended)
 
-`phnt-setup-<version>.exe` installs everything for your Windows account. It needs no administrator rights and no
-network: it carries its own Python 3.12 with every package. It does **not** carry PyPhenom: that is the
-instrument's own (licensed to it), installed by the Phenom software in `C:\Program Files\Python312\DLLs`, and phnt's
-Python loads it from there.
+`phnt-setup-<version>.exe` installs phnt **for every account on the PC** (from 2026.12.03.17; before, it was per
+user). An administrator runs it. It needs no network: it carries its own Python 3.12 with every package. It does
+**not** carry PyPhenom: that is the instrument's own (licensed to it), installed by the Phenom software in
+`C:\Program Files\Python312\DLLs`, and phnt's Python loads it from there.
 
 1. **Get it** from the repository's *Releases* page (built for every version tag, see
    [Building the installer](#building-the-installer)) and copy it to the instrument PC.
-2. **Log in with the Windows account** that the other computer will use over SSH. If a Claude app on another
-   computer is using phnt, quit it (on a Mac: *Claude > Quit*): a running phnt cannot be replaced. The Phenom
-   software can stay open.
-3. **Run it.** It is not code-signed, so Windows SmartScreen may say *"Windows protected your PC"*: *More info > Run
-   anyway*. Components:
+2. **Log in with your own Windows account** (an administrator, or one that can give an administrator's consent).
+   If you had the per-user phnt of before, use the account it was installed with: the installer removes it and
+   copies its data (the reviewed profile, the holder maps, what phnt learned) into the facility folder. Quit the
+   Claude app on your other computer: a running phnt is ended for the update anyway. The Phenom software can stay
+   open.
+3. **Run it** and accept Windows' administrator prompt. It is not code-signed, so SmartScreen may say *"Windows
+   protected your PC"*: *More info > Run anyway*.
 
-   | Component | Default | What it does |
+   | Page or component | Default | What it does |
    |---|---|---|
-   | phnt | always | The commands (`phnt`, `phnt-mcp`), the MCP server, a private Python, the guides, the examples |
-   | Add phnt to PATH | on | `phnt` and `phnt-mcp` in any new PowerShell window |
-   | Start menu shortcuts | on | *phnt PowerShell*, *phnt panel*, *phnt panel (browser)*, *Connect from another computer*, *phnt guides*, *Uninstall phnt* |
-   | Start the browser panel when you log in | off | The operator panel opens in the browser at each log-in |
-   | Start the operator panel when you log in | off | The same in its own window (tkinter) |
+   | phnt | always | `C:\Program Files\phnt`: the commands, the MCP server, a private Python, the guides; the facility folder `C:\ProgramData\phnt` |
+   | Add phnt to every account's PATH | on | `phnt` and `phnt-mcp` for every account, and over SSH |
+   | Start menu for every account | on | *phnt session*, *phnt panel*, *phnt panel (browser)*, *phnt PowerShell*, *phnt guides*; for administrators only: *phnt admin*, *phnt panel (network)*, *Connect from another computer (SSH)*, *Uninstall phnt* |
+   | Allow sessions through the Windows firewall | on | rule *phnt session*: TCP 8773, domain and private networks (sessions, and the network panel) |
+   | **Admins** page | your account | more accounts with every tool (for example the account your Claude app logs in as over SSH), `DOMAIN\name;DOMAIN\name2` |
 
-   It checks that everything loads, looks for PyPhenom and says where it found it (or where it looked), and
-   precompiles the packages. Its last page opens `connect.txt`: how the Claude app on another computer reaches phnt
-   here, with this installation's paths, this PC's name and your user name filled in (`phnt connect` prints the
-   same).
-4. **Check**: *Start > phnt > phnt PowerShell*, then `phnt status` (`pyphenom` found) and `phnt instrument status`.
+   It checks that everything loads, looks for PyPhenom, precompiles, sets up the facility folder (as `phnt admin
+   init`: your data copied in, `live\`, the network certificate, a first policy with **nobody allowed** and the
+   admins), adds the PATH entry and sets the folder's permissions last. Its last page opens `connect.txt`: your
+   Claude app's entry over SSH, now simply `phnt-mcp`.
+4. **Check**: *Start > phnt > phnt PowerShell*, then `phnt status` (`pyphenom` found, `facility_active: true`) and
+   `phnt instrument status`. Then *Start > phnt > phnt admin* to allow accounts (ADMIN_GUIDE.md).
 
 | Where | What |
 |---|---|
-| `%LOCALAPPDATA%\Programs\phnt` | the program: `python\`, `bin\` (launchers), `docs\` (these guides, also as HTML), `examples\`, `install.log` |
-| `%USERPROFILE%\phnt` | your data, kept by updates and by uninstalling: profile, discoveries, `connect.txt` |
-| `%USERPROFILE%\phnt_runs` | the results |
+| `C:\Program Files\phnt` | the program: `python\`, `bin\` (launchers), `docs\` (the guides, also as HTML), `examples\`, `install.log` |
+| `C:\ProgramData\phnt` | the facility folder, kept by updates and by uninstalling: the profile, the holder maps, the policy, `live\` (the session, the lock, what phnt learns), `tls\`, `usage\`, `connect.txt` (ADMIN_GUIDE.md §1) |
+| `%USERPROFILE%\phnt_runs` | each account's results |
 
-**Updating:** run the new setup over the old one. It ends phnt's running processes itself first: a request that holds
-the instrument gets STOP and up to 30 s to stop cleanly (settings put back), then the MCP servers the Claude app
-started over SSH, panel feeds and panels end (`installer/phnt-end.ps1`; nothing else is touched). Afterwards quit
-and reopen the Claude app and the panel, which lost their connection. The profile and the results stay, and the path
-of phnt's Python does not change: nothing to change in the app's config.
+**After installing, change your Claude app's entry on the other computer**: its last argument becomes `"phnt-mcp"`
+(the old per-user Python's path is gone), and a second entry with `"phnt-mcp --access user"` shows what a user sees.
+`connect.txt` has both.
+
+**Updating:** run the new setup. It ends phnt's running processes itself first: a session is asked to end (its line
+in the usage log says "the phnt installer"), a request that holds the instrument gets STOP and up to 30 s to stop
+cleanly, then the MCP servers the Claude app started over SSH, panels and the rest end (`installer/phnt-end.ps1`;
+nothing else is touched). The facility folder and the results stay.
 
 **Uninstalling:** *Settings > Apps > Installed apps > phenom-translator (phnt) > Uninstall*, or *Start > phnt >
-Uninstall phnt*. It removes the program and the PATH entry; your data stays. Remove the `phnt` entry from the Claude
-app on the other computer yourself.
+Uninstall phnt* (administrators). It removes the program, the PATH entries, the Start menu and the firewall rule; the
+facility folder and every account's results stay.
 
-**Silent install** (for IT): `phnt-setup-<version>.exe /S`; `/WEBPANEL` also opens the browser panel at each
-log-in; `/D=C:\path\phnt` (last on the line) changes the folder.
+**Silent install** (for IT): `phnt-setup-<version>.exe /S /ADMINS=DOMAIN\a;DOMAIN\b`; `/D=C:\path\phnt` (last on
+the line) changes the folder.
 
 **PyPhenom not found:** the installer warns and finishes; `phnt status` shows where it looked. phnt looks for
 `PyPhenom.pyd` with a plain import, then in `PHNT_PYPHENOM` if set, then in the DLLs folder of the usual Python 3.12
-installs (`C:\Program Files\Python312\DLLs` first). If it is elsewhere, set the user environment variable
+installs (`C:\Program Files\Python312\DLLs` first). If it is elsewhere, set the system environment variable
 `PHNT_PYPHENOM` to its folder.
 
 ## From another computer, over SSH
@@ -79,7 +85,7 @@ over the SSH connection's stdin and stdout. No port to open but SSH's, no token:
 3. **The entry**: `connect.txt` (*Start > phnt > Connect from another computer*, or `phnt connect`) has the check
    command and the Claude app's entry, for this installation. From the other computer's terminal, the check:
    ```bash
-   ssh -x <user>@<instrument-pc> '"C:\Users\<user>\AppData\Local\Programs\phnt\python\python.exe" -m phenom_translator.cli instrument status'
+   ssh -x <user>@<instrument-pc> phnt instrument status
    ```
    must print the instrument's status (`"ok": true`): PyPhenom and its license work in an SSH session (seen on the
    XL's PC, 2026-12-01).
@@ -87,8 +93,10 @@ over the SSH connection's stdin and stdout. No port to open but SSH's, no token:
    `phnt` entry from `connect.txt`, which looks like:
    ```json
    "phnt": {"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30",
-            "<user>@<instrument-pc>", "\"C:\\Users\\<user>\\AppData\\Local\\Programs\\phnt\\python\\python.exe\" -m phenom_translator.mcp_server"]}
+            "<user>@<instrument-pc>", "phnt-mcp"]}
    ```
+   (With the per-user install of before 2026.12.03.17 the last argument was that install's Python with
+   `-m phenom_translator.mcp_server`.)
    Quit the app completely (*Claude > Quit*) and open it again: *Settings > Developer* lists `phnt` as running (if
    it failed: `~/Library/Logs/Claude/mcp-server-phnt.log` on a Mac). The tools appear in chats started after that.
 
@@ -122,15 +130,10 @@ under the names localhost and 127.0.0.1. `--port N` fixes the port; `--no-browse
 The browser panel on the PC can also be opened from another computer's browser, with a one-time link from the
 chat:
 
-1. On the PC, once, as an administrator (PowerShell *Run as administrator*), allow the port in Windows' firewall
-   (`phnt panel --web --network` prints this line with the right path):
-   ```
-   netsh advfirewall firewall add rule name="phnt panel (8773)" dir=in action=allow protocol=TCP localport=8773 program="C:\Users\<user>\AppData\Local\Programs\phnt\python\python.exe"
-   ```
-   Add `remoteip=` with your Mac's address or network to allow only those.
-2. On the PC, start it: *Start > phnt > phnt panel (network)*, or `phnt panel --web --network`, or tick *Start the
-   browser panel, also for other computers, when you log in* in the installer (`/NETPANEL` silently). It also opens
-   the panel in the PC's own browser as before.
+1. The port: the installer's firewall rule *phnt session* (TCP 8773) covers it; sessions and the network panel
+   share the port, so only one of them runs at a time.
+2. On the PC, start it: *Start > phnt > phnt panel (network)* (administrators), or `phnt panel --web --network`.
+   It also opens the panel in the PC's own browser as before.
 3. In the chat, ask Claude for panel access. Claude gives you a link with a one-time code
    (`https://<pc>:8773/?code=XXXXXXXX`: one use, 5 minutes) and the certificate's SHA-256 fingerprint. On the PC
    itself, `phnt panel-code` prints the same.
@@ -139,7 +142,8 @@ chat:
    that browser stays connected until the panel restarts (or 12 h). A used or expired link says to ask for a new
    one.
 
-It is HTTPS with a certificate phnt makes once for the PC's names (in `%USERPROFILE%\phnt\panel\tls`). To use a
+It is HTTPS with a certificate phnt makes once for the PC's names (in `C:\ProgramData\phnt\tls`, made by the
+installer; `%USERPROFILE%\phnt\panel\tls` without the facility folder). To use a
 certificate from a known authority instead (for an MIT host name, from MIT's IT), put it there as `cert.pem` (with
 its chain) and `key.pem`: browsers then trust it without a warning; the fingerprint the chat gives is then that
 certificate's. A Let's Encrypt certificate cannot come with the installer: Let's Encrypt must see the name proven
@@ -174,7 +178,8 @@ the Claude app). On a Mac:
    ```
    If it says it needs tkinter: `python3 -c "import tkinter; print(tkinter.TkVersion)"` fails too; with Homebrew,
    install the one for your Python's version (`python3 --version`), e.g. `brew install python-tk@3.13`.
-   It runs `phnt panel-feed` on the PC with the installer's Python (`--python PATH` for another one), which reads
+   It runs `phnt panel-feed` on the PC (on its PATH; `--python PATH` for another phnt, such as a per-user install
+   of before 2026.12.03.17, `C:\Users\<you>\AppData\Local\Programs\phnt\python\python.exe`), which reads
    the instrument there and sends what the window shows once a second; STOP and Yes/No go back over the same
    connection. If the connection drops, the window says so and connects again every 5 s. The PC needs phnt
    2026.12.01.6 or later (`panel-feed`); with an older one the window says to install the latest setup there.

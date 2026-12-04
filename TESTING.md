@@ -251,6 +251,16 @@ time within ~30 % of the estimate, nothing outside the survey, everything put ba
 Step 1 (2026.12.03.11), at the XL PC. Before: note the profile's `reviewed` and the holder map; a second Windows
 account (or `phnt-mcp --access user` from the Mac) for the user's side.
 
+**U0 The per-machine installer** (2026.12.03.17), first, at the XL PC, logged in as the account the per-user phnt
+was installed with. Before: note `phnt status` (profile `reviewed`) and your Claude app's `phnt` entry. Run
+`phnt-setup-2026.12.03.17.exe` (administrator prompt), add on the Admins page the account your Mac logs in as if it
+differs. Pass: the per-user phnt gone (`%LOCALAPPDATA%\Programs\phnt`, its Start menu); `C:\Program Files\phnt`;
+`C:\ProgramData\phnt` with the profile still reviewed, the holder map, `live\`, `tls\`, the policy with you (and
+the Admins page's accounts) as admins; *Start > phnt* has *phnt session* for everyone, *phnt admin* for
+administrators; `icacls C:\ProgramData\phnt\live` shows `BUILTIN\Users:(OI)(CI)(M)`; `netsh advfirewall firewall
+show rule name="phnt session"`; on the Mac, the entry changed to `"phnt-mcp"` (connect.txt) and a new chat reads the
+instrument as before. Then U1 is already done (check its pass list) and U2–U7 follow.
+
 **U1 The facility folder.** In a console run as Administrator: `phnt admin init`. Pass: `C:\ProgramData\phnt` with
 facility.json, profile.json (still reviewed), the holder map, policy.json (nobody allowed, you an admin), `tls\` with
 the certificate, `live\`; the output says `permissions: set`; `icacls C:\ProgramData\phnt\live` shows

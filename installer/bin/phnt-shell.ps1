@@ -13,5 +13,13 @@ Write-Host "  phnt connect                    how the Claude app on another comp
 Write-Host "  phnt connect check              starts the MCP server here and lists its tools"
 Write-Host "  phnt --help                     every command"
 Write-Host ""
-Write-Host "Guides: $bin\..\docs   Your data: $HOME\phnt   Results: $HOME\phnt_runs"
+$fac = Join-Path $env:ProgramData 'phnt'
+if (Test-Path (Join-Path $fac 'facility.json')) {
+    Write-Host "  phnt admin                       (as an administrator) who may run what: the admin page"
+    Write-Host "  phnt session                    a session for your own computer's chat (Start > phnt > phnt session)"
+    Write-Host ""
+    Write-Host "Guides: $bin\..\docs   The instrument's state: $fac   Your results: $HOME\phnt_runs"
+} else {
+    Write-Host "Guides: $bin\..\docs   Your data: $HOME\phnt   Results: $HOME\phnt_runs"
+}
 Write-Host ""

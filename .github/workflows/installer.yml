@@ -95,25 +95,53 @@ jobs:
           $g = Get-Content "$env:USERPROFILE\.gemini\settings.json" -Raw | ConvertFrom-Json
           if ($g.mcpServers.'phnt-sem') { throw "the uninstaller left the Gemini entry" }
 
-      - name: Install silently and test
+      - name: Install for every account, silently, and test (the runner is elevated, as an administrator installs)
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist\phnt-setup-*.exe | Select-Object -First 1
-          $p = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
-          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\phnt panel (browser).lnk") { throw "the log-in option is ticked by default" }
-          $dir = "$env:LOCALAPPDATA\Programs\phnt"
+          $p = Start-Process $exe.FullName -ArgumentList "/S", "/ADMINS=$env:USERDOMAIN\phntsecondadmin" -Wait -PassThru
+          $dir = "$env:ProgramFiles\phnt"
+          $fac = "$env:ProgramData\phnt"
+          $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\phnt"
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" }
           # 2: installed with warnings (here: PyPhenom is not on a GitHub runner); anything else but 0 fails
           if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { throw "installer exit code $($p.ExitCode)" }
           if (-not (Select-String -Path "$dir\install.log" -Pattern "the MCP server loads" -Quiet)) { throw "the MCP server did not load" }
+          # per machine: HKLM, every account's Start menu, administrators-only shortcuts, the machine PATH, the firewall
+          if (-not (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\phnt")) { throw "no HKLM uninstall entry" }
+          foreach ($l in @("phnt session", "phnt PowerShell", "phnt panel (browser)", "phnt admin", "Uninstall phnt")) {
+            if (-not (Test-Path "$menu\$l.lnk")) { throw "no Start menu shortcut '$l' for every account" }
+          }
+          $acl = (icacls "$menu\phnt admin.lnk") -join "`n"
+          if ($acl -match "BUILTIN\\Users") { $acl; throw "'phnt admin' is visible to Users" }
+          $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if (-not ($mp -split ";" | Where-Object { $_ -ieq "$dir\bin" })) { throw "phnt's bin is not on the machine PATH" }
+          netsh advfirewall firewall show rule name="phnt session"
+          if ($LASTEXITCODE -ne 0) { throw "no firewall rule 'phnt session'" }
+          # the facility folder: its files, the admins, the permissions
+          foreach ($f in @("facility.json", "policy.json", "live", "usage", "tls\cert.pem", "connect.txt")) {
+            if (-not (Test-Path "$fac\$f")) { throw "the facility folder has no $f" }
+          }
+          $pol = Get-Content "$fac\policy.json" -Raw | ConvertFrom-Json
+          if (-not ($pol.admins | Where-Object { $_ -like "*phntsecondadmin" })) { $pol.admins; throw "the second admin is not in the policy" }
+          if (-not ($pol.admins | Where-Object { $_ -like "*$env:USERNAME" })) { $pol.admins; throw "the installing account is not an admin" }
+          $a1 = (icacls "$fac\policy.json") -join "`n"
+          if (-not ($a1 -match "BUILTIN\\Users:\(R\)")) { $a1; throw "policy.json is not read-only for Users" }
+          $a2 = (icacls "$fac\live") -join "`n"
+          if (-not ($a2 -match "BUILTIN\\Users:\(OI\)\(CI\)\(M\)")) { $a2; throw "live is not changeable by Users" }
+          $a3 = (icacls "$fac") -join "`n"
+          if ($a3 -match "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { $a3; throw "the facility folder itself is changeable by Users" }
+          if (-not (Select-String -Path "$fac\connect.txt" -Pattern '"phnt-mcp"' -Quiet)) { throw "connect.txt does not give phnt-mcp" }
+          if (-not (Test-Path "$dir\docs\ADMIN_GUIDE.html")) { throw "docs\ADMIN_GUIDE.html missing" }
+          # the commands, from the install folder (this step's PATH predates the install)
           & "$dir\bin\phnt.cmd" --version
           if ($LASTEXITCODE -ne 0) { throw "phnt --version failed" }
           & "$dir\python\python.exe" -m phenom_translator.winsetup check
           if ($LASTEXITCODE -ne 0) { throw "winsetup check failed" }
-          if (-not (Test-Path "$dir\docs\INSTALL.html")) { throw "docs\INSTALL.html missing" }
-          if (-not (Test-Path "$env:USERPROFILE\phnt\connect.txt")) { throw "connect.txt was not written" }
-          Get-Content "$env:USERPROFILE\phnt\connect.txt"
           $env:PHNT_MODE = "fake"
+          & "$dir\bin\phnt.cmd" status | Out-File -Encoding utf8 st.json
+          $st0 = Get-Content st.json -Raw | ConvertFrom-Json
+          if (-not $st0.settings.facility_active) { Get-Content st.json; throw "phnt status: the facility is not active" }
           & "$dir\bin\phnt.cmd" instrument status | Out-File -Encoding utf8 status.json
           $s = Get-Content status.json -Raw | ConvertFrom-Json
           if (-not $s.ok -or -not $s.summary.can_image) { Get-Content status.json; throw "instrument status on the fake XL failed" }
@@ -121,20 +149,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content validate.json; throw "the examples do not validate" }
           & "$dir\bin\phnt.cmd" connect check
           if ($LASTEXITCODE -ne 0) { throw "the MCP server does not start as an app would" }
-          # the operator panel: tkinter in the bundled Python, the window opens and closes
           & "$dir\python\python.exe" -c "import tkinter; r = tkinter.Tk(); print('tk', tkinter.TkVersion); r.destroy()"
           if ($LASTEXITCODE -ne 0) { throw "tkinter does not work in the bundled Python" }
-          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt\phnt panel.lnk")) { throw "no panel shortcut" }
           & "$dir\python\python.exe" -m phenom_translator.cli panel --close-after 5
           if ($LASTEXITCODE -ne 0) { throw "the panel did not open and close" }
           & "$dir\python\python.exe" -m phenom_translator.cli panel --web --no-browser --close-after 3
           if ($LASTEXITCODE -ne 0) { throw "the web panel did not start and stop" }
-          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt\phnt panel (browser).lnk")) { throw "no browser panel shortcut" }
-          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt\phnt panel (network).lnk")) { throw "no network panel shortcut" }
           & "$dir\python\python.exe" -m phenom_translator.cli panel --web --network --network-port 18773 --no-browser --close-after 4
           if ($LASTEXITCODE -ne 0) { throw "the network panel did not start and stop" }
-          if (-not (Test-Path "$env:USERPROFILE\phnt\panel\tls\cert.pem")) { throw "no certificate made for the network panel" }
-          # a request on the fake XL, through the detached runner as on the instrument PC
+          # a request on the fake XL, through the detached runner, as an admin
           $env:PHNT_CONFIRM = "never"
           '{"a": {"kind": "image", "setup": {"kv": 10}, "acquire": {"size_px": [256, 256], "frames": 1}}, "b": {"kind": "navcam", "navcam": {"overview": true}}}' | Out-File -Encoding ascii studies.json
           $r = & "$dir\bin\phnt.cmd" run studies.json | Out-String | ConvertFrom-Json
@@ -145,29 +168,99 @@ jobs:
             if ($final -contains $st.state) { break }
             Start-Sleep -Milliseconds 500
           }
-          $st | ConvertTo-Json -Depth 6
           if ($st.state -ne "done" -or -not $st.results.a.ok -or -not $st.results.b.ok) {
-            Get-Content "$env:USERPROFILE\phnt_runs\$($r.request)\runner.log"; throw "the request on the fake XL did not finish"
+            $st | ConvertTo-Json -Depth 6; Get-Content "$env:USERPROFILE\phnt_runs\$($r.request)\runner.log"; throw "the request on the fake XL did not finish"
           }
-          # an update over a phnt still running (as the Claude app's server over SSH): the installer ends it itself
+          if (-not (Select-String -Path "$fac\usage\*.jsonl" -Pattern $r.request -SimpleMatch -Quiet)) { throw "no usage line for the request" }
+          # a session with the installed phnt, the client pairing over HTTPS, one image through it
+          & "$dir\python\python.exe" tools\ci_session_check.py 18774
+          if ($LASTEXITCODE -ne 0) { throw "the session check failed" }
+          # an update over a running phnt and a running session: the installer ends them, the session records its end
           $hold = Start-Process "$dir\python\python.exe" -ArgumentList "-c", "import time; time.sleep(600)" -PassThru
-          Start-Sleep -Seconds 2
-          $p2 = Start-Process $exe.FullName -ArgumentList "/S /WEBPANEL" -Wait -PassThru
+          @(
+            "import threading, time",
+            "from phenom_translator import sessions",
+            "s = sessions.Session(port=18775, network_host='127.0.0.1')",
+            "threading.Thread(target=s.server.serve_forever, daemon=True).start()",
+            "while not s.tick():",
+            "    time.sleep(0.5)",
+            "time.sleep(60)"
+          ) | Set-Content -Encoding ascii "$env:RUNNER_TEMP\sess.py"
+          $sess = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:RUNNER_TEMP\sess.py`"" -PassThru
+          Start-Sleep -Seconds 6
+          if (-not (Test-Path "$fac\live\session.json")) { throw "the test session did not start" }
+          $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 5 }
           if ($p2.ExitCode -ne 0 -and $p2.ExitCode -ne 2) { throw "the update over a running phnt failed ($($p2.ExitCode))" }
-          $hold.Refresh()
+          $hold.Refresh(); $sess.Refresh()
           if (-not $hold.HasExited) { throw "the installer did not end phnt's running process" }
-          # the install marker gone (phnt would refuse to start), the previous files moved aside and removed
+          if (-not $sess.HasExited) { throw "the installer did not end the session" }
+          if (-not (Select-String -Path "$fac\usage\*.jsonl" -Pattern "the phnt installer" -Quiet)) { Get-Content "$fac\usage\*.jsonl"; throw "the session's end by the installer is not in the usage log" }
           if (Test-Path "$dir\phnt-installing") { throw "phnt-installing left behind" }
-          if (Test-Path "$dir\.old") { Get-ChildItem "$dir\.old" -Recurse | Select-Object -First 5; Write-Host "note: .old still holds files (deleted at the next installation)" }
-          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\phnt panel (browser).lnk")) { throw "/WEBPANEL did not add the log-in shortcut" }
+          $pol = Get-Content "$fac\policy.json" -Raw | ConvertFrom-Json
+          if (($pol.admins | Where-Object { $_ -like "*phntsecondadmin" }).Count -ne 1) { throw "the second admin was lost or doubled by the update" }
           & "$dir\bin\phnt.cmd" --version
-          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
-          Start-Sleep -Seconds 15
-          if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
-          if (-not (Test-Path "$env:USERPROFILE\phnt\connect.txt")) { throw "the uninstaller removed the user's data" }
-          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\phnt") { throw "the uninstaller left the Start menu folder" }
-          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\phnt panel (browser).lnk") { throw "the uninstaller left the log-in shortcut" }
+
+      - name: A second Windows account sees what a user sees
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dir = "$env:ProgramFiles\phnt"
+          $fac = "$env:ProgramData\phnt"
+          $pw = "Ph-" + [guid]::NewGuid().ToString("N").Substring(0, 12) + "!a1"
+          net user phntuser $pw /add | Out-Null
+          $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\phntuser", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $code = @'
+          import json
+          from pathlib import Path
+          from phenom_translator import config, facility
+          f = config.facility_dir()
+          def can_write(p):
+              try:
+                  with open(p, "a"):
+                      pass
+                  return True
+              except OSError:
+                  return False
+          out = {"user": facility.current_user(), "mode": facility.access()["mode"],
+                 "policy_write": can_write(f / "policy.json"), "root_write": can_write(f / "x_by_user.txt"),
+                 "live_write": can_write(f / "live" / "x_by_user.txt"),
+                 "usage_own": can_write(f / "usage" / "x_own.jsonl")}
+          Path(r"C:\Users\Public\phnt_second.json").write_text(json.dumps(out))
+          '@
+          Set-Content -Encoding ascii C:\Users\Public\phnt_second.py $code
+          Start-Process "$dir\python\python.exe" -ArgumentList "C:\Users\Public\phnt_second.py" -Credential $cred -Wait -WorkingDirectory "C:\Users\Public" -LoadUserProfile
+          $o = Get-Content C:\Users\Public\phnt_second.json -Raw | ConvertFrom-Json
+          $o | ConvertTo-Json
+          $bad = @()
+          if ($o.mode -ne "user") { $bad += "mode $($o.mode), not user" }
+          if ($o.policy_write) { $bad += "could write policy.json" }
+          if ($o.root_write) { $bad += "could write in the facility folder itself" }
+          if (-not $o.live_write) { $bad += "could not write in live" }
+          if (-not $o.usage_own) { $bad += "could not add its own usage file" }
+          Remove-Item "$fac\live\x_by_user.txt", "$fac\usage\x_own.jsonl" -ErrorAction SilentlyContinue
+          net user phntuser /delete | Out-Null
+          if ($bad) { throw ($bad -join "; ") }
+
+      - name: Uninstall, and check what is removed and what is kept
+        shell: pwsh
+        run: |
+          $dir = "$env:ProgramFiles\phnt"
+          $fac = "$env:ProgramData\phnt"
+          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          Remove-Item "$dir\uninstall.exe" -ErrorAction SilentlyContinue
+          $bad = @()
+          if (Test-Path "$dir\python") { $bad += "program files left" }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\phnt") { $bad += "Start menu left" }
+          if (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\phnt") { $bad += "HKLM uninstall entry left" }
+          netsh advfirewall firewall show rule name="phnt session" | Out-Null
+          if ($LASTEXITCODE -eq 0) { $bad += "firewall rule left" }
+          $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($mp -split ";" | Where-Object { $_ -ieq "$dir\bin" }) { $bad += "machine PATH entry left" }
+          if (-not (Test-Path "$fac\policy.json")) { $bad += "the facility folder was removed" }
+          if ($bad) { throw ($bad -join "; ") }
+          Write-Host "uninstall: everything removed, the facility folder kept"
+          exit 0
 
       - uses: actions/upload-artifact@v6
         if: always()

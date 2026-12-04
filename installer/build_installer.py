@@ -47,7 +47,7 @@ EXTRAS = "mcp"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
 WINDOWS_ONLY = ["pywin32>=306", "colorama"]
-DOCS = ["README.md", "INSTALL.md", "TESTING.md", "CHANGELOG.md"]
+DOCS = ["README.md", "INSTALL.md", "ADMIN_GUIDE.md", "USER_GUIDE.md", "TESTING.md", "CHANGELOG.md"]
 
 CSS = """body{font-family:Segoe UI,system-ui,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;
 color:#1d1d1f}code,pre{font-family:Consolas,monospace;background:#f3f3f3}pre{padding:.8em;overflow-x:auto}

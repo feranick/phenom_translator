@@ -358,6 +358,11 @@ with its field fixes from the start:
   measurement (Nicola, 2026-12-03, as ls6t). For step 4: the facility folder needs Modify for Users on the session
   and usage files (a user's session replaces another account's session.json and removes the admin's
   session_end.json; ProgramData's default gives Users only their own files).
+- **Step 4 (2026.12.03.17): done.** The per-machine installer: `installer/phnt.nsi` (admin, Program Files, HKLM,
+  every account's Start menu with administrators-only shortcuts, the Admins page, the firewall rule, the per-user
+  phnt removed), `winsetup install --machine --admins` (facility folder, machine PATH, connect.txt with
+  `phnt-mcp`, permissions last), `phnt-end.ps1` ending a session first, `phnt panel/admin --ssh` on the PATH,
+  `tools/ci_session_check.py`, CI on an elevated runner. Next: **step 5, U0–U7 at the XL**.
 - **2026.12.03.16, the client installer** (Nicola: one executable with no Node; NSIS on Windows; a one-line
   `curl | sh` on macOS for now, no Apple Developer ID; phnt only; a document for ls6t). `install`/`uninstall`/
   `status` in the client itself (`mcpb/server/index.js`), `installer/build_client_exe.py` (Node SEA),

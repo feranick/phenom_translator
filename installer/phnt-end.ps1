@@ -9,6 +9,10 @@
 #    panels too, also when this account cannot see or end them: processes Windows' SSH server started elevated, as it
 #    does for an administrator account (2026-12-01: "no phnt process is running", yet python.exe stayed in use).
 #    A runner treats it as STOP.
+# 0b. A facility session (C:\ProgramData\phnt\live\session.json, its process alive; 2026.12.03.17) is asked to end
+#    the way the admin page does (session_end.json, written as UTF-8 without a BOM: Windows PowerShell's -Encoding
+#    UTF8 writes one, which Python's json refuses), so it records its own end in the usage log; up to 15 s. Its
+#    running request is not stopped by this (step 1 does that, as for any request).
 # 1. A request not finished gets STOP (its folder's 'stop' file, as the cancel tool and the panel's STOP) and up to
 #    RunnerWaitS s to stop cleanly: the runner puts kV, spot, field width and WD back and releases the instrument.
 #    A runner is never ended before it was asked to stop.
@@ -85,6 +89,32 @@ if (Test-Path -LiteralPath (Join-Path $InstDir 'python')) {
     } catch { Say "could not write $exitFile : $_" }
 }
 
+# ---- 0b. a facility session: asked to end as the admin page does
+$facility = if ($env:PHNT_FACILITY) { $env:PHNT_FACILITY } else { Join-Path $env:ProgramData 'phnt' }
+$facilityOn = Test-Path -LiteralPath (Join-Path $facility 'facility.json')
+if ($facilityOn) {
+    $sessFile = Join-Path $facility 'live\session.json'
+    $s = Read-Json $sessFile
+    if ($s -and $s.pid -and -not $s.ended -and (Get-Process -Id ([int]$s.pid) -ErrorAction SilentlyContinue)) {
+        $json = @{ by = '(the phnt installer, for an update)'; time = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+                   stop_request = $false; pid = [int]$s.pid } | ConvertTo-Json -Compress
+        $end = Join-Path $facility 'session_end.json'
+        try {
+            [IO.File]::WriteAllText("$end.tmp", $json, (New-Object System.Text.UTF8Encoding $false))
+            Move-Item -Force -LiteralPath "$end.tmp" -Destination $end
+            Say "asked the session of $($s.user) to end, for the update"
+            $t0 = Get-Date
+            do {
+                Start-Sleep -Milliseconds 500
+                $s2 = Read-Json $sessFile
+                if (-not $s2 -or $s2.ended -or -not (Get-Process -Id ([int]$s.pid) -ErrorAction SilentlyContinue)) { break }
+            } while (((Get-Date) - $t0).TotalSeconds -lt 15)
+            $s2 = Read-Json $sessFile
+            if ($s2 -and $s2.ended) { Say "the session ended: $($s2.ended)" } else { Say "the session did not end by itself within 15 s: its process is ended next" }
+        } catch { Say "could not ask the session to end: $_" }
+    }
+}
+
 # ---- 1. requests not finished: asked to stop first
 $homeDir = if ($env:PHNT_HOME) { $env:PHNT_HOME } else { Join-Path $env:USERPROFILE 'phnt' }
 $outDir = if ($env:PHNT_OUT) { $env:PHNT_OUT } else { Join-Path $env:USERPROFILE 'phnt_runs' }
@@ -94,12 +124,18 @@ function Add-Folder([string]$f) {
     if ($f -and (Test-Path -LiteralPath (Join-Path $f 'request.json'))) { $folders.Add($f) }
 }
 
-# the lock's holder (the XL's, and the simulators')
-foreach ($lock in @((Join-Path $homeDir 'instrument.lock'), (Join-Path $outDir 'sim_instrument.lock'))) {
+# the lock's holder (the XL's, and the simulators'); on a facility PC the lock is the facility's, and its request may
+# be another account's: looked for in every account's phnt_runs (this script runs elevated there)
+$locks = @((Join-Path $homeDir 'instrument.lock'), (Join-Path $outDir 'sim_instrument.lock'))
+if ($facilityOn) { $locks += @((Join-Path $facility 'live\instrument.lock'), (Join-Path $facility 'live\sim_instrument.lock')) }
+$profiles = @(Get-ChildItem -LiteralPath (Split-Path $env:PUBLIC -Parent) -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+foreach ($lock in $locks) {
     $l = Read-Json $lock
     if ($l -and $l.request) {
         $r = [string]$l.request
-        if (Test-Path -LiteralPath (Join-Path $r 'request.json')) { Add-Folder $r } else { Add-Folder (Join-Path $outDir $r) }
+        if (Test-Path -LiteralPath (Join-Path $r 'request.json')) { Add-Folder $r; continue }
+        Add-Folder (Join-Path $outDir $r)
+        foreach ($p in $profiles) { Add-Folder (Join-Path (Join-Path $p 'phnt_runs') $r) }
     }
 }
 # runners of this installation, wherever their PHNT_HOME / PHNT_OUT point (an app's MCP settings)

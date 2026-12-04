@@ -67,9 +67,19 @@ Only if the installer does not cover your app, or you prefer to set it up yourse
 
 #### The client alone, no Node.js
 
-The release also has the client built for each computer: `phnt-client-windows-x64.exe`, `phnt-client-macos-arm64.gz`
-(Apple Silicon), `phnt-client-macos-x64.gz` (Intel), `phnt-client-linux-x64.gz`. Unzip, keep it somewhere permanent,
-and give its full path as the `command` of the entries below, with no `args`.
+The program the installer puts in place (1b) can also be added by hand to an app the installer does not cover.
+
+- **If you ran the installer already**, it is there: on Windows
+  `C:\Users\you\AppData\Local\Programs\phnt-client\phnt-client.exe`, on a Mac or Linux
+  `/Users/you/.phnt-client/bin/phnt-client` (Linux: `/home/you/...`). Give that full path as the `command` of the
+  entries below, with no `args`.
+- **Without the installer**, download it from the release page,
+  <https://github.com/feranick/phenom_translator/releases/latest> (under *Assets*): `phnt-client-windows-x64.exe`,
+  `phnt-client-macos-arm64.gz` (Apple Silicon), `phnt-client-macos-x64.gz` (Intel) or `phnt-client-linux-x64.gz`.
+  Keep it somewhere permanent and give its full path as above. On a Mac or Linux, unzip it and make it runnable
+  (`gunzip phnt-client-macos-arm64.gz && chmod +x phnt-client-macos-arm64`); on a Mac, a file downloaded with a browser
+  is also blocked by Gatekeeper until you run `xattr -d com.apple.quarantine phnt-client-macos-arm64` (the installer's
+  one line avoids both steps).
 
 #### With Node.js: the client script
 

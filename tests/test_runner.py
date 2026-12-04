@@ -300,8 +300,7 @@ def test_ssh_command_for_the_panel():
     cmd = panel.ssh_command("operator@sem-pc.example.edu")
     assert cmd[:7] == ["ssh", "-T", "-x", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
     assert cmd[7] == "operator@sem-pc.example.edu"
-    assert cmd[8] == ('"C:\\Users\\operator\\AppData\\Local\\Programs\\phnt\\python\\python.exe" -m '
-                      'phenom_translator.cli panel-feed')
+    assert cmd[8] == "phnt panel-feed"                     # on every account's PATH (the per-machine installer)
     assert panel.ssh_command("u@h", python=r"C:\Program Files\Python312\python.exe")[8].startswith(
         '"C:\\Program Files\\Python312\\python.exe" -m')
 
