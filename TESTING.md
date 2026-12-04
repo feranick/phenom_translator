@@ -273,6 +273,13 @@ port had closed, said "the session has probably ended ... pair again"; the usage
 "requests": 0, "outcome": "ended at the Phenom"` and `session.json` kept with `"ended"`. Not yet: U2, U3, U5, U6 and
 the user's side of U4/U7 (the second account), U7b (the client installer).
 
+U2 passes (same night): *Start > phnt > phnt admin* opened the page with write access; kV max 25 refused with "the
+policy is not valid: limits.kv_max 25 is above the instrument's own 15 (the profile's limits)" and nothing saved;
+`WIN\testuser` added (allowed, image and navcam, kV cap 10), removed and added again, each a line in *Changes* with
+its author, after the installer's "admins added by the installer: WIN\jalavall"; `phnt admin` in a non-elevated
+PowerShell gave the read-only page; `phnt admin --ssh ferralis@brkrspc-sem1.mit.edu` from the Mac gave the writable
+one. Found: an admin's row (from the usage log) showed the defaults' "Allowed: no": fixed in 2026.12.03.19.
+
 **U1 The facility folder.** In a console run as Administrator: `phnt admin init`. Pass: `C:\ProgramData\phnt` with
 facility.json, profile.json (still reviewed), the holder map, policy.json (nobody allowed, you an admin), `tls\` with
 the certificate, `live\`; the output says `permissions: set`; `icacls C:\ProgramData\phnt\live` shows

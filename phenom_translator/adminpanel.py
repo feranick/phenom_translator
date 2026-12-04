@@ -387,9 +387,12 @@ function render(){
    · longest session <input type="number" step="any" id="d_sess" value="${D.session_hours_max??""}" ${ro}> h</p>
    <p>Kinds: ${kindsBox("d_kinds",D.kinds||[])}</p><button class="p" id="saveDef" ${ro}>Save defaults</button></section>`;
   h+=`<section><h2>Users</h2><div class="scroll"><table><tr><th>Account</th><th>Allowed</th><th>Kinds</th><th>Unsup.</th><th>Request / session h</th><th>kV cap</th><th>Contact</th><th>Last use</th><th>Requests</th><th></th></tr>`+
-    S.users.map((u,i)=>{const e=u.effective;return `<tr><td>${esc(u.user)}${u.own?"":' <span class="tag">(defaults)</span>'}${u.admin?'<br><span class="tag">admin: not limited by the policy</span>':""}</td>
-    <td>${e.allowed?"yes":"no"}</td><td>${esc((e.kinds||[]).join(", "))}</td><td>${e.unsupervised?"yes":"no"}</td>
-    <td class="n">${e.limits.request_hours_max??""} / ${e.session_hours_max??""}</td><td class="n">${e.limits.kv_max??""}</td>
+    S.users.map((u,i)=>{const e=u.effective;const A=u.admin;
+    // an admin is not limited by the policy: its row says so, instead of the defaults' "Allowed: no" (2026-12-04, U2)
+    const note=A?`<br><span class="tag">admin: every tool, the instrument's own limits${u.own?"; its own settings (Edit) apply only if it stops being an admin":""}</span>`:"";
+    return `<tr><td>${esc(u.user)}${(u.own||A)?"":' <span class="tag">(defaults)</span>'}${note}</td>
+    <td>${A?"<b>admin</b>":(e.allowed?"yes":"no")}</td><td>${A?"every kind":esc((e.kinds||[]).join(", "))}</td><td>${A?"yes":(e.unsupervised?"yes":"no")}</td>
+    <td class="n">${A?"&ndash; / 12+":`${e.limits.request_hours_max??""} / ${e.session_hours_max??""}`}</td><td class="n">${A?"the instrument's":(e.limits.kv_max??"")}</td>
     <td>${esc(u.row?.name||"")} ${esc(u.row?.email||"")}</td><td>${esc(u.last_use||"")}</td><td class="n">${u.requests}</td>
     <td><button data-edit="${i}" ${ro}>Edit</button></td></tr>`}).join("")+`</table></div>
     <p><input type="text" id="newUser" placeholder="DOMAIN\\user" ${ro}> <button id="addUser" ${ro}>Add an account</button></p><div id="editor"></div></section>`;

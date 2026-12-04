@@ -183,6 +183,12 @@ def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
     assert facility.load_policy()[0]["limits"]["kv_max"] != 999
     src.act("remove_user", {"user": "win\\JDOE"})
     assert "WIN\\jdoe" not in facility.load_policy()[0]["users"]
+    # an admin's row is marked as such (the page then says "admin", not the defaults' "Allowed: no": 2026-12-04, U2)
+    facility.record_usage({"type": "session", "user": facility.current_user(), "start": "2026-12-04 00:31:26",
+                           "end": "2026-12-04 00:33:14", "minutes": 1.8, "requests": 0, "outcome": "ended"})
+    rows = {facility.norm(u["user"]): u for u in src.state()["users"]}
+    assert rows[facility.norm(facility.current_user())]["admin"] is True
+    assert "<b>admin</b>" in adminpanel.PAGE and "every kind" in adminpanel.PAGE
     _as_user(monkeypatch)
     assert not src.who()["ok"]
     with pytest.raises(adminpanel.Refused):

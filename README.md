@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.19 | 2c | The admin page marks an admin's row as admin (it showed the defaults' "Allowed: no") |
 | 2026.12.03.18 | 2c | A session is known by an id of its own, not its start time (CI: two sessions in one millisecond were taken for one) |
 | 2026.12.03.17 | 2c | User mode, step 4: the per-machine installer (Program Files, every account's Start menu and PATH, the facility folder with the Admins page, the firewall rule for sessions; the per-user phnt removed, its data kept); the SSH entry is now `phnt-mcp` (INSTALL.md) |
 | 2026.12.03.16 | 2c | The client as one program with no Node.js, and installers that add it to the chat apps: `phnt-client-setup.exe` (Windows), one `curl … \| sh` line (Mac, Linux); `phnt-client install / uninstall / status` (USER_GUIDE.md 1b; for ls6t: docs/CLIENT_INSTALLER_FOR_LS6T.md) |
