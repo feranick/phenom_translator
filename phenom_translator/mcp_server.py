@@ -67,7 +67,10 @@ study's stub, survey_status, end_survey. Inside a survey no question is asked: n
 approved by anyone but the person who answered its question.
 Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
 (setup.kv "Analysis", setup.spot "Map"). Limits come from the profile a person reviewed; the LLM cannot change them:
-give the person the command (phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s."""
+give the person the command (phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s.
+Facility PC: study_format's status.facility says whom you act for. As a facility user, the admin's policy sets the
+kinds and caps: a refusal that names the facility's policy or ends "ask the instrument's admin" means tell the person
+to ask the instrument's admin (never try to get round it); only this account's own requests are reachable."""
 
 server = _Server("phenom-translator", instructions=INSTRUCTIONS)
 
@@ -225,7 +228,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--http", type=int, help="serve MCP over streamable HTTP on this port (default: stdio)")
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--access", choices=["user"], help="act as a facility user whatever this account is (an admin "
+                    "trying user mode; only lowers rights): PHNT_ACCESS=user")
     a = ap.parse_args()
+    if a.access == "user":
+        import os
+        os.environ["PHNT_ACCESS"] = "user"
     from . import lifecycle
     lifecycle.watch_exit()                      # the setup's request to end (it may not see this process)
     if a.http is None:

@@ -214,18 +214,8 @@ class _NetHandler(BaseHTTPRequestHandler):
         return False
 
     def _send(self, code, body: bytes, ctype: str, extra: dict | None = None):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Strict-Transport-Security", "max-age=86400")
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        from . import http_util
+        http_util.send(self, code, body, ctype, extra, https=True)
 
     def _gone(self, msg: str, code: int = 401):
         self._send(code, GONE.replace("__MSG__", msg).encode("utf-8"), "text/html; charset=utf-8")
@@ -260,17 +250,15 @@ class _NetHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._send(403, b"forbidden", "text/plain")
+        from . import http_util
         path = urlparse(self.path).path
-        n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(min(n, 10000))
+        body, err = http_util.read_json(self, 10000)
+        if err:
+            return self._send(err[0], err[1].encode(), "text/plain")
         if not self._session():
             return self._send(401, b"pair first", "text/plain")
-        if self.headers.get("X-Phnt") != "1":
-            return self._send(403, b"missing X-Phnt", "text/plain")
-        try:
-            body = json.loads(raw or b"{}")
-        except ValueError:
-            return self._send(400, b"a JSON body", "text/plain")
+        if not http_util.post_ok(self):
+            return self._send(403, b"missing X-Phnt, or another site's Origin", "text/plain")
         if path == "/stop":
             self.server.src.stop(body.get("request"))
         elif path == "/answer" and body.get("request"):
@@ -282,6 +270,11 @@ class _NetHandler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = False                # and, on Windows, exclusive: nothing listens beside it
+
+    def server_bind(self):
+        from . import http_util
+        http_util.exclusive_bind(self)
 
     def handle_error(self, request, client_address):
         pass                                   # a browser refusing the certificate, a port scan: not worth a trace
@@ -289,7 +282,10 @@ class _Server(ThreadingHTTPServer):
 
 def make_server(src, port: int = PORT, bind: str = "0.0.0.0") -> ThreadingHTTPServer:
     tls = ensure_cert()
-    httpd = _Server((bind, port), _NetHandler)
+    try:
+        httpd = _Server((bind, port), _NetHandler)
+    except OSError as e:
+        raise RuntimeError(f"port {port} {port_in_use(port)} ({e})") from e
     httpd.daemon_threads = True
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -307,6 +303,16 @@ def make_server(src, port: int = PORT, bind: str = "0.0.0.0") -> ThreadingHTTPSe
         "url": httpd.url, "port": httpd.port, "fingerprint": tls["fingerprint"], "pid": os.getpid(),
         "started": time.strftime("%Y-%m-%d %H:%M:%S"), "certificate": tls["cert"]})
     return httpd
+
+
+def port_in_use(port: int) -> str:
+    """Who holds the port: phnt's network panel (by its web.json) or another program."""
+    d = store.read_json(panel_dir() / "web.json")
+    if d.get("port") == port and d.get("pid"):
+        from .runner import pid_alive
+        if pid_alive(int(d["pid"])):
+            return f"is in use by the phnt network panel (pid {d['pid']}): close it first"
+    return "is in use by another program"
 
 
 def clear_status():

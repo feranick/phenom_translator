@@ -130,7 +130,9 @@ def take_lock(request: str) -> dict | None:
                 return holder
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"request": request, "pid": os.getpid(), "since": time.strftime("%Y-%m-%d %H:%M:%S")}, fh)
+            from . import facility
+            json.dump({"request": request, "pid": os.getpid(), "since": time.strftime("%Y-%m-%d %H:%M:%S"),
+                       "user": facility.current_user()}, fh)
         return None
     return lock_holder() or {"request": "?", "pid": None}
 
@@ -291,6 +293,11 @@ class Run:
         self.id = self.req.get("request") or self.folder.name
         self.studies = self.req.get("studies") or {}
         self.prof = profile.load()
+        pol = self.req.get("policy")
+        if pol and pol.get("limits"):
+            # a facility user's request runs with the caps it was validated with (a lowered cap: the next request)
+            from . import facility
+            self.prof = facility.apply_limits(self.prof, pol["limits"])
         self.stop = threading.Event()
         self.stop_reason = None
         self.allowed_modes: tuple = ()
@@ -640,6 +647,7 @@ class Run:
         by = (self.results.get("confirmations") or [{}])[-1].get("by")
         store.write_json(survey.active_path(), {
             "id": sid, "state": "approved", "approved": time.strftime("%Y-%m-%d %H:%M:%S"), "by": by,
+            "user": self.req.get("user"),
             "survey": sv, "estimate": est, "as_found": {k: v for k, v in self.found.items() if k != "raw"},
             "folder": str(self.folder), "used_s": 0.0, "stubs": {}, "requests": []})
         self.results["survey"] = {"id": sid, "approved": True, "estimate_min": est["minutes"]}
@@ -2670,6 +2678,8 @@ class Run:
             ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok"))
             self.results["state"] = final
             store.write_json(self.folder / "results.json", self.results)
+            from . import facility
+            facility.record_usage(facility.request_usage(self.folder, self.req, self.results, final))
             if self.survey_id and not self.req.get("survey_new") and not self.req.get("survey_end"):
                 try:
                     from . import survey

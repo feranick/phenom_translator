@@ -288,6 +288,10 @@ def check_request(studies: dict, sid: str, prof: dict, warnings: list | None = N
         return [f"survey {sid!r} is not the active survey ({act.get('id') or 'none'}): start_survey first"], studies
     if act.get("state") != "approved":
         return [f"survey {sid} is {act.get('state')}: start a new one (a new Yes) to go on"], studies
+    from . import facility
+    who = act.get("user")
+    if who and facility.norm(who) != facility.norm(facility.current_user()):
+        return [f"survey {sid} is another account's ({who}): start your own"], studies
     sv = act["survey"]
     tl = sv.get("time_limit_min")
     if tl is not None and act.get("used_s", 0.0) / 60.0 >= tl:

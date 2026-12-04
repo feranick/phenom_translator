@@ -246,6 +246,25 @@ WD per stub, minutes against the estimate); no survey active.
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
 
+## Phase 2c: user mode for the facility
+
+Step 1 (2026.12.03.11), at the XL PC. Before: note the profile's `reviewed` and the holder map; a second Windows
+account (or `phnt-mcp --access user` from the Mac) for the user's side.
+
+**U1 The facility folder.** In a console run as Administrator: `phnt admin init`. Pass: `C:\ProgramData\phnt` with
+facility.json, profile.json (still reviewed), the holder map, policy.json (nobody allowed, you an admin); `phnt status`
+shows `facility_active: true`; an image from the Mac over SSH works as before (admin).
+
+**U2 The admin page.** `phnt admin` (elevated) and `phnt admin --ssh you@pc` from the Mac. Pass: limits next to the
+instrument's own; add `WIN\<second account>` allowed for image and navcam with kV 10; a cap above the instrument's is
+refused with its reason; the change in Changes; a non-elevated admin account sees it read-only.
+
+**U3 A user's view.** A chat entry with `phnt-mcp --access user` (or the second account). Pass: before U2's row,
+"not allowed ... ask the instrument's admin"; after it, study_format lists image and navcam only; an image at 15 kV is
+refused in the policy's words; one at 10 kV runs; its usage line in `usage\<account>.jsonl` and the page's Usage;
+the admin's own requests are not in the user's `jobs`; while the admin's request runs, the user sees "another
+account's request".
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

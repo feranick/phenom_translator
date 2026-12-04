@@ -39,6 +39,12 @@
                                      one-time link from the chat (panel_access) or from phnt panel-code
   phnt panel-code                    the network panel's address, a one-time code (5 min) and its fingerprint
   phnt panel-feed                    (on the PC, started by panel --ssh) what the panel shows, as JSON lines
+  phnt admin [--ssh USER@PC] [--python PATH] [--port N] [--no-browser]
+                                     the facility's admin page (policy, users, usage): on the PC in a console run as
+                                     Administrator, or with --ssh on the admin's own computer, fed over SSH
+  phnt admin init                    (an elevated Administrator, once) the facility folder (C:/ProgramData/phnt): this
+                                     account's phnt data copied in, a first policy with nobody allowed
+  phnt admin-feed                    (on the PC, started by admin --ssh) the admin page's data over stdin/stdout
   phnt connect [--user U] [--host H] [--json]
                                      how the Claude app on another computer starts phnt's MCP server here over SSH:
                                      the check command and the app's config entry, with this installation's paths
@@ -116,6 +122,13 @@ def main(argv=None) -> int:
     pf.add_argument("--every", type=float, default=1.0, metavar="S")
     rr = sub.add_parser("run-request")
     rr.add_argument("folder")
+    ad = sub.add_parser("admin")
+    ad.add_argument("action", nargs="?", choices=["init"])
+    ad.add_argument("--ssh", metavar="USER@PC", help="run the page here, fed by the instrument PC over SSH")
+    ad.add_argument("--python", metavar="PATH", help="phnt's Python on the PC (default: the installer's)")
+    ad.add_argument("--port", type=int, default=0)
+    ad.add_argument("--no-browser", action="store_true")
+    sub.add_parser("admin-feed")
     c = sub.add_parser("connect")
     c.add_argument("action", nargs="?", choices=["check"])
     c.add_argument("--user")
@@ -180,6 +193,23 @@ def main(argv=None) -> int:
     elif a.cmd == "run-request":
         from . import runner
         return runner.main(a.folder)
+    elif a.cmd == "admin":
+        from . import adminpanel, facility
+        if a.action == "init":
+            try:
+                out = facility.init()
+            except (PermissionError, RuntimeError) as e:
+                out = {"ok": False, "error": str(e)}
+        else:
+            remote = None
+            if a.ssh:
+                from . import panel
+                remote = f'"{a.python or panel.default_remote_python(a.ssh)}" -m phenom_translator.cli admin-feed'
+            return adminpanel.main(ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
+                                   **({"remote": remote} if remote else {}))
+    elif a.cmd == "admin-feed":
+        from . import adminpanel
+        return adminpanel.feed()
     elif a.cmd == "connect":
         from . import connect
         if a.action == "check":

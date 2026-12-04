@@ -96,6 +96,11 @@ def load() -> dict:
 
 
 def save(p: dict) -> dict:
+    """The profile is the instrument's: on a facility PC only its admins change it (a user's phnt never does)."""
+    if config.facility_active():
+        from . import facility
+        if facility.is_user():
+            raise PermissionError(f"the machine profile is the facility's: {facility.ASK}")
     return store.write_json(config.profile_path(), p)
 
 

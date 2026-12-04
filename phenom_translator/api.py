@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from . import __version__, adapter, config, profile, runner, store
+from . import facility
 from . import format as fmt
 
 PHASE = "5"
@@ -60,13 +61,43 @@ def _version_of(dist: str):
 
 def study_format() -> dict:
     prof = profile.load()
-    return {"version": __version__, **fmt.study_format(prof), "profile": profile.summary(prof),
-            "status": tool_status()}
+    fr = facility.for_request({}, prof)          # a facility user's template shows that account's own caps
+    st = tool_status()
+    fac = facility.status()
+    if fac.get("mode") != "single":
+        st["facility"] = fac
+    out = {"version": __version__, **fmt.study_format(fr["profile"]), "profile": profile.summary(fr["profile"]),
+           "status": st}
+    allowed = (fr["effective"] or {}).get("kinds") if fr["mode"] == "user" else None
+    if allowed is not None and isinstance(out.get("kinds"), dict):
+        out["kinds"] = {k: v for k, v in out["kinds"].items() if k in allowed}    # what this account may run
+    return out
 
 
 def validate(studies) -> dict:
-    """{name: {ok, kind, errors, warnings, estimate, runs_from_phase}} (the llm-translators contract)."""
-    return fmt.validate(studies, profile.load(), config.max_minutes_env())
+    """{name: {ok, kind, errors, warnings, estimate, runs_from_phase}} (the llm-translators contract). For a facility
+    user, against the profile with that account's caps, its allowed kinds and its longest request; the errors in the
+    policy's words."""
+    prof = profile.load()
+    fr = facility.for_request(studies if isinstance(studies, dict) else {}, prof)
+    v = fmt.validate(studies, fr["profile"], config.max_minutes_env())
+    if fr["mode"] != "user":
+        return v
+    user = fr["user"]
+    lim = fr["profile"]["limits"]
+    total = round(sum(r.get("estimate", {}).get("minutes", 0) for r in v.values()), 2)
+    over = (fr["effective"] is not None and fr["effective"].get("allowed")
+            and total > lim.get("request_minutes_max", float("inf")))
+    for n, r in v.items():
+        errs = list(fr["errors"]) + list(fr["study_errors"].get(n, [])) + list(r.get("errors", []))
+        if over:
+            errs.append(f"the request takes about {total:g} min, longer than the facility's longest request for "
+                        f"{user} ({lim['request_minutes_max'] / 60:g} h): shorten it or split it, or "
+                        f"{facility.ASK}")
+        r["warnings"] = [w for w in r.get("warnings", []) if "request_minutes_max" not in w]
+        r["errors"] = facility.user_errors(errs, user, fr["profile"])
+        r["ok"] = not r["errors"]
+    return v
 
 
 def all_ok(results: dict) -> bool:
@@ -78,6 +109,9 @@ def instrument(action: str = "status") -> dict:
     instrument's properties, saved to the discovery folder, and a profile proposal next to the profile."""
     if action not in ("status", "discover"):
         return {"ok": False, "error": f"action {action!r}: use status or discover"}
+    if action == "discover" and facility.is_user():
+        return {"ok": False, "error": f"discover is for the instrument's admins (a facility user has status): "
+                                      f"{facility.ASK}"}
     try:
         a = adapter.get()
         if action == "status":
@@ -330,6 +364,14 @@ def _spawn(folder: Path) -> str:
     return how
 
 
+def busy(holder: dict) -> str:
+    """Who holds the instrument: another account's request by its account, never by its folder."""
+    who = holder.get("user")
+    if who and facility.norm(who) != facility.norm(facility.current_user()):
+        return f"the instrument is busy: another account's request ({who}, since {holder.get('since')})"
+    return f"the instrument is busy with request {holder.get('request')}: study_status, or cancel it"
+
+
 def run_studies(studies: dict, survey: str | None = None) -> dict:
     """Validate, check that 2a runs them, take a request folder and start the runner. Returns at once. With survey
     (the active survey's id), the studies run inside it: each names its stub, takes the stub's settings, and goes
@@ -355,12 +397,15 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
                                       "(phnt profile import FILE --who NAME)"}
     holder = runner.lock_holder()
     if holder:
-        return {"ok": False, "error": f"the instrument is busy with request {holder.get('request')}: "
-                                      "study_status, or cancel it"}
+        return {"ok": False, "error": busy(holder)}
     folder = _new_folder()
     req = {"request": folder.name, "studies": studies, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "mode": config.mode(), "version": __version__, "confirm": runner.confirm_policy(),
-           "estimate_min": round(sum(r["estimate"]["minutes"] for r in v.values()), 2)}
+           "estimate_min": round(sum(r["estimate"]["minutes"] for r in v.values()), 2),
+           "user": facility.current_user(), "access": facility.access()["mode"]}
+    pol = facility.policy_for_request(prof)
+    if pol:
+        req["policy"] = pol            # the limits it was validated with hold for its whole run
     if survey:
         req["survey"], req["confirm"] = survey, "survey"
     store.write_json(folder / "request.json", req)
@@ -436,25 +481,43 @@ def start_survey(sv: dict) -> dict:
     """Validate the survey and ask the operator once (a request with only the question: study_status on it, confirm
     with the person's own answer). A Yes makes it the active survey."""
     from . import survey
-    prof = profile.load()
+    prof0 = profile.load()
+    fr = facility.for_request({"survey": {"kind": "survey"}}, prof0)
+    if fr["errors"] or fr["study_errors"]:
+        return {"ok": False, "error": "facility policy",
+                "errors": facility.user_errors(fr["errors"] + fr["study_errors"].get("survey", []), fr["user"],
+                                               fr["profile"])}
+    prof = fr["profile"]
     v = survey.validate(sv, prof)
+    if fr["mode"] == "user":
+        if sv.get("unsupervised") and not (fr["effective"] or {}).get("unsupervised"):
+            v["errors"].append(f"facility policy: {fr['user']} is not allowed unsupervised runs: {facility.ASK}")
+        v["errors"] = facility.user_errors(v["errors"], fr["user"], prof)
+        v["ok"] = not v["errors"]
     if not v["ok"]:
         return {"ok": False, "error": "the survey does not validate: fix every error (validate_survey)", **v}
     act = survey.active()
     if act and act.get("state") == "approved":
-        return {"ok": False, "error": f"survey {act['id']} is active: end_survey first"}
+        who = act.get("user")
+        mine = not who or facility.norm(who) == facility.norm(facility.current_user())
+        return {"ok": False, "error": f"survey {act['id']} is active: end_survey first" if mine else
+                f"another account's survey is active ({who}): wait for it to end, or ask them or {facility.ASK[4:]}"}
     if config.mode() == "phenom" and not prof.get("reviewed"):
         return {"ok": False, "error": "the machine profile is not reviewed"}
     holder = runner.lock_holder()
     if holder:
-        return {"ok": False, "error": f"the instrument is busy with request {holder.get('request')}"}
+        return {"ok": False, "error": busy(holder)}
     base = config.out_dir()
     base.mkdir(parents=True, exist_ok=True)
     folder = base / f"survey_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
     folder.mkdir()
     req = {"request": folder.name, "survey_new": sv, "studies": {}, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "mode": config.mode(), "version": __version__, "confirm": "survey",
-           "estimate_min": v["estimate"]["minutes"]}
+           "estimate_min": v["estimate"]["minutes"], "user": facility.current_user(),
+           "access": facility.access()["mode"]}
+    pol = facility.policy_for_request(prof0)
+    if pol:
+        req["policy"] = pol
     store.write_json(folder / "request.json", req)
     store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
     how = _spawn(folder)
@@ -478,9 +541,12 @@ def end_survey() -> dict:
         return {"ok": False, "error": "no active survey"}
     if act.get("state") == "awaiting":
         return {"ok": False, "error": "the survey is not approved yet"}
+    who = act.get("user")
+    if who and facility.norm(who) != facility.norm(facility.current_user()) and facility.is_user():
+        return {"ok": False, "error": f"the active survey is another account's ({who}): {facility.ASK}"}
     holder = runner.lock_holder()
     if holder:
-        return {"ok": False, "error": f"the instrument is busy with request {holder.get('request')}: wait for it"}
+        return {"ok": False, "error": busy(holder) + ": wait for it"}
     folder = _new_folder()
     req = {"request": folder.name, "survey_end": act["id"], "studies": {}, "created": time.strftime(
         "%Y-%m-%d %H:%M:%S"), "mode": config.mode(), "version": __version__, "confirm": "none"}
@@ -582,7 +648,10 @@ def jobs(n: int = 10) -> dict:
         req = store.read_json(f)
         rows.append({"request": f.parent.name, "state": st.get("state"), "created": req.get("created"),
                      "studies": list((req.get("studies") or {}).keys()), "message": st.get("message")})
-    return {"ok": True, "holder": runner.lock_holder(), "panel_running": runner.panel_alive(), "requests": rows}
+    h = runner.lock_holder()
+    if h and h.get("user") and facility.norm(h["user"]) != facility.norm(facility.current_user()):
+        h = {"instrument_busy": f"another account's request ({h['user']})", "since": h.get("since")}
+    return {"ok": True, "holder": h, "panel_running": runner.panel_alive(), "requests": rows}
 
 
 def image_png(request: str, name: str) -> bytes:

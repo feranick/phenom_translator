@@ -244,7 +244,7 @@ license username removed from the probe before committing).
   40.3 µA, `Low` 20 µA; sample pressure `High` 60 Pa, `Medium` 10 Pa, `Low` 0.1 Pa. The EDS detector is an Amptek
   DP5 (USB), window C2, 25 mm².
 
-## Phase 2c: user mode for the facility (decided 2026-12-01, not started)
+## Phase 2c: user mode for the facility (decided 2026-12-01; step 1 in 2026.12.03.11)
 
 The XL is a shared facility instrument; SSH keys and accounts on the PC for every user are too much. Decisions
 (Nicola, 2026-12-01):
@@ -336,6 +336,38 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
     Today `study_status` adds a warning when the runner's pid is gone; it should mark the request `interrupted`,
     free the lock (it does), mark the studies not done, and show it to that user at their next session.
 13. **Timings:** 30 minutes of grace after an unsupervised run, 4 h as the longest session (defaults in the policy).
+
+### Built the way ls6t built it (2026-12-03)
+
+ls6t (the Raman's translator) built this design first, from the same decisions, and wrote down what it learned
+(USER_MODE_FOR_PHNT.md, ls6t 2026.12.03.14). phnt follows it, so users and admins see the same on both instruments,
+with its field fixes from the start:
+
+- **Step 1 (2026.12.03.11): done.** `facility.py` (the facility folder; three modes; `PHNT_ACCESS=user` /
+  `phnt-mcp --access user`, which only lowers rights, because an SSH login on Windows is elevated; the policy, its
+  check, `effective`, `apply_limits`, `save_policy` atomic, logged and protected again; `admin init`; the usage log),
+  validation against the account's caps with refusals in the policy's words, the request keeping the caps it was
+  validated with, the lock with its account, surveys owned by their account, `status.facility` and a template with
+  only the account's kinds, the admin page (`adminpanel.py`, local and `--ssh`), and one HTTP base for every server
+  (`http_util.py`: the common headers with a CSP, a bounded JSON body reader, the loopback and POST checks;
+  the network panel's exclusive bind, naming who holds the port).
+- **Step 2, the session server**, on the network panel's server and port (8773): `phnt session` (window and
+  `--no-window`), the line (address, code, 16 fingerprint digits), QR, pairing to a token (only its hash kept; a new
+  pairing replaces it), `/mcp` (Streamable HTTP, JSON; 405, 415, 403 Origin/Host, 202, 401 with WWW-Authenticate;
+  params checked as objects), only `pair` and `study_format` before pairing, the user toolset answering within 40 s,
+  `tick()` with `session_end.json` (a file of its own: never two processes read-modify-writing one file), the longest
+  session held by a running request plus 30 min of grace, no unsupervised: a request past the session's end refused,
+  STOP at once, who stopped it, `session_ended_during_run`, session usage lines. To decide first: **does ending a
+  session stop its running measurement?** ls6t decided no (2026-12-03), with "also stop" on the admin page.
+  Keep the port answering a "session ended" 401 for a few seconds after the end (ls6t's T9.64: a definite reason
+  beats a timeout).
+- **Step 3, the client**: the Python reference first, then Node without packages (`phnt-client.mcpb` for Claude
+  Desktop, the same `phnt-client.js` for other apps), `~/.phnt-client`, the pin checked before anything is sent,
+  `check_connection`, the PC's tools listed before pairing (a cached list merged with the shipped one; the Claude app
+  ignores list_changed), 10 s connect, distinct messages for an ended session, DNS and the panel answering.
+- **Step 4, the per-machine installer** (Program Files, HKLM, the Admins page, the old per-user install removed with
+  its data kept, ACLs by well-known SIDs in ls6t's order, the firewall rule, the end step asking a session to end).
+- **Step 5, U0-U7 at the XL** with a second account and computer.
 
 ### Order (after H7 and H8)
 

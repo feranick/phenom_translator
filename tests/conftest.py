@@ -11,8 +11,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PHNT_MODE", "fake")
     monkeypatch.setenv("PHNT_OUT", str(tmp_path / "runs"))
     monkeypatch.setenv("PHNT_HOME", str(tmp_path / "home"))
-    for v in ("PHNT_PROFILE", "PHNT_MAX_MINUTES", "PHNT_PYPHENOM"):
+    for v in ("PHNT_PROFILE", "PHNT_MAX_MINUTES", "PHNT_PYPHENOM", "PHNT_ACCESS"):
         monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("PHNT_FACILITY", "")          # no facility folder (Windows' default would be ProgramData)
     adapter._PPI.clear()
     from phenom_translator import runner
     monkeypatch.setattr(runner.Run, "SED_SETTLE_S", 0.01)      # 5 s on the XL

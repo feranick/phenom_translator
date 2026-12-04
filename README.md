@@ -208,6 +208,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.03.11 | 2c | User mode, step 1: the facility folder, admin/user modes, the policy and its admin page (`phnt admin`), refusals in the policy's words, the usage log (ADMIN_GUIDE.md) |
 | 2026.12.03.10 | 5 | The Phenom's autofocus checked before and after (a worse result undone); the WD put back before the field |
 | 2026.12.03.9 | 5 | The SED settles 5 s before its contrast is set; a saturated or black image gets auto contrast and is taken again (`retaken`) |
 | 2026.12.03.8 | 5 | `detector: "Mix"`: phnt sets the BSD/SED mix itself (`setup.sed_fraction`, default 0.5) and puts the stored one back |

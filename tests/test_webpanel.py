@@ -32,7 +32,7 @@ def _get(url, headers=None):
 
 
 def _post(url, body):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "X-Phnt": "1"},
                                  method="POST")
     with urllib.request.urlopen(req, timeout=10) as r:
         return r.status, json.loads(r.read())
@@ -137,3 +137,22 @@ def test_the_yes_button_waits_and_takes_only_a_click():
     assert "YES_DELAY_MS = 2000" in page and "e.detail > 0" in page and 'id="yes" disabled tabindex="-1"' in page
     src = open(panel.__file__, encoding="utf-8").read()
     assert panel.YES_DELAY_S == 2.0 and "takefocus=0" in src and '"<KeyPress-space>", lambda e: "break"' in src
+
+
+def test_a_post_without_the_page_header_or_from_another_site_is_refused(web):
+    # 2026.12.03.11: the shared base (http_util), as ls6t's audit found its panels needed
+    httpd = web
+    if True:
+        base = httpd.url.split("/?")[0]
+        for headers, want in (({"Content-Type": "application/json"}, 403),
+                              ({"X-Phnt": "1", "Origin": "http://evil.example"}, 403),
+                              ({"X-Phnt": "1", "Content-Length": "-5"}, 400)):
+            req = urllib.request.Request(f"{base}/stop?k={httpd.key}", data=b"{}", headers=headers, method="POST")
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                code = 200
+            except urllib.error.HTTPError as e:
+                code = e.code
+            assert code == want, (headers, code)
+        r = urllib.request.urlopen(f"{base}/?k={httpd.key}", timeout=5)
+        assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
