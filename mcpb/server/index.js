@@ -71,9 +71,23 @@ const LOCAL_NAMES = new Set([undefined, null, '', 'pair', 'check_connection']);
 const EMBEDDED_TOOLS = /*__PHNT_TOOLS__*/null;
 const SHIPPED_TOOLS = path.join(__dirname, '..', '..', 'phenom_translator', 'client_tools.json');
 
+// -- one entry per instrument (2026.12.04.11): `--instance NAME` (the entry's own name, written by install --name)
+// keeps that entry's session and pins in ~/.phnt-client/NAME, so two instruments' entries never share a session
+let INSTANCE = null;
+const ENTRY_DEFAULT = 'phnt-sem';
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+
+function checkName(n) {
+  if (!NAME_RE.test(String(n || ''))) {
+    throw new Error(`entry name ${JSON.stringify(n)}: 1-32 letters, digits, - and _ (e.g. phnt-pure)`);
+  }
+  return n;
+}
+
 // -- the data folder (user-only)
 function dataDir() {
-  const d = process.env.PHNT_CLIENT_DIR || path.join(os.homedir(), '.phnt-client');
+  const d = process.env.PHNT_CLIENT_DIR || (INSTANCE ? path.join(os.homedir(), '.phnt-client', INSTANCE)
+    : path.join(os.homedir(), '.phnt-client'));
   fs.mkdirSync(d, { recursive: true, mode: 0o700 });
   try { fs.chmodSync(d, 0o700); } catch (e) { /* Windows: the home folder is the user's own */ }
   return d;
@@ -423,8 +437,9 @@ class Client {
 // (TOML), Gemini CLI, LM Studio, LM Studio Bionic, Claude Code, Cursor; Claude desktop only when asked (--apps claude:
 // it has the .mcpb). Each file: read and checked first (a file that does not parse is left alone, with the reason),
 // a backup before any change, only our entry touched, written whole or not at all; running it again changes
-// nothing. `uninstall` removes the entries; `status` says what is where.
-const ENTRY = 'phnt-sem';
+// nothing. `uninstall` removes the entries; `status` says what is where. `--name NAME` (2026.12.04.11): an entry of
+// that name instead of phnt-sem, for one more instrument, running the client with `--instance NAME`.
+let ENTRY = ENTRY_DEFAULT;
 const ISSUE = 'see USER_GUIDE.md, "By hand"';
 
 function isSea() { try { return require('node:sea').isSea(); } catch (e) { return false; } }
@@ -480,14 +495,16 @@ function sameJson(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
 // Codex's config.toml: our table [mcp_servers.phnt-sem] (and its sub-tables) replaced or removed as text; nothing else
 // in the file is touched (no TOML library: the client has no packages)
-const TOML_OURS = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(?:"${ENTRY}"|${ENTRY})(?:\\s*\\.[^\\]]*)?\\s*\\]\\s*(?:#.*)?$`);
+function tomlOurs() {
+  return new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(?:"${ENTRY}"|${ENTRY})(?:\\s*\\.[^\\]]*)?\\s*\\]\\s*(?:#.*)?$`);
+}
 const TOML_HEADER = /^\s*\[/;
 
 function tomlWithout(text) {
   const out = [];
   let skip = false;
   for (const line of text.split(/\r?\n/)) {
-    if (TOML_HEADER.test(line)) skip = TOML_OURS.test(line);
+    if (TOML_HEADER.test(line)) skip = tomlOurs().test(line);
     if (!skip) out.push(line);
   }
   while (out.length && out[out.length - 1].trim() === '') out.pop();
@@ -506,7 +523,7 @@ function editApp(app, cmd, remove) {
     const old = fs.existsSync(app.file) ? fs.readFileSync(app.file, 'utf8') : '';
     const base = tomlWithout(old);
     const next = remove ? (base ? base + '\n' : '') : (base ? `${base}\n\n` : '') + tomlBlock(cmd) + '\n';
-    const ours = old.split(/\r?\n/).some((l) => TOML_OURS.test(l));
+    const ours = old.split(/\r?\n/).some((l) => tomlOurs().test(l));
     if ((remove && !ours) || next === old) return { changed: false };
     return { changed: true, backup: writeWhole(app.file, next) };
   }
@@ -551,7 +568,7 @@ function entryOf(app) {
   try {
     if (app.kind === 'codex') {
       const t = fs.readFileSync(app.file, 'utf8').split(/\r?\n/);
-      const i = t.findIndex((l) => TOML_OURS.test(l));
+      const i = t.findIndex((l) => tomlOurs().test(l));
       if (i < 0) return null;
       const body = [];
       for (const l of t.slice(i + 1)) { if (TOML_HEADER.test(l)) break; body.push(l); }
@@ -584,7 +601,8 @@ function installedCommand(home, opts) {
       copied = true;
     }
   }
-  return sea ? { command: target, args: [], copied } : { command: process.execPath, args: [target], copied };
+  const inst = ENTRY === ENTRY_DEFAULT ? [] : ['--instance', ENTRY];
+  return sea ? { command: target, args: inst, copied } : { command: process.execPath, args: [target, ...inst], copied };
 }
 
 function parseInstallArgs(argv) {
@@ -596,6 +614,8 @@ function parseInstallArgs(argv) {
     else if (a.startsWith('--apps=')) o.apps = a.slice(7).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     else if (a === '--home') o.home = path.resolve(val());               // tests: another home folder
     else if (a === '--no-copy') o.noCopy = true;
+    else if (a === '--name') o.name = checkName(val());
+    else if (a.startsWith('--name=')) o.name = checkName(a.slice(7));
     else if (a === '--json') o.json = true;
     else throw new Error(`unknown option ${a}`);
   }
@@ -613,10 +633,11 @@ function pick(apps, wanted, forStatus) {
 
 function runInstall(verb, argv) {
   const o = parseInstallArgs(argv);
+  ENTRY = o.name || ENTRY_DEFAULT;
   const appdata = argv.includes('--home') ? path.join(o.home, 'AppData', 'Roaming')
     : (process.env.APPDATA || path.join(o.home, 'AppData', 'Roaming'));
   const apps = appsFor(o.home, process.platform, appdata);
-  const out = { ok: true, version: VERSION, verb, apps: [] };
+  const out = { ok: true, version: VERSION, verb, entry: ENTRY, apps: [] };
   if (verb === 'status') {
     for (const a of pick(apps, o.apps, true)) {
       const c = a.present ? entryOf(a) : null;
@@ -702,8 +723,10 @@ function serve() {
         res = {
           protocolVersion: params.protocolVersion || PROTOCOL,
           capabilities: { tools: { listChanged: true } },
-          serverInfo: { name: 'phnt-client', title: 'phnt: Phenom XL SEM', version: VERSION },
-          instructions: INSTRUCTIONS,
+          serverInfo: { name: 'phnt-client', title: INSTANCE ? `phnt: ${INSTANCE}` : 'phnt: Phenom XL SEM', version: VERSION },
+          instructions: INSTANCE ? `${INSTRUCTIONS}\nThis entry (${INSTANCE}) is for one instrument: pair it only with the ` +
+            'PC of that instrument; pair says which instrument it reached (instrument_name). With several phnt entries, ' +
+            'say which instrument each request is for.' : INSTRUCTIONS,
         };
       } else if (method === 'ping') {
         res = {};
@@ -733,14 +756,24 @@ function serve() {
 }
 
 const USAGE = `phnt client ${VERSION} (the chat app runs it; no arguments: the MCP server on stdin/stdout)
-  install [--apps codex,gemini,bionic,lmstudio,claude-code,cursor,claude | all] [--no-copy]
+  install [--apps codex,gemini,bionic,lmstudio,claude-code,cursor,claude | all] [--no-copy] [--name NAME]
                     add phnt to your chat apps (default: every one found, except Claude desktop, which has the .mcpb)
-  uninstall [--apps ...]   remove phnt from them
-  status            which apps have phnt, and where it runs from
+                    --name: an entry of that name (default phnt-sem), for another instrument (e.g. phnt-pure)
+  uninstall [--apps ...] [--name NAME]   remove phnt (that entry) from them
+  status [--name NAME]   which apps have phnt, and where it runs from
   check ADDRESS     the certificate check, without a code (e.g. sem-pc.example.edu:8773)
   --version`;
 
 async function main(argv) {
+  if (argv[0] === '--instance') {
+    try {
+      INSTANCE = checkName(argv[1]);
+    } catch (e) {
+      console.log(`phnt client: ${e.message}`);
+      return 2;
+    }
+    argv = argv.slice(2);
+  }
   if (['install', 'uninstall', 'status'].includes(argv[0])) {
     let r;
     try {

@@ -714,3 +714,21 @@ entries at its end).
    overview; the long runs' standby timer and health between studies; `resume`; a stub size per stub; the report's
    material (`report.md`, `report.html`); for user mode, a run cut short marked `interrupted` and the session's check
    that it reaches the Phenom. To confirm at the XL: TESTING M9-M11, U6's addition, U8.
+9. **Phase 6, more than one instrument** (planned 2026-12-04 with Nicola; the Phenom Pure next, each instrument on
+   its own PC). On each PC its own phnt: profile, holder maps, limits, calibrations, facility, runs, session server;
+   nothing shared. The chat side:
+   - SSH: one MCP entry per instrument, with distinct names (`phnt-xl`, `phnt-pure`): the app prefixes the tools
+     with the entry's name, so two entries called `phnt` would collide.
+   - User mode: one client entry per instrument (`phnt-client install --name phnt-pure`), each run with `--instance
+     NAME`, its session and pins in `~/.phnt-client/NAME` (2026.12.04.11). The `.mcpb` stays one instrument (one
+     extension); a second instrument uses the installed client. Not chosen: one client holding several sessions with
+     an `instrument` argument on every tool (every tool changes; the app does not reliably refresh tool lists).
+   - Naming, for safety: the profile's `instrument.name` (default: the model) in every question ("phnt request ...
+     on the Phenom Pure: ..."), study_format's status, `instrument` status, the pairing's answer, the session's and
+     panels' titles (2026.12.04.11). A Yes must never be given for one instrument's request shown as the other's.
+   - Capabilities from each profile (EDS kinds already refused when `edx.enabled` is false): to check on the Pure by
+     discovery: stage and holders (surveys?), kV, detectors (the BSD's segments, the topo mix), licenses, the
+     PyPhenom and Phenom software versions.
+   - Next, once Thermo sends the Pure's PPI license: phnt on the Pure's PC; `instrument discover` (read only); its
+     profile reviewed (`instrument.name "Phenom Pure"`); a fake Pure next to the fake XL, for the tests; its own
+     TESTING rows.

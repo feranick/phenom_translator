@@ -654,7 +654,7 @@ class Run:
         auto = [n for n in names if (self.studies[n].get("setup") or {}).get("auto_contrast") is not False]
         if ((need and "Sem" in need) or seds) and auto:
             tail.append("contrast and brightness are set automatically there and put back at the end")
-        return (f"phnt request {self.id}: " + "; ".join(parts) + ". " + "; ".join(tail)
+        return (f"phnt request {self.id} on the {profile.instrument_name(self.prof)}: " + "; ".join(parts) + ". " + "; ".join(tail)
                 + "; kV, spot, field width and WD are put back at the end. Go ahead?")
 
     def confirm(self, names, q: str | None = None):
@@ -1467,13 +1467,25 @@ class Run:
             if before and after:
                 out["check"] = {"before": {"wd_mm": round(wd0 * 1e3, 4), "sharpness": before.get("sharpness")},
                                 "after": after.get("sharpness")}
-                if after.get("sharpness", 0) < self.FOCUS_WORSE * before.get("sharpness", 0):
+                blurred = (after.get("sharpness", 0) < self.ARRIVAL_MIN[1]
+                           or after.get("snr", 0) < self.ARRIVAL_MIN[0])
+                far = abs(got - wd0) * 1e3 > self.FOCUS_JUMP_MM
+                flat = before.get("contrast", 1.0) < self.FLAT_CONTRAST
+                if flat:
+                    out["warning"] = ("the autofocus could not be checked: the check images were flat (no signal) even "
+                                      "after the automatic contrast; the focus is the Phenom's, unjudged")
+                elif after.get("sharpness", 0) < self.FOCUS_WORSE * before.get("sharpness", 0) or (blurred and far):
+                    # M11 at the XL (2026-12-04, .10): on bare carbon from 7.5 mm the Phenom went to 3.3 mm again,
+                    # 0.25 after against 0.03 before: "sharper", both blur. A far jump that ends blurred is not kept
                     self.a.set_wd(wd0)
                     out["rejected"] = {"wd_mm": round(got * 1e3, 4), "sharpness": after.get("sharpness")}
-                    got = wd0
-                    msg = (f"the Phenom's autofocus went to WD {out['rejected']['wd_mm']:.2f} mm, less sharp "
-                           f"(sharpness {after.get('sharpness')}) than at {wd0 * 1e3:.2f} mm "
-                           f"({before.get('sharpness')}): the WD put back")
+                    got_was, got = got, wd0
+                    msg = (f"the Phenom's autofocus went to WD {out['rejected']['wd_mm']:.2f} mm, "
+                           + (f"still blurred there (sharpness {after.get('sharpness')}, {abs(got_was - wd0) * 1e3:.1f} "
+                              f"mm from {wd0 * 1e3:.2f} mm)" if after.get("sharpness", 0) >= self.FOCUS_WORSE * before.get(
+                                  "sharpness", 0) else
+                              f"less sharp (sharpness {after.get('sharpness')}) than at {wd0 * 1e3:.2f} mm "
+                              f"({before.get('sharpness')})") + ": the WD put back")
                     if f.get("fallback", "curve") == "curve":
                         # then phnt's own WD sweep around where it started (2026-12-04, an open item since .10)
                         got, cur = self.focus_curve(f, s)
@@ -1484,16 +1496,15 @@ class Run:
                         msg += "; focus.mode curve or a smaller field"
                     self.results.setdefault("warnings", []).append(msg)
                     self.log(msg)
-                elif before.get("contrast", 1.0) < self.FLAT_CONTRAST:
-                    out["warning"] = ("the autofocus could not be checked: the check images were flat (no signal) even "
-                                      "after the automatic contrast; the focus is the Phenom's, unjudged")
-                elif after.get("sharpness", 0) < self.ARRIVAL_MIN[1] or after.get("snr", 0) < self.ARRIVAL_MIN[0]:
+                elif blurred:
                     out["warning"] = (f"after the autofocus the image is still blurred or noisy (sharpness "
                                       f"{after.get('sharpness')}, snr {after.get('snr')})")
         lo, hi = self.prof["ranges"]["wd_mm"]
         if not lo <= got * 1000.0 <= hi:
             raise RuntimeError(f"the focus ended at WD {got * 1000:.3f} mm, outside {lo}-{hi} mm")
         out.update(wd_mm=round(got * 1000.0, 4), seconds=round(time.time() - t0, 2))
+        if out.get("warning") and "fallback" not in out:
+            return out                 # not remembered as "last in focus" (M11: a false 3.3 mm was, 2026-12-04)
         try:
             self.remember_wd(got, f"focus {mode}")
         except Exception as e:  # noqa: BLE001
@@ -1501,6 +1512,7 @@ class Run:
         return out
 
     FOCUS_WORSE = 0.8      # an autofocus whose check image is less sharp than this share of the one before: undone
+    FOCUS_JUMP_MM = 1.0    # ... or that moved the WD further than this and still ends blurred (M11, 2026-12-04)
 
     def _focus_check(self, detector: str = "All") -> dict | None:
         """A small image (512 px, 8 frames) at the field now, scored like a contact-sheet tile (snr, sharpness);

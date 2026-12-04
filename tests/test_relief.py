@@ -430,3 +430,25 @@ def test_noise_correlated_along_the_scan_line_is_not_sharp():
     y, x = np.mgrid[:512, :512]
     edges = np.clip(128 + 60 * np.sign(np.sin(x / 9.0) * np.sin(y / 13.0)) + 30 * n, 0, 255).astype(np.uint8)
     assert analysis.tile_metrics(edges)["sharpness"] > 1.0
+
+
+def test_a_far_autofocus_that_ends_blurred_is_not_kept(monkeypatch):
+    # M11 at the XL with .10 (2026-12-04): bare carbon from WD 7.5 mm, the Phenom went to 3.3 mm; 0.25 after against
+    # 0.03 before ("sharper", both blur): kept, and remembered as the holder's last focus
+    from phenom_translator import store
+    fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=3.3e-3, sample_wd_m=7.6e-3)
+    scores = iter([{"sharpness": 0.03, "snr": 9.0, "contrast": 0.2}, {"sharpness": 0.25, "snr": 9.3, "contrast": 0.2}])
+    real = runner.Run._focus_check
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All": next(scores, None) or real(self, det))
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
+    fo = res["studies"]["fo"]
+    assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["fallback"]["mode"] == "curve", fo
+    assert "still blurred there" in " ".join(res.get("warnings", []))
+    assert abs(fo["wd_mm"] - 3.3) > 1.0
+    # blurred and not far, with no fallback: kept, warned, and not remembered
+    scores2 = iter([{"sharpness": 0.03, "snr": 9.0, "contrast": 0.2}, {"sharpness": 0.1, "snr": 9.0, "contrast": 0.2}])
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All": next(scores2, None) or real(self, det))
+    fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=None, sample_wd_m=7.6e-3)
+    res2, _ = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
+    assert "still blurred or noisy" in res2["studies"]["fo"]["warning"]
+    assert all(v.get("how") != "focus auto" for v in store.read(runner.Run.MEMORY).values())

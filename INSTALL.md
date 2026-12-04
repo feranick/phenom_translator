@@ -9,7 +9,14 @@ SSH ([From another computer, over SSH](#from-another-computer-over-ssh)).
 `phnt-setup-<version>.exe` installs phnt **for every account on the PC** (from 2026.12.03.17; before, it was per
 user). An administrator runs it. It needs no network: it carries its own Python 3.12 with every package. It does
 **not** carry PyPhenom: that is the instrument's own (licensed to it), installed by the Phenom software in
-`C:\Program Files\Python312\DLLs`, and phnt's Python loads it from there.
+`C:\Program Files\Python312\DLLs`, and phnt's Python loads it from there. Its **PPI license** is not a file
+to copy: it is an instrument ID with a PPI username and password, put into PyPhenom's own license store once with
+`PyPhenom.InstallLicense(...)` (or Thermo's PPI installer); `Phenom()` then connects with it. (The
+`C:\ProgramData\Phenom ProSuite Lic\Phenom Pro Suite.lic` file is the ProSuite license, another thing.) Each
+license names one instrument: copying `Python312` to another PC brings PyPhenom but no license ("RuntimeError: No
+license", seen on the Pure, 2026-12-04). To see what is installed without showing the credentials:
+`python -c "import PyPhenom as p; L=p.GetLicenses(); print(len(L), [l.instrumentId for l in L])"`. phnt never calls
+`InstallLicense` and never reads, stores or prints license details.
 
 1. **Get it** from the repository's *Releases* page (built for every version tag, see
    [Building the installer](#building-the-installer)) and copy it to the instrument PC.

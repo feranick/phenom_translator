@@ -24,6 +24,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -67,8 +68,21 @@ LOCAL_TOOLS = (PAIR_TOOL, CHECK_TOOL)
 LOCAL_NAMES = (None, "", "pair", "check_connection")
 
 
+INSTANCE = None          # `--instance NAME` (2026.12.04.11): one entry per instrument, its state in ~/.phnt-client/NAME
+NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+
+
+def instructions() -> str:
+    if not INSTANCE:
+        return INSTRUCTIONS
+    return (INSTRUCTIONS + f"\nThis entry ({INSTANCE}) is for one instrument: pair it only with the PC of that "
+            "instrument; pair says which instrument it reached (instrument_name). With several phnt entries, say "
+            "which instrument each request is for.")
+
+
 def data_dir() -> Path:
-    d = Path(os.environ.get("PHNT_CLIENT_DIR") or Path.home() / ".phnt-client")
+    d = Path(os.environ.get("PHNT_CLIENT_DIR") or (Path.home() / ".phnt-client" / INSTANCE if INSTANCE
+                                                   else Path.home() / ".phnt-client"))
     d.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(d, 0o700)
@@ -399,8 +413,9 @@ def serve(inp=None, out=None) -> int:
             if method == "initialize":
                 res = {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
                        "capabilities": {"tools": {"listChanged": True}},
-                       "serverInfo": {"name": "phnt-client", "title": "phnt: Phenom XL SEM", "version": __version__},
-                       "instructions": INSTRUCTIONS}
+                       "serverInfo": {"name": "phnt-client", "version": __version__,
+                                      "title": f"phnt: {INSTANCE}" if INSTANCE else "phnt: Phenom XL SEM"},
+                       "instructions": instructions()}
             elif method == "ping":
                 res = {}
             elif method == "tools/list":
@@ -432,7 +447,13 @@ def serve(inp=None, out=None) -> int:
 def main(argv=None) -> int:
     """`python -m phenom_translator.client`: the stdio MCP server (no packages needed, any Python 3.8+);
     `... client check ADDRESS`: the certificate check without a code."""
+    global INSTANCE
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["--instance"]:
+        if len(argv) < 2 or not NAME_OK.match(argv[1]):
+            print("--instance NAME: 1-32 letters, digits, - and _ (e.g. phnt-pure)")
+            return 2
+        INSTANCE, argv = argv[1], argv[2:]
     if argv[:1] == ["check"]:
         if len(argv) != 2:
             print("usage: python -m phenom_translator.client check ADDRESS   (e.g. sem-pc.example.edu:8773)")
@@ -441,7 +462,7 @@ def main(argv=None) -> int:
         print(json.dumps(r, indent=1))
         return 0 if r.get("ok") else 1
     if argv:
-        print("usage: python -m phenom_translator.client [check ADDRESS]")
+        print("usage: python -m phenom_translator.client [--instance NAME] [check ADDRESS]")
         return 2
     return serve()
 

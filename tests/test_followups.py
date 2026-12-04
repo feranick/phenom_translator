@@ -127,3 +127,25 @@ def test_a_request_waits_for_the_phenom_to_finish_selecting_the_sem(monkeypatch)
     st = store.read_json(g / "state.json")
     assert st["state"] == "refused" and "stayed in SelectingSem" in str(store.read_json(g / "results.json"))
     fake.set_state(operational_mode="LiveSem")
+
+
+def test_the_instrument_is_named_in_the_question_the_status_and_the_pairing(fac, monkeypatch):
+    # 2026.12.04.11: several instruments, one phnt each: each says which it is
+    from phenom_translator import profile, sessions
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    assert profile.instrument_name() == "Phenom XL"
+    assert api.instrument()["name"] == "Phenom XL" and api.study_format()["status"]["instrument"] == "Phenom XL"
+    assert not profile.set_value("instrument.name", " bad ")["ok"]
+    assert profile.set_value("instrument.name", "Phenom Pure")["ok"]
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": {"a": {"kind": "image", "acquire": {
+        "size_px": [64, 64], "frames": 1}}}})
+    r = runner.Run(f)
+    assert r.question(["a"]).startswith(f"phnt request {f.name} on the Phenom Pure: ")
+    s = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    try:
+        assert s.pair(s._code)["instrument_name"] == "Phenom Pure"
+    finally:
+        s.end("test")
+    profile.set_value("instrument.name", None)
+    assert profile.instrument_name() == "Phenom XL"

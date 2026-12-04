@@ -174,6 +174,20 @@ they are not, the path is the usual cause: the full path of `node` (or Python) a
 `PYTHONPATH`, the `phenom_translator-main` folder itself). From a terminal, `node ~/Software/phnt-client.js
 --version` prints the client's version.
 
+### 1e. More than one instrument
+
+Each instrument has its own phnt on its own PC. In your chat app give each its own entry, with a different name
+(two entries with the same name collide):
+
+- **Over SSH:** two entries, e.g. `phnt-xl` and `phnt-pure`, each with its own PC's address.
+- **With the client:** `phnt-client install` makes `phnt-sem`; for the second instrument
+  `phnt-client install --name phnt-pure` (and `uninstall --name phnt-pure` to remove it). Each entry keeps its own
+  session, so you can be paired with both at once. The Claude desktop extension (.mcpb) serves one instrument; use
+  the client for the second.
+
+Each question names its instrument ("phnt request ... on the Phenom Pure: ..."), and pairing says which instrument it
+reached: check it before you answer Yes.
+
 ---
 
 ## 2. At the Phenom PC: start a session

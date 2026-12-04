@@ -67,7 +67,7 @@ def study_format() -> dict:
     if fac.get("mode") != "single":
         st["facility"] = fac
     out = {"version": __version__, **fmt.study_format(fr["profile"]), "profile": profile.summary(fr["profile"]),
-           "status": st}
+           "status": {"instrument": profile.instrument_name(fr["profile"]), **st}}
     allowed = (fr["effective"] or {}).get("kinds") if fr["mode"] == "user" else None
     if allowed is not None and isinstance(out.get("kinds"), dict):
         out["kinds"] = {k: v for k, v in out["kinds"].items() if k in allowed}    # what this account may run
@@ -115,7 +115,7 @@ def instrument(action: str = "status") -> dict:
     try:
         a = adapter.get()
         if action == "status":
-            return {"ok": True, **a.status()}
+            return {"ok": True, "name": profile.instrument_name(), **a.status()}
         d = a.discover()
     except adapter.AdapterError as e:
         return {"ok": False, "error": str(e)}

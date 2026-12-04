@@ -304,6 +304,16 @@ image after it sharp. With `"fallback": "none"` the request goes on at the WD as
 *2026-12-04 with .8 (run_20261204_111015_19ec65, carbon at 20 µm, from WD 7.5):* the Phenom went to 3.3 mm (its
 false end); the check scored the pure-noise image there 3.1 against 0.9 before and kept it: **fail**. Cause: scan
 noise correlated along the line counted as detail; fixed in .10 (that image now 0.0). To redo with .10.
+*With .10 (run_20261204_135224_529759):* the Phenom went to 3.3 mm again; 0.25 after against 0.03 before (bare carbon
+has nothing to focus on at either WD), so it was kept, with the "still blurred" warning, and remembered as the
+holder's last focus: **fail**. Fixed in .11: a jump over 1 mm that ends blurred is undone, the sweep follows; a
+blurred focus is not remembered. To redo with .11, then on a feature (a crystal's edge) for a real pass.
+
+**M12 Two instruments** (2026.12.04.11, before the Pure). `phnt profile set instrument.name "Phenom XL"` on the PC
+(admin): the next question reads "phnt request ... on the Phenom XL: ...", the panel's title and `instrument` status
+say it. On the Mac: `phnt-client install --name phnt-xl2 --apps claude-code` (or another app): a second entry next to
+phnt-sem, `~/.phnt-client/phnt-xl2` made at its first start; pair both with the same session's line in turn: each
+keeps its own pairing. `phnt-client uninstall --name phnt-xl2` removes only it.
 *2026-12-04 at the XL (2026.12.04.2):* on stub j the Phenom's autofocus was good (WD 17 -> 6.80 mm, sharpness
 0.38 -> 2.9): not rejected. On bare carbon at 10 µm, from WD 6.80: the check images were black (the contrast set
 for the crystals), sharpness 0 before and after, so nothing could be judged (fixed in .5: the automatic contrast

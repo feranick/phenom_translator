@@ -37,7 +37,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, adapter, api, config, runner, store
+from . import __version__, adapter, api, config, profile, runner, store
 
 OK, WARN, BAD, NONE = "ok", "warn", "bad", "none"
 COLORS = {OK: "#1b7f3b", WARN: "#a86400", BAD: "#b3261e", NONE: "#555555"}
@@ -361,7 +361,7 @@ def view(reader: "Reader") -> dict:
     ctx = context()
     return {"rows": rows(s), "groups": groups(s, ctx, when), "warnings": s.get("warnings") or [], "when": when,
             "request": request_view(ctx["request"]), "latest": latest_image(ctx["request"]),
-            "mode": config.mode(), "version": __version__}
+            "mode": config.mode(), "version": __version__, "instrument": profile.instrument_name()}
 
 
 class Local:
@@ -552,8 +552,10 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     from . import lifecycle
     lifecycle.watch_exit()
     root = tk.Tk()
-    root.title(f"phnt {__version__}: Phenom XL" + (f" via {src.where}" if src.where != "this PC" else "")
-               + (f" ({config.mode()})" if config.mode() != "phenom" and src.where == "this PC" else ""))
+    def title(name):
+        root.title(f"phnt {__version__}: {name}" + (f" via {src.where}" if src.where != "this PC" else "")
+                   + (f" ({config.mode()})" if config.mode() != "phenom" and src.where == "this PC" else ""))
+    title(profile.instrument_name() if src.where == "this PC" else "Phenom")
     root.attributes("-topmost", True)
     base = tkfont.nametofont("TkDefaultFont")
     big = base.copy()
@@ -630,6 +632,9 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
 
     def refresh():
         v = src.view()
+        if v.get("instrument") and v["instrument"] != state.get("name"):
+            state["name"] = v["instrument"]
+            title(v["instrument"])                       # the PC's own name (a Mac panel learns it from the PC)
         gs = v.get("groups") or [{"title": "The SEM now", "rows": v["rows"]}]    # a PC before 2026.12.04.2
         key = tuple((g["title"], tuple(r[0] for r in g["rows"])) for g in gs)
         if key != shape["key"]:

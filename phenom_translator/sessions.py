@@ -42,7 +42,7 @@ import threading
 import time
 import typing
 
-from . import __version__, api, config, facility, netpanel, runner, store
+from . import __version__, api, config, facility, netpanel, profile, runner, store
 
 DEFAULT_SESSION_H = 4.0
 ADMIN_SESSION_H = 12.0
@@ -299,7 +299,8 @@ class Session:
             time.sleep(0.5 + secrets.randbelow(500) / 1000.0)    # slows guessing; outside the lock
             raise Refused(bad)
         self.write()
-        out = {"ok": True, "token": tok, "user": self.user, "mode": self.mode,
+        out = {"ok": True, "token": tok, "instrument_name": profile.instrument_name(), "user": self.user,
+               "mode": self.mode,
                "until": _hm(self.expires), "unsupervised": self.unsupervised,
                "next": "call study_format (the kinds and limits for this account), then work as usual"}
         if self.reach and not self.reach.get("ok"):
@@ -453,7 +454,8 @@ class Session:
             pv = params.get("protocolVersion")
             res = {"protocolVersion": pv if pv in PROTOCOLS else "2025-06-18",
                    "capabilities": {"tools": {"listChanged": False}},
-                   "serverInfo": {"name": "phnt-session", "title": "phnt: Phenom SEM", "version": __version__},
+                   "serverInfo": {"name": "phnt-session", "title": f"phnt: {profile.instrument_name()}",
+                                  "version": __version__},
                    "instructions": INSTRUCTIONS}
             return 200, {"Mcp-Session-Id": secrets.token_hex(8)}, _ok(mid, res)
         if m == "ping":
@@ -646,7 +648,7 @@ def tool_list() -> list:
     return out
 
 
-INSTRUCTIONS = """phnt session: a Thermo Phenom XL SEM at a shared facility, through a session the person started at
+INSTRUCTIONS = """phnt session: a Thermo Phenom SEM (its name: pair's instrument_name) at a shared facility, through a session the person started at
 the microscope with their own account. Pairing: call pair only with the line the person gives you from the session
 window (address, code, fingerprint); never guess, reuse or invent a code. Then study_format once (this account's
 kinds and caps), instrument, validate_studies, run_studies, study_status until final, get_image to look. A refusal

@@ -24,7 +24,7 @@ DEFAULT = {
     "reviewed": False,
     "reviewed_at": None,
     "source": "default",
-    "instrument": {"model": "Phenom XL", "instrument_id": None, "holder_type": 100, "holder": "XL Manual Height",
+    "instrument": {"model": "Phenom XL", "name": None, "instrument_id": None, "holder_type": 100, "holder": "XL Manual Height",
                    "features": ["XL 100 x 100 mm stage"]},
     "ranges": {  # what the instrument can do (discovery); limits below are what phnt may do
         "kv": [4.8, 20.5], "spot": [0.0, 5.8], "wd_mm": [1.0, 60.0], "hfw_um": [2.47, 877.0],
@@ -201,9 +201,22 @@ def hfw_max_um(prof: dict, wd_mm: float) -> tuple[float, str] | None:
     return round(fa + (fb - fa) * (wd_mm - a) / (b - a), 1), how
 
 
+def instrument_name(p: dict | None = None) -> str:
+    """The instrument's name for people and chats: instrument.name (a person sets it: `phnt profile set
+    instrument.name "Phenom Pure"`), else its model (2026.12.04.11: one phnt per instrument, several in one chat)."""
+    try:
+        i = (p if p is not None else load())["instrument"]
+    except Exception:  # noqa: BLE001 - a name for a title, never a failure
+        return "Phenom"
+    return str(i.get("name") or i.get("model") or "Phenom")
+
+
 def check(p: dict) -> list:
     """Errors that make a profile unusable (each says the fix)."""
     errors = []
+    nm = (p.get("instrument") or {}).get("name")
+    if nm is not None and not (isinstance(nm, str) and 0 < len(nm) <= 40 and nm.isprintable() and nm.strip() == nm):
+        errors.append("instrument.name: a short name (1-40 characters, e.g. \"Phenom Pure\"), or null for the model")
     lim = p.get("limits") or {}
     for k, (lo, hi) in LIMIT_BOUNDS.items():
         v = lim.get(k)

@@ -169,3 +169,51 @@ def test_the_mcp_server_still_answers_and_help(tmp_path):
     p = subprocess.run([NODE, str(INDEX)], input='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}\n',
                        capture_output=True, text=True, env=env, timeout=30)
     assert json.loads(p.stdout.splitlines()[0])["result"]["serverInfo"]["name"] == "phnt-client"
+
+
+def test_a_second_instrument_gets_its_own_entry_and_state(home, tmp_path):
+    # 2026.12.04.11: one entry per instrument (--name), each running the client with --instance NAME, its session and
+    # pins in ~/.phnt-client/NAME; the first entry (phnt-sem) untouched
+    rc, r1 = run(home, "install", "--no-copy")
+    rc, r2 = run(home, "install", "--no-copy", "--name", "phnt-pure")
+    assert rc == 0 and r2["entry"] == "phnt-pure" and r2["command"]["args"][-2:] == ["--instance", "phnt-pure"]
+    g = json.loads((home / ".gemini" / "settings.json").read_text())["mcpServers"]
+    assert g["phnt-sem"]["args"] == r1["command"]["args"] and g["phnt-pure"]["args"][-1] == "phnt-pure"
+    toml = (home / ".codex" / "config.toml").read_text()
+    assert toml.count("[mcp_servers.phnt-sem]") == 1 and toml.count("[mcp_servers.phnt-pure]") == 1
+    b = json.loads((home / ".lmstudio" / "apps" / "bionic" / ".internal" / "ng-mcp.json").read_text())["servers"]
+    assert {x["name"] for x in b} >= {"phnt-sem", "phnt-pure"}
+    rc, s = run(home, "status", "--name", "phnt-pure")
+    assert any(a["entry"] and a["entry"]["args"][-1] == "phnt-pure" for a in s["apps"])
+    rc, u = run(home, "uninstall", "--name", "phnt-pure")
+    toml = (home / ".codex" / "config.toml").read_text()
+    assert "phnt-pure" not in toml and "[mcp_servers.phnt-sem]" in toml
+    assert "phnt-sem" in json.loads((home / ".gemini" / "settings.json").read_text())["mcpServers"]
+    rc, bad = run(home, "install", "--name", "phnt pure")
+    assert rc == 2 and "1-32 letters" in bad["error"]
+    # served with --instance: its own title and folder
+    env = dict(os.environ, HOME=str(tmp_path / "h2"), USERPROFILE=str(tmp_path / "h2"))
+    env.pop("PHNT_CLIENT_DIR", None)
+    p = subprocess.run([NODE, str(INDEX), "--instance", "phnt-pure"],
+                       input='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}\n'
+                             '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_connection",'
+                             '"arguments":{"address":"127.0.0.1:1"}}}\n',
+                       capture_output=True, text=True, env=env, timeout=30)
+    first = json.loads(p.stdout.splitlines()[0])["result"]
+    assert first["serverInfo"]["title"] == "phnt: phnt-pure" and "for one instrument" in first["instructions"]
+    assert (tmp_path / "h2" / ".phnt-client" / "phnt-pure").is_dir()
+
+
+def test_the_python_client_takes_an_instance_too(tmp_path, monkeypatch):
+    import io
+    from phenom_translator import client
+    monkeypatch.delenv("PHNT_CLIENT_DIR", raising=False)
+    monkeypatch.setattr(client.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(client, "INSTANCE", None)
+    assert client.main(["--instance", "no good"]) == 2
+    out = io.StringIO()
+    monkeypatch.setattr(client, "INSTANCE", "phnt-pure")
+    client.serve(io.StringIO('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}\n'), out)
+    info = json.loads(out.getvalue().splitlines()[0])["result"]
+    assert info["serverInfo"]["title"] == "phnt: phnt-pure" and "for one instrument" in info["instructions"]
+    assert client.data_dir() == tmp_path / ".phnt-client" / "phnt-pure"

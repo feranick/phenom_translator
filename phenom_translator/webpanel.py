@@ -26,7 +26,7 @@ from . import __version__
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>phnt: Phenom XL</title>
+<title>phnt: Phenom</title>
 <style>
 :root { --ok:#1b7f3b; --warn:#a86400; --bad:#b3261e; --none:#555; --bg:#f4f4f4; --box:#fff; --fg:#1d1d1f;
   --line:#ccc; }
@@ -57,7 +57,7 @@ button:disabled { opacity: .35; cursor: default; }
   max-width: 100%; image-rendering: auto; }
 #gone { display: none; color: var(--bad); margin-top: .6em; }
 </style></head><body>
-<h1>phnt: Phenom XL <small id="where"></small></h1>
+<h1><span id="iname">phnt: Phenom</span> <small id="where"></small></h1>
 <div class="boxes" id="boxes"></div>
 <ul id="warnings"></ul>
 <fieldset class="wide"><legend>Request</legend>
@@ -107,6 +107,7 @@ async function refresh() {
         if (!r.ok) throw 0; v = await r.json(); }
   catch (e) { $("gone").style.display = "block"; return; }
   $("gone").style.display = "none";
+  if (v.instrument) { $("iname").textContent = "phnt: " + v.instrument; document.title = "phnt: " + v.instrument; }
   $("where").textContent = (v.where || "") + (v.version ? " · phnt " + v.version : "") +
     (v.mode && v.mode !== "phenom" ? " · " + v.mode : "");
   const gs = v.groups || [{title: "The SEM now", rows: v.rows}];      // a PC before 2026.12.04.2
