@@ -242,6 +242,25 @@ WD per stub, minutes against the estimate); no survey active.
 
 **J7 Mix** (2026.12.03.8). With the Phenom software left on BSD Topo (its stored mix: four segments, no SED): an image with `detector: "Mix"` (default) and one with `sed_fraction: 0`. Pass: the first's TIFF metadata reads `<sed>0.5</sed>` and segments 0.125, its image a blend of BSD and SED (compare with Sed and All); the second's no SED and the SED not switched on; afterwards the software's own mix as it was (its BSD Topo unchanged). From 2026.12.03.9 the first SED or Mix image after the SED comes on is not white (or is `retaken`).
 
+**M9 The NavCam overview -> stage** (2026.12.04.1, `navcam_offset`). A NavCam overview (navcam study, `overview:
+true`) with the holder in; Claude picks the centres of three or four sockets in the holder map on it (fractions of
+the width and height) and runs calibration `navcam_offset` with them. Pass: `residual_mm` under ~0.3 mm, `scale_mm`
+near the overview's field (~100 mm); then a `move` with `image` the overview and `at` a feature on a stub (a
+corner, a particle cluster seen in the overview) lands under the SEM within ~0.5 mm of it (a 1 mm image there shows
+it). Again after unloading and loading the holder: the same calibration still lands within that.
+
+**M10 Long runs** (2026.12.04.1). (a) A survey of an hour or more with the Phenom's standby timer short (Settings):
+the instrument never goes to Standby during it. (b) Open the door's interlock or let a health flag go false during
+a survey (or simulate: the vacuum vented in the UI between two requests' studies): the request stops between
+studies with `health` in its results. (c) STOP a survey after two stubs, `end_survey`, then `start_survey` with
+`"resume": "<its id>"`: the new survey's Yes lists only the remaining stubs ("(resumes ...)"). (d) The report:
+`report.html` in the survey folder opens on the PC with every stub's images and captions; `report.md` the same.
+(e) A stub size: one stub given `d_mm: 25` (a large stub), its neighbours refused if they overlap it.
+
+**M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
+paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the
+image after it sharp. With `"fallback": "none"` the request goes on at the WD as it was, with the warning.
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
@@ -314,7 +333,13 @@ usage has the session line (requests 1) and the request line. Again with the adm
 "Also stop": the request stops, "by the admin" in its results.
 
 **U6 Leaving.** Lock the screen (Windows + L) during a session: it goes on. Log off instead: the next `phnt session`
-or the admin page clears it, with "ended without closing" in usage.
+or the admin page clears it, with "ended without closing" in usage. From 2026.12.04.1: log off during a 3-minute
+series instead: the next `study_status` (or `jobs`) says `interrupted`, with the studies done and not done; the
+lock is free; the next session's pairing lists it.
+
+**U8 The Phenom out of reach** (2026.12.04.1). Leave the Phenom UI running in the other account (or the instrument
+off) and start `phnt session`. Pass: within a few seconds the session window shows the red line (cannot reach the
+Phenom), and the chat's first answer after pairing says so before anything else.
 
 Step 3 (2026.12.03.14), the client, from the Mac (and a Windows computer if one is at hand), with a session of the
 second account running at the XL.

@@ -1,6 +1,7 @@
 """Phase 5 on the fake XL: the holder map, surveys approved once (the stubs, their settings, the kinds allowed),
 requests inside a survey (no question; each study on its stub, offsets from the stub's centre, the stub's settings),
 the survey's status and time, STOP ending it, its end putting back what was found."""
+import json
 import math
 import threading
 import time
@@ -514,3 +515,67 @@ def test_the_wd_search_is_not_pulled_to_short_wd(monkeypatch):
     wd = res["arrivals"]["A1"]["wd"]
     focus_mm = fake.sample_wd(fake.state(), -0.015, 0.010) * 1e3
     assert abs(wd["wd_mm"] - focus_mm) < 0.2 and wd["curve"], (wd, focus_mm)
+
+
+# ---- 2026.12.04.1: a stub size per survey, resuming a stopped survey, the report material, health ------------------
+
+def test_a_stub_size_of_this_survey():
+    prof = profile.load()
+    sv = {"stubs": {"A1": {"name": "small", "d_mm": 6, "setup": {"kv": 15}}}}
+    assert survey.validate(sv, prof)["ok"]
+    assert survey.socket_centre(prof, sv, "A1")[2] == pytest.approx(2500.0)          # 6/2 - 0.5 mm
+    assert survey.socket_centre(prof, {"stubs": {"A1": {}}}, "A1")[2] == pytest.approx(4500.0)   # the map's 10 mm
+    v = survey.validate({"stubs": {"A1": {"d_mm": 80}}}, prof)
+    assert not v["ok"] and any("1 to 60 mm" in e for e in v["errors"])
+    v = survey.validate({"stubs": {"A1": {"d_mm": 20}, "A2": {"d_mm": 12}}}, prof)    # centres 15 mm apart
+    assert not v["ok"] and any("would overlap" in e for e in v["errors"]), v
+    sid = _approved({**SV, "stubs": {"A1": {**SV["stubs"]["A1"], "d_mm": 6}, "B1": SV["stubs"]["B1"]}})
+    r = api.run_studies({"far": {"kind": "image", "stub": "A1", "points": [[3000, 0]], **IMG}}, survey=sid)
+    assert not r["ok"] and "outside stub A1 (within 2.50 mm" in json.dumps(r), r
+    api.end_survey()
+
+
+def test_resume_a_stopped_survey_and_its_report():
+    sid = _approved()
+    r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)
+    assert r["ok"], r
+    _wait(r["request"], ("done",))
+    st = api.survey_status()
+    rep = st["report"]
+    assert rep["images"] == 1 and rep["report"].endswith("report.html")
+    html = open(rep["report"], encoding="utf-8").read()
+    assert "A1: particles" in html and "15 kV" in html and f"../{r['request']}/1_a.png" in html
+    e = api.end_survey()
+    _wait(e["request"], ("done",))
+    summ = store.read_json(api._folder(sid) / "survey_summary.json")
+    assert summ["report"]["images"] == 1
+    # resume: the stubs with nothing done (B1), their settings, a new Yes
+    v = api.validate_survey({"resume": sid})
+    assert v["ok"] and list(v["estimate"]["per_stub"]) == ["B1"], v
+    r2 = api.start_survey({"resume": sid})
+    assert r2["ok"], r2
+    st2 = _wait(r2["request"], ("awaiting_confirmation",))
+    assert "1 stub(s)" in st2["question"] and "B1 'film'" in st2["question"]
+    assert api.confirm(r2["request"], "yes")["ok"]
+    _wait(r2["request"], ("done",))
+    act = survey.active()
+    assert act["survey"]["resumed_from"] == sid and f"resumes {sid}" in act["survey"]["notes"]
+    assert list(act["survey"]["stubs"]) == ["B1"]
+    bad = api.start_survey({"resume": "survey_nope"})
+    assert not bad["ok"]
+    e = api.end_survey()
+    _wait(e["request"], ("done",))
+
+
+def test_a_health_flag_stops_a_request_between_studies(monkeypatch):
+    calls = {"n": 0}
+
+    def health(self):
+        calls["n"] += 1
+        return {"VacuumOK": False, "SourceOK": True, "DoorOpen": False}
+    monkeypatch.setattr(type(runner.adapter.get()), "health", health)
+    r = api.run_studies({"1_a": {"kind": "image", **IMG}, "2_b": {"kind": "image", **IMG}})
+    assert r["ok"], r
+    st = _wait(r["request"], ("stopped", "done", "failed"))
+    assert st["state"] == "stopped" and "VacuumOK" in st["message"], st
+    assert st["results"]["1_a"]["ok"] and "2_b" not in st["results"]

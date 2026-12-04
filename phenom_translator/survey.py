@@ -29,10 +29,14 @@ FORMAT = {
     "unsupervised": "true if it may run with nobody at the microscope (said in the question)",
     "time_limit_min": "optional: the survey ends when this is used up (default: no limit)",
     "notes": "free notes kept with the survey",
+    "resume": "optional: the id of a stopped or ended survey to go on with: its stubs with no study done yet, their "
+              "settings and plans, and its other keys (anything given here replaces them); a new Yes",
     "stub": {
         "name": "what is on the stub (into each study's sample.name)",
         "notes": "free notes",
         "sensitive": "beam-sensitive: the profile's lower kV and spot caps apply",
+        "d_mm": "this survey's stub diameter in mm (default: the holder map's for the socket): studies stay within "
+                f"d_mm/2 - {MARGIN_MM} mm of its centre",
         "setup": f"this stub's settings, used by every study on it: {', '.join(SETUP_KEYS)} (a study may not set "
                  "them otherwise; wd_mm and the field stay free)",
         "plan": "what is planned on the stub, for the estimate: overview_tiles [nx, ny] (default [3, 3]), "
@@ -124,7 +128,14 @@ def validate(sv, prof: dict) -> dict:
     errors, warnings = [], []
     if not isinstance(sv, dict):
         return {"ok": False, "errors": ["a survey is an object with stubs"], "warnings": []}
+    if "resume" in sv:
+        sv, why = resumed(sv)
+        if why:
+            return {"ok": False, "errors": why, "warnings": []}
+        warnings.append(f"resumes survey {sv['resumed_from']}: stubs {', '.join(sv.get('stubs') or {})}")
     for k in sv:
+        if k == "resumed_from":
+            continue
         if k not in FORMAT or k == "stub":
             errors.append(f"unknown key {k!r}: allowed {', '.join(x for x in FORMAT if x != 'stub')}")
     htype, h = holder_of(sv, prof)
@@ -143,8 +154,10 @@ def validate(sv, prof: dict) -> dict:
             errors.append(f"stubs.{code} must be an object")
             continue
         for k in st:
-            if k not in ("name", "notes", "sensitive", "setup", "plan"):
-                errors.append(f"stubs.{code}.{k}: allowed name, notes, sensitive, setup, plan")
+            if k not in ("name", "notes", "sensitive", "setup", "plan", "d_mm"):
+                errors.append(f"stubs.{code}.{k}: allowed name, notes, sensitive, setup, plan, d_mm")
+        if "d_mm" in st and not (_num(st["d_mm"]) and 1 <= st["d_mm"] <= 60):
+            errors.append(f"stubs.{code}.d_mm: the stub's diameter, 1 to 60 mm")
         if "sensitive" in st and not isinstance(st["sensitive"], bool):
             errors.append(f"stubs.{code}.sensitive must be true or false")
         errors += _setup_errors(code, st.get("setup") or {}, bool(st.get("sensitive")), prof)
@@ -155,6 +168,19 @@ def validate(sv, prof: dict) -> dict:
         for a, b in h.get("excludes") or []:
             if a in stubs and b in stubs:
                 errors.append(f"sockets {a} and {b} cannot hold stubs at the same time on this holder: one of them")
+        # this survey's own stub sizes: two neighbours must not overlap (2026-12-04)
+        so = h.get("sockets") or {}
+        codes = [c for c in stubs if c in so and isinstance(stubs[c], dict)]
+        for i, a in enumerate(codes):
+            for b in codes[i + 1:]:
+                da = float(stubs[a].get("d_mm") or so[a].get("d_mm") or profile.STUB_D_MM)
+                db = float(stubs[b].get("d_mm") or so[b].get("d_mm") or profile.STUB_D_MM)
+                if "d_mm" not in stubs[a] and "d_mm" not in stubs[b]:
+                    continue                                # the holder map's own sizes: its excludes say it
+                gap = math.hypot(so[a]["x_mm"] - so[b]["x_mm"], so[a]["y_mm"] - so[b]["y_mm"])
+                if gap < (da + db) / 2.0:
+                    errors.append(f"stubs {a} ({da:g} mm) and {b} ({db:g} mm) would overlap: their centres are "
+                                  f"{gap:.1f} mm apart; one of them, or smaller d_mm")
     kinds = sv.get("kinds", list(KINDS))
     if not (isinstance(kinds, list) and kinds and all(k in KINDS for k in kinds)):
         errors.append(f"kinds: a list from {', '.join(KINDS)}")
@@ -217,7 +243,7 @@ def estimate(sv: dict, prof: dict) -> dict:
     prev_setup = {}
     for code, st in (sv.get("stubs") or {}).items():
         so = sockets.get(code) or {}
-        st = dict(st, d_mm=so.get("d_mm"))
+        st = dict(st, d_mm=st.get("d_mm") or so.get("d_mm"))
         parts = _stub_minutes(st, prof)
         setup = st.get("setup") or {}
         if prev is not None and so:
@@ -273,7 +299,8 @@ def socket_centre(prof: dict, sv: dict, code: str) -> tuple[float, float, float]
     """(x_m, y_m, usable radius µm) of a stub's socket."""
     _, h = holder_of(sv, prof)
     so = h["sockets"][code]
-    r_um = (float(so.get("d_mm") or profile.STUB_D_MM) / 2.0 - MARGIN_MM) * 1000.0
+    d_mm = ((sv.get("stubs") or {}).get(code) or {}).get("d_mm") or so.get("d_mm") or profile.STUB_D_MM
+    r_um = (float(d_mm) / 2.0 - MARGIN_MM) * 1000.0
     return so["x_mm"] / 1000.0, so["y_mm"] / 1000.0, r_um
 
 
@@ -375,6 +402,107 @@ def record(sid: str, request: str, studies: dict, results: dict, seconds: float,
         act["ended"] = time.strftime("%Y-%m-%d %H:%M:%S")
         act["why"] = (results.get("stopped") or "stopped")
     store.write_json(active_path(), act)
+
+
+def record_of(sid: str) -> dict:
+    """A survey's record: the active one, or the summary its folder kept when it ended."""
+    act = active()
+    if act.get("id") == sid:
+        return act
+    return store.read_json(config.out_dir() / str(sid) / "survey_summary.json")
+
+
+def done_stubs(rec: dict) -> list:
+    """The stubs with at least one study done."""
+    return [c for c, d in (rec.get("stubs") or {}).items() if any(x.get("ok") for x in d.get("studies") or [])]
+
+
+def resumed(sv: dict) -> tuple[dict, list]:
+    """A survey that goes on from a stopped or ended one (2026-12-04): its stubs with no study done yet (unless this
+    one names its own), with their settings and plans, and its other keys unless given here. (survey, errors)."""
+    sid = sv.get("resume")
+    rec = record_of(sid) if isinstance(sid, str) and sid else {}
+    if not rec or not rec.get("survey"):
+        return sv, [f"resume: no survey {sid!r} here (its id, as survey_status or the start gave it)"]
+    if rec.get("state") == "approved":
+        return sv, [f"resume: survey {sid} is still active: run_studies inside it, or end_survey first"]
+    old = rec["survey"]
+    new = {k: v for k, v in old.items() if k != "stubs"}
+    new.update({k: v for k, v in sv.items() if k != "resume"})
+    if "stubs" not in sv:
+        done = set(done_stubs(rec))
+        new["stubs"] = {c: st for c, st in (old.get("stubs") or {}).items() if c not in done}
+        if not new["stubs"]:
+            return sv, [f"resume: every stub of survey {sid} has studies done: name the stubs to go on with"]
+    new["notes"] = (str(new.get("notes") or "") + f" (resumes {sid})").strip()
+    new["resumed_from"] = sid
+    return new, []
+
+
+def _caption(req: dict, name: str, r: dict) -> str:
+    """One line for a study's image: kind, the sample, kV, detector, field, WD, frames, the time it took."""
+    s = (req.get("studies") or {}).get(name) or {}
+    m = r.get("meta") or {}
+    px = (m.get("pixel_m") or [None])[0]
+    w = ((s.get("acquire") or {}).get("size_px") or [None])[0]
+    field = (r.get("setup") or {}).get("hfw_um") or (round(px * w * 1e6, 1) if px and w else None)
+    bits = [r.get("kind") or s.get("kind"), (s.get("sample") or {}).get("name"),
+            f"{m.get('kv'):g} kV" if isinstance(m.get("kv"), (int, float)) else None, m.get("detector"),
+            f"field {field:g} µm" if isinstance(field, (int, float)) else None,
+            f"WD {m['wd_m'] * 1e3:.2f} mm" if isinstance(m.get("wd_m"), (int, float)) else None,
+            f"{m['frames']} frames" if m.get("frames") else None,
+            f"{r['seconds']:g} s" if isinstance(r.get("seconds"), (int, float)) else None]
+    return ", ".join(str(b) for b in bits if b)
+
+
+def write_report(rec: dict) -> dict:
+    """The survey's report material (2026-12-04): report.md and report.html in its folder, per stub every image of
+    its studies with a caption (kind, sample, kV, detector, field, WD, frames, time) and its request and study, to
+    choose from for a report. The images stay in their requests' folders (linked: ../<request>/<file>)."""
+    from pathlib import Path
+    import html as _h
+    folder = Path(rec.get("folder") or (config.out_dir() / str(rec.get("id"))))
+    sv = rec.get("survey") or {}
+    md = [f"# Survey {rec.get('id')}", "",
+          f"Approved {rec.get('approved') or '?'} by {rec.get('by') or '?'}; {rec.get('state') or '?'}"
+          f"{', ended ' + rec['ended'] if rec.get('ended') else ''}; {round(float(rec.get('used_s') or 0) / 60, 1)} "
+          "min used.", ""]
+    body = []
+    n_img = 0
+    for code, st in (sv.get("stubs") or {}).items():
+        setup = st.get("setup") or {}
+        head = f"{code}: {st.get('name') or '?'}"
+        sub = ", ".join(f"{k} {v}" for k, v in setup.items())
+        md += [f"## {head}", "", sub, ""] if sub else [f"## {head}", ""]
+        body.append(f"<h2>{_h.escape(head)}</h2>" + (f"<p>{_h.escape(sub)}</p>" if sub else ""))
+        rows = []
+        for x in ((rec.get("stubs") or {}).get(code) or {}).get("studies") or []:
+            rq, nm = x.get("request"), x.get("study")
+            req = store.read_json(config.out_dir() / str(rq) / "request.json")
+            res = (store.read_json(config.out_dir() / str(rq) / "results.json").get("studies") or {}).get(nm) or {}
+            pngs = [v for v in (res.get("files") or {}).values() if isinstance(v, str) and v.endswith(".png")]
+            if not pngs:
+                pngs = sorted(p.name for p in (config.out_dir() / str(rq)).glob(f"{nm}*.png"))
+            cap = _caption(req, nm, res) + ("" if x.get("ok") else " (not ok)")
+            for p in pngs:
+                n_img += 1
+                rel = f"../{rq}/{p}"
+                md += [f"![{cap}]({rel})", "", f"*{n_img}. {cap}* ({rq}/{nm})", ""]
+                rows.append(f'<figure><a href="{_h.escape(rel)}"><img src="{_h.escape(rel)}" loading="lazy"></a>'
+                            f"<figcaption><b>{n_img}.</b> {_h.escape(cap)} <small>({_h.escape(str(rq))}/"
+                            f"{_h.escape(str(nm))})</small></figcaption></figure>")
+        if not rows:
+            md += ["(no images)", ""]
+        body.append("<div class=g>" + "".join(rows) + "</div>" if rows else "<p>(no images)</p>")
+    (folder / "report.md").write_text("\n".join(md), encoding="utf-8")
+    page = ("<!DOCTYPE html><html><head><meta charset=utf-8><title>Survey " + _h.escape(str(rec.get("id")))
+            + "</title><style>body{font-family:system-ui,sans-serif;margin:1.5em}.g{display:grid;grid-template-columns:"
+            "repeat(auto-fill,minmax(260px,1fr));gap:12px}figure{margin:0}img{width:100%;border:1px solid #ccc}"
+            "figcaption{font-size:13px;margin-top:4px}</style></head><body>"
+            + f"<h1>Survey {_h.escape(str(rec.get('id')))}</h1><p>{_h.escape(md[2])}</p>" + "".join(body)
+            + "</body></html>")
+    (folder / "report.html").write_text(page, encoding="utf-8")
+    return {"report": str(folder / "report.html"), "markdown": str(folder / "report.md"), "images": n_img}
 
 
 def status(prof: dict) -> dict:

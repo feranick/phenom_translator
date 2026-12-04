@@ -317,9 +317,7 @@ def runnable(name: str, s: dict) -> list:
     errs = []
     if kind == "calibration":
         t = (s.get("calibration") or {}).get("target")
-        if t == "navcam_offset":
-            errs.append(f"{name}: calibration navcam_offset is not run yet (later)")
-        elif t == "eds_energy" and not (s.get("calibration") or {}).get("elements"):
+        if t == "eds_energy" and not (s.get("calibration") or {}).get("elements"):
             errs.append(f"{name}: calibration eds_energy needs calibration.elements (what the sample holds, e.g. "
                         "[\"Cu\", \"Al\"]: lines spread over a few keV)")
         elif t == "grid" and not (s.get("calibration") or {}).get("pitch_um"):
@@ -465,8 +463,9 @@ def survey_format() -> dict:
             "workflow": "holder_map; a NavCam overview (navcam study) to see which sockets hold stubs; write the "
                         "survey; validate_survey; start_survey (the operator's one Yes: study_status on the request "
                         "it returns, as for any request); then run_studies(studies, survey=<id>), each study with its "
-                        "stub; survey_status for progress and the time left; end_survey at the end (puts back what "
-                        "was found)",
+                        "stub; survey_status for progress, the time left and the report material (report.html: every "
+                        "image with a caption, per stub); end_survey at the end (puts back what was found). A survey "
+                        "that stopped: start_survey with {\"resume\": <its id>} goes on with the stubs not done",
             "tips": ["low signal (under 8 kV, charge reduction, sensitive samples): 8-16 frames per image, and a "
                      "focus study at ~300 µm before the overview if it looks like noise",
                      "EDS at a chosen place: eds.at_um (µm from the stub's centre); EDS with charge reduction on "
@@ -498,6 +497,10 @@ def start_survey(sv: dict) -> dict:
                 "errors": facility.user_errors(fr["errors"] + fr["study_errors"].get("survey", []), fr["user"],
                                                fr["profile"])}
     prof = fr["profile"]
+    if isinstance(sv, dict) and "resume" in sv:           # go on with a stopped or ended survey (2026-12-04)
+        sv, why = survey.resumed(sv)
+        if why:
+            return {"ok": False, "error": "resume", "errors": why}
     v = survey.validate(sv, prof)
     if fr["mode"] == "user":
         if sv.get("unsupervised") and not (fr["effective"] or {}).get("unsupervised"):
@@ -547,7 +550,14 @@ def start_survey(sv: dict) -> dict:
 
 def survey_status() -> dict:
     from . import survey
-    return survey.status(profile.load())
+    out = survey.status(profile.load())
+    act = survey.active()
+    if act.get("stubs"):
+        try:                                     # the report material, as far as it goes (2026-12-04)
+            out["report"] = survey.write_report(act)
+        except Exception as e:  # noqa: BLE001
+            out["report_error"] = f"{type(e).__name__}: {e}"
+    return out
 
 
 def end_survey() -> dict:
@@ -601,6 +611,7 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     f = _folder(request)
     if f is None:
         return {"ok": False, "error": f"no request {request!r}" if request else "no request yet"}
+    runner.interrupted(f)                               # a runner ended without finishing: marked so
     st = store.read_json(f / "state.json")
     wait_s = max(0.0, min(float(wait_s or 0.0), WAIT_MAX_S))
     if wait_s:
@@ -613,6 +624,8 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
                 break                                  # a new question (PHNT_CONFIRM=study): the person is asked
             # (not when the runner clears the answered question: the wait went on to the end of the run, 2026-12-01)
             if st.get("pid") and not runner.pid_alive(int(st["pid"])):
+                runner.interrupted(f)
+                st = store.read_json(f / "state.json")
                 break
             time.sleep(0.25)
             st = store.read_json(f / "state.json")
@@ -622,11 +635,9 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     if res:
         out["results"] = {n: {k: v for k, v in r.items() if k != "meta"} for n, r in res.get("studies", {}).items()}
         for k in ("arrivals", "restored", "restore_errors", "stopped", "stop", "stopped_during", "error",
-                  "confirmations", "exclusive", "watchdog"):
+                  "confirmations", "exclusive", "watchdog", "interrupted", "session_ended_during_run"):
             if k in res:
                 out[k] = res[k]
-    if st.get("state") not in runner.FINAL and st.get("pid") and not runner.pid_alive(int(st["pid"])):
-        out["warning"] = "the runner is no longer running but did not finish: see runner.log in the folder"
     return out
 
 
@@ -662,6 +673,7 @@ def jobs(n: int = 10) -> dict:
     allreq = sorted(list(base.glob("run_*/request.json")) + list(base.glob("survey_*/request.json")),
                     key=_newest_key)
     for f in allreq[-n:][::-1]:
+        runner.interrupted(f.parent)
         st = store.read_json(f.parent / "state.json")
         req = store.read_json(f)
         rows.append({"request": f.parent.name, "state": st.get("state"), "created": req.get("created"),

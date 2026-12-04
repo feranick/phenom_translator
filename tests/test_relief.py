@@ -289,13 +289,25 @@ def test_a_false_autofocus_end_is_undone():
     # 2026-12-03: from 11.97 mm on a sample the Phenom's autofocus stopped at 3.3 mm, blurred
     wd0 = fake.state()["wd_m"]
     fake.set_state(autofocus_false_end_m=3.3e-3, sample_wd_m=wd0)
-    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}},
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto", "fallback": "none"}},
                     "im": {**IMG, "kind": "image"}})
     fo = res["studies"]["fo"]
     assert fo["ok"], fo
     assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["wd_mm"] == pytest.approx(wd0 * 1e3, abs=1e-3)
-    assert fo["check"]["before"]["sharpness"] > fo["rejected"]["sharpness"]
+    assert fo["check"]["before"]["sharpness"] > fo["rejected"]["sharpness"] and "fallback" not in fo
     assert any("autofocus went to WD 3.30 mm" in w for w in res["warnings"])
+
+
+def test_a_rejected_autofocus_is_followed_by_the_wd_sweep():
+    # 2026-12-04: the open item since .10 (focus.fallback, default curve)
+    wd0 = fake.state()["wd_m"]
+    fake.set_state(autofocus_false_end_m=3.3e-3, sample_wd_m=wd0 + 0.1e-3)      # the sample a little off
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
+    fo = res["studies"]["fo"]
+    assert fo["ok"] and fo["rejected"]["wd_mm"] == pytest.approx(3.3), fo
+    assert fo["fallback"]["mode"] == "curve" and fo["wd_mm"] == fo["fallback"]["wd_mm"]
+    assert fo["wd_mm"] == pytest.approx((wd0 + 0.1e-3) * 1e3, abs=0.05)               # the sweep found the sample
+    assert any("phnt's WD sweep then focused" in w for w in res["warnings"])
 
 
 def test_a_good_autofocus_stands():
@@ -308,3 +320,36 @@ def test_the_wd_is_put_back_before_the_field():
     import inspect
     src = inspect.getsource(runner.Run.restore)
     assert src.index('("wd_m", self.a.set_wd)') < src.index('("hfw_m", self.a.set_hfw)')
+
+
+def test_a_point_on_the_navcam_overview_after_its_calibration():
+    # 2026.12.04.1: the overview mapped to the stage by sockets picked on it (navcam_offset), then a point on it gone to
+    from phenom_translator import profile
+    t = str(profile.load()["instrument"]["holder_type"])
+    for code, x, y in (("A1", -15.0, 10.0), ("A2", 0.0, 10.0), ("B1", -15.0, -10.0), ("B2", 0.0, -10.0)):
+        assert profile.holder_set_socket(t, code, x, y, who="test")["ok"]
+    res, f = _done({"ov": {"kind": "navcam", "navcam": {"overview": True}}})
+    assert res["studies"]["ov"]["ok"], res
+    # before the calibration: the move is refused, with the fix
+    bad = api.validate({"go": {"kind": "move", "move": {"image": f"{f.name}/ov", "at": [0.5, 0.5]}}})
+    assert not bad["go"]["ok"] and "navcam_offset" in " ".join(bad["go"]["errors"]), bad
+    # 100 mm across the overview, image y down is stage -y, the centre at the stage's origin
+    pick = lambda x, y: [0.5 + x / 100.0, 0.5 - y / 100.0]
+    cal = {"kind": "calibration", "calibration": {"target": "navcam_offset", "overview": f"{f.name}/ov",
+                                                  "sockets": {k: pick(x, y) for k, x, y in (
+                                                      ("A1", -15.0, 10.0), ("A2", 0.0, 10.0), ("B1", -15.0, -10.0))}}}
+    assert api.validate({"c": cal})["c"]["ok"]
+    two = api.validate({"c": {**cal, "calibration": {**cal["calibration"], "sockets": {"A1": [0.3, 0.4], "Z9": [.1, .1]}}}})
+    errs = " ".join(two["c"]["errors"])
+    assert "three or more" in errs and "Z9" in errs, errs
+    rc, _ = _done({"c": cal})
+    c = rc["studies"]["c"]
+    assert c["ok"] and c["residual_mm"] < 0.01 and c["scale_mm"] == pytest.approx(100.0, rel=1e-3), c
+    assert "NavCam overview" in api.image_where(f.name, "ov")
+    home = dict(fake.state()["stage"])
+    res2, _ = _done({"go": {"kind": "move", "move": {"image": f"{f.name}/ov", "at": pick(5.0, -3.0)}}})
+    mv = res2["studies"]["go"]
+    assert mv["ok"], mv
+    assert mv["from_image"]["stage_mm"] == pytest.approx([5.0, -3.0], abs=1e-3)
+    assert mv["target_um"] == pytest.approx([(5.0 - home["x_m"] * 1e3) * 1e3, (-3.0 - home["y_m"] * 1e3) * 1e3],
+                                            abs=1.0)

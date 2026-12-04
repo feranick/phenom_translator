@@ -151,6 +151,25 @@ def fingerprint16(fp: str) -> str:
     return "-".join(h[i:i + 4] for i in range(0, 16, 4))
 
 
+REACH_NOTE = ("phnt cannot reach the Phenom from this Windows account. The Phenom software may be open in another "
+              "account (switch to it and close the Phenom software there, or log that account off), or PyPhenom's "
+              "license may be installed for one account only: ask the instrument's admin. The session stays open; "
+              "requests fail until this is fixed")
+
+
+def reach_check() -> dict:
+    """Can this account's phnt read the Phenom? (U-row, 2026-12-04: the Phenom software left open in another
+    account, or a PyPhenom license per account, would otherwise show only at the first request.) A plain read."""
+    try:
+        r = api.instrument("status")
+    except Exception as e:  # noqa: BLE001
+        r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    when = time.strftime("%H:%M")
+    if r.get("ok"):
+        return {"ok": True, "checked": when, "instrument_mode": r.get("instrument_mode")}
+    return {"ok": False, "checked": when, "error": r.get("error"), "note": REACH_NOTE}
+
+
 def norm_code(code) -> str:
     return "".join(ch for ch in str(code or "").upper() if ch.isalnum())
 
@@ -215,10 +234,17 @@ class Session:
             self.fingerprint = self.server.tls["fingerprint"]
         else:
             self.fingerprint = netpanel.ensure_cert()["fingerprint"]
+        self.reach = None                        # the start check, in the background (a first read can take seconds)
         self.new_code()
         global ACTIVE
         ACTIVE = self
         self.write()
+        threading.Thread(target=self._check_reach, daemon=True).start()
+
+    def _check_reach(self):
+        self.reach = reach_check()
+        if not self.ended:
+            self.write()
 
     # ---- the line and the code --------------------------------------------------------------------------------------
     def new_code(self) -> str:
@@ -273,9 +299,22 @@ class Session:
             time.sleep(0.5 + secrets.randbelow(500) / 1000.0)    # slows guessing; outside the lock
             raise Refused(bad)
         self.write()
-        return {"ok": True, "token": tok, "user": self.user, "mode": self.mode,
-                "until": _hm(self.expires), "unsupervised": self.unsupervised,
-                "next": "call study_format (the kinds and limits for this account), then work as usual"}
+        out = {"ok": True, "token": tok, "user": self.user, "mode": self.mode,
+               "until": _hm(self.expires), "unsupervised": self.unsupervised,
+               "next": "call study_format (the kinds and limits for this account), then work as usual"}
+        if self.reach and not self.reach.get("ok"):
+            out["instrument"] = f"{REACH_NOTE} ({self.reach.get('error')})"
+            out["next"] = "tell the person this first: " + out["next"]
+        try:                                    # this account's requests a log-off (or a restart) cut short
+            cut = [r for r in api.jobs(10)["requests"] if r.get("state") == "interrupted"]
+        except Exception:  # noqa: BLE001
+            cut = []
+        if cut:
+            out["interrupted"] = [{"request": r["request"], "created": r["created"], "studies": r["studies"]}
+                                  for r in cut]
+            out["next"] += ("; tell the person that these requests were cut short (study_status shows which studies "
+                            "are done)")
+        return out
 
     def token_ok(self, tok: str | None) -> bool:
         if not tok or not self.token_hash or self.ended:
@@ -297,6 +336,7 @@ class Session:
                 "request": self.request, "requests": self.requests, "unsupervised": self.unsupervised,
                 "contact": self.contact, "port": self.port, "line_host": line_host(self.network_host),
                 "fingerprint": self.fingerprint, "version": __version__, "ended": self.ended,
+                "instrument_reached": getattr(self, "reach", None),
                 "ended_at": self.ended_at, "previous": self.previous}
 
     def write(self):

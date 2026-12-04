@@ -42,7 +42,7 @@ from . import __version__, adapter, config, profile, store
 CONFIRM = ("request", "study", "never")
 SEM_MODES = ("LiveSem", "AcquireSemImage")
 NAVCAM_MODES = ("LiveNavCam", "AcquireNavCamImage")
-FINAL = ("done", "failed", "stopped", "refused", "not_confirmed")
+FINAL = ("done", "failed", "stopped", "refused", "not_confirmed", "interrupted")
 
 
 def _uses_eds(s: dict) -> bool:
@@ -115,6 +115,46 @@ def lock_holder() -> dict | None:
             pass
         return None
     return d
+
+
+def interrupted(folder) -> dict | None:
+    """A request whose runner ended without finishing it (a log-off ends every process of the account; a restart;
+    its process ended): marked `interrupted` once, by whoever looks at it next (study_status, jobs, a new session).
+    Its studies finished before keep their results (partial_results.json, written after each one); the others are
+    marked not done; the lock (if it was its) is freed by lock_holder; a usage line is written. Returns the results
+    written, or None when the request is running or final."""
+    folder = Path(folder)
+    st = store.read_json(folder / "state.json")
+    if not st or st.get("state") in FINAL:
+        return None
+    pid = int(st.get("pid") or 0)
+    if not pid or pid_alive(pid):
+        return None
+    req = store.read_json(folder / "request.json")
+    studies = req.get("studies") or {}
+    part = store.read_json(folder / "partial_results.json")
+    when = time.strftime("%Y-%m-%d %H:%M:%S")
+    why = (f"the runner ended before the request finished (seen {when}): a log-off or a restart of the PC, or its "
+           "process was ended; the studies not done are marked so; run them again in a new request")
+    res = {"request": folder.name, "state": "interrupted", "studies": dict(part.get("studies") or {}),
+           "interrupted": {"seen": when, "during": st.get("study"), "note": why}}
+    for name in study_order(studies) if studies else []:
+        if name not in res["studies"]:
+            res["studies"][name] = {"ok": False, "kind": (studies[name] or {}).get("kind"), "not_done": True,
+                                    "error": "not done: the runner was interrupted"
+                                             + (" during it" if name == st.get("study") else " before it")}
+    store.write_json(folder / "results.json", res)
+    ok_n = sum(1 for r in res["studies"].values() if isinstance(r, dict) and r.get("ok"))
+    st.update(state="interrupted", study=None, question=None, studies_ok=ok_n,
+              studies_failed=len(res["studies"]) - ok_n, message=why, updated=when)
+    store.write_json(folder / "state.json", st)
+    lock_holder()                                        # a lock left by the dead runner is cleared
+    try:
+        from . import facility
+        facility.record_usage(facility.request_usage(folder, req, res, "interrupted"))
+    except Exception:  # noqa: BLE001 - the usage line is not worth failing over
+        pass
+    return res
 
 
 _HELD = {}
@@ -512,7 +552,9 @@ class Run:
                                            f"{c.get('distance_um', 1000):g} µm there and back)",
                     "eds_energy": f"an EDS energy calibration on {', '.join(c.get('elements') or [])} "
                                   f"({(s.get('eds') or {}).get('repeats', 3)} x "
-                                  f"{(s.get('eds') or {}).get('live_s', 10):g} s over the field; kept for this kV)"}.get(
+                                  f"{(s.get('eds') or {}).get('live_s', 10):g} s over the field; kept for this kV)",
+                    "navcam_offset": f"the NavCam overview mapped to the stage from {len(c.get('sockets') or {})} "
+                                     "sockets picked on it (nothing moves; kept for this holder type)"}.get(
                 c.get("target"), f"calibration {c.get('target')}")
         elif k == "particles":
             what = "particles in an SEM image at the current spot (sizes, shapes, positions)"
@@ -708,6 +750,10 @@ class Run:
             act["restore_errors"] = errors
         try:
             from pathlib import Path
+            try:
+                act["report"] = survey.write_report(act)          # the report material (2026-12-04)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"report: {e}")
             store.write_json(Path(act["folder"]) / "survey_summary.json", act)
         except Exception as e:  # noqa: BLE001
             self.log(f"summary: {e}")
@@ -1391,7 +1437,15 @@ class Run:
                     got = wd0
                     msg = (f"the Phenom's autofocus went to WD {out['rejected']['wd_mm']:.2f} mm, less sharp "
                            f"(sharpness {after.get('sharpness')}) than at {wd0 * 1e3:.2f} mm "
-                           f"({before.get('sharpness')}): the WD put back; focus.mode curve or a smaller field")
+                           f"({before.get('sharpness')}): the WD put back")
+                    if f.get("fallback", "curve") == "curve":
+                        # then phnt's own WD sweep around where it started (2026-12-04, an open item since .10)
+                        got, cur = self.focus_curve(f, s)
+                        out["fallback"] = {"mode": "curve", "wd_mm": round(got * 1e3, 4),
+                                           **({"warning": cur["warning"]} if cur.get("warning") else {})}
+                        msg += f"; phnt's WD sweep then focused at {got * 1e3:.2f} mm (focus.fallback curve)"
+                    else:
+                        msg += "; focus.mode curve or a smaller field"
                     self.results.setdefault("warnings", []).append(msg)
                     self.log(msg)
                 elif after.get("sharpness", 0) < self.ARRIVAL_MIN[1] or after.get("snr", 0) < self.ARRIVAL_MIN[0]:
@@ -1517,6 +1571,29 @@ class Run:
             self.state(point=i + 1, points=len(pts))
         return {"ok": True, "kind": "image", "points": shots, "setup": set_,
                 "files": {"png": [p["files"].get("png") for p in shots if p["files"].get("png")]}}
+
+    def run_navcam_offset(self, name: str, s: dict) -> dict:
+        """The NavCam overview -> stage mapping (2026.12.04.1): sockets' centres picked on an overview, their stage
+        positions from the holder map, an affine fit kept per holder type. Nothing on the instrument moves."""
+        from . import images, profile
+        c = s.get("calibration") or {}
+        t = str(self.prof["instrument"].get("holder_type"))
+        sockets = (profile.holder(self.prof, t) or {}).get("sockets") or {}
+        pairs = [(float(v[0]), float(v[1]), float(sockets[k]["x_mm"]), float(sockets[k]["y_mm"]))
+                 for k, v in (c.get("sockets") or {}).items() if k in sockets]
+        fit = images.fit_affine(pairs)
+        rec = {**fit, "holder_type": t, "overview": c.get("overview"), "sockets": c.get("sockets"),
+               "when": time.strftime("%Y-%m-%d %H:%M:%S"), "request": self.id}
+        allm = store.read(images.MAP)
+        allm[t] = rec
+        store.write(images.MAP, allm)
+        out = {"ok": True, "kind": "calibration", "target": "navcam_offset", "holder_type": t, **fit,
+               "sockets_used": len(pairs)}
+        if fit["residual_mm"] > 0.5:
+            out["warning"] = (f"a socket is {fit['residual_mm']} mm off the fit: check the points picked on the "
+                              "overview (each socket's centre) and the holder map; a move from the overview may be "
+                              "that far off")
+        return out
 
     def run_navcam(self, name: str, s: dict) -> dict:
         nc = s.get("navcam") or {}
@@ -1920,6 +1997,8 @@ class Run:
         t = c.get("target")
         if t == "eds_energy":
             return self.run_eds_energy(name, s)
+        if t == "navcam_offset":
+            return self.run_navcam_offset(name, s)
         set_, acq = self._prepare(s)
         f = s.get("focus") if "focus" in s else None
         focus = self.focus(f, s) if f else None
@@ -2566,7 +2645,9 @@ class Run:
         st = self.a.quick()
         problems = []
         if st.get("instrument_mode") != "Operational":
-            problems.append(f"the instrument is in {st.get('instrument_mode')}: wake it in the Phenom UI")
+            problems.append(f"the instrument is in {st.get('instrument_mode')}: wake it in the Phenom UI"
+                            + ("; the survey stays active (the Phenom's own standby timer ran out between its "
+                               "requests)" if self.survey_id and st.get("instrument_mode") == "Standby" else ""))
         if st.get("door") == "Open":
             problems.append("the sample door is open")
         moves = any(self._offsets(s) for s in self.studies.values())
@@ -2584,6 +2665,27 @@ class Run:
                 problems.append(str(e))
         if problems:
             raise Refused("; ".join(problems))
+
+    def between_studies(self, name: str):
+        """Before each study after the first (long runs, 2026-12-04): the Phenom's standby timer restarted, and its
+        health read: a flag that is not OK (vacuum, source, optics, stage...) stops the request before the study,
+        cleanly, instead of imaging through it."""
+        try:
+            self.a.keep_awake()
+        except Exception as e:  # noqa: BLE001
+            self.log(f"keep_awake: {e}")
+        try:
+            h = self.a.health() or {}
+        except Exception as e:  # noqa: BLE001 - a health read that fails is not a reason to stop
+            self.log(f"health: {type(e).__name__}: {e}")
+            return
+        bad = sorted(k for k, v in h.items() if k.endswith("OK") and v is False)
+        if h.get("DoorOpen"):
+            bad.append("DoorOpen")
+        if bad:
+            self.results["health"] = {"before": name, "not_ok": bad}
+            raise Stop(f"the instrument reports {', '.join(bad)} before study {name}: stopped there (the studies "
+                       "before it are kept)")
 
     def _session_ended(self) -> dict | None:
         """The session this request started in, if it ended before the request did (it runs on: 2026-12-03)."""
@@ -2648,6 +2750,8 @@ class Run:
             self.watch_start()
             for i, name in enumerate(names, 1):
                 self.check()
+                if i > 1:
+                    self.between_studies(name)
                 if policy == "study":
                     self.confirm([name])
                 s = self.studies[name]
@@ -2670,6 +2774,10 @@ class Run:
                 r.setdefault("seconds", round(time.time() - t0, 2))
                 self.results["studies"][name] = r
                 self.allowed_modes = ()
+                try:                                 # kept if the runner is ended (a log-off): interrupted()
+                    store.write_json(self.folder / "partial_results.json", {"studies": self.results["studies"]})
+                except OSError:
+                    pass
             final = "done"
         except Stop as e:
             p = self._partial
@@ -2710,8 +2818,17 @@ class Run:
                     if isinstance(r, dict):
                         r["session_ended_during_run"] = sed
             store.write_json(self.folder / "results.json", self.results)
+            try:
+                (self.folder / "partial_results.json").unlink()        # only for a runner that is ended
+            except OSError:
+                pass
             from . import facility
             facility.record_usage(facility.request_usage(self.folder, self.req, self.results, final))
+            if self.survey_id and self.a is not None:
+                try:                       # the Phenom's standby timer restarted for the next request (long runs)
+                    self.a.keep_awake()
+                except Exception:  # noqa: BLE001
+                    pass
             if self.survey_id and not self.req.get("survey_new") and not self.req.get("survey_end"):
                 try:
                     from . import survey

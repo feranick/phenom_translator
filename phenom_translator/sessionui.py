@@ -84,6 +84,8 @@ def main(port: int | None = None, network_host: str | None = None) -> int:
     qr.pack(anchor="w", pady=4)
     paired = tk.Label(box, anchor="w")
     paired.pack(fill="x")
+    reach = tk.Label(root, anchor="w", fg="#b00020", wraplength=600, justify="left")
+    reach.pack(fill="x", padx=14)
     tk.Label(box, text=CLIENT_LINKS, anchor="w", fg="#777", wraplength=600, justify="left").pack(fill="x")
 
     now = tk.LabelFrame(root, text="The Phenom now", padx=10, pady=6)
@@ -180,6 +182,8 @@ def main(port: int | None = None, network_host: str | None = None) -> int:
                                   "code expired or used: press New code for another chat"))
         paired.configure(text=(f"Paired with a chat at {sessions._hm(s.paired_at)}" if s.token_hash and s.paired_at
                                else "No chat paired yet"))
+        rc = s.reach
+        reach.configure(text=("" if rc is None or rc.get("ok") else f"{sessions.REACH_NOTE}. ({rc.get('error')})"))
         try:
             v = src.view()
         except Exception as e:  # noqa: BLE001

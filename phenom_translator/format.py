@@ -75,6 +75,11 @@ class F:
                 return "must be a list of element symbols, e.g. [\"Ni\", \"P\", \"O\"]"
             bad = [x for x in v if x not in ELEMENTS]
             return f"unknown element symbol(s): {', '.join(bad)}" if bad else None
+        if t == "at":
+            if not (isinstance(v, dict) and v and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(
+                    _num(x) and 0.0 <= x <= 1.0 for x in p) for p in v.values())):
+                return "must be {name: [fx, fy]}, fractions 0 to 1 of the image's width and height"
+            return None
         if t == "expect":
             if not isinstance(v, list) or not all(isinstance(e, dict) and "quantity" in e and "value" in e for e in v):
                 return "must be a list of {quantity, value, tol}"
@@ -146,6 +151,7 @@ BLOCKS = {
                    hi=lambda p: p["ranges"]["wd_mm"][1]),
         "range_mm": F("number", "half-range of the WD sweep for curve", unit="mm", default=0.3, lo=0.01, hi=5.0),
         "steps": F("int", "steps of the WD sweep for curve", default=21, lo=5, hi=201),
+        "fallback": F("choice", "a rejected autofocus: then curve, or none", default="curve", choices=("curve", "none")),
     },
     "points": {},  # a list of [x_um, y_um] stage offsets (checked in _check_points)
     "move": {
@@ -153,20 +159,20 @@ BLOCKS = {
         "y_um": F("number", "stage offset from home, +y up (stage axes)", unit="µm", default=0.0),
         "to_home": F("bool", "go back to the home spot", default=False),
         "stay": F("bool", "the new position becomes home", default=False),
-        "image": F("str", "or to a point of an image \"<request>/<name>\""),
-        "at": F("pair", "with image: [x, y], fractions of its width, height from top-left",
+        "image": F("str", "or a point of an image \"<request>/<name>\" (an overview: navcam_offset first)"),
+        "at": F("pair", "with image: [x, y], fractions of width, height from top-left",
                 lo=0.0, hi=1.0),
     },
     "navcam": {
-        "overview": F("bool", "the overview the Phenom keeps, instead of a new NavCam image", default=False),
+        "overview": F("bool", "the Phenom's overview, not a new image", default=False),
         "size_px": F("pair_int", "NavCam image size (912 native)", unit="px", default=[912, 912], lo=16, hi=2048),
     },
     "montage": {
         "tiles": F("pair_int", "tiles [nx, ny] (or area_um)", lo=1, hi=200),
         "area_um": F("pair", "area [width, height] to cover (or tiles)", unit="µm", lo=1.0, hi=100000.0),
         "overlap": F("number", "overlap between tiles", default=0.15, lo=0.05, hi=0.5),
-        "relief": F("choice", "3D page (_3d.html): heights from brightness, or topography (also the BSD's "
-                    "NorthSouth, EastWest: 3x imaging)", default="brightness",
+        "relief": F("choice", "3D page (_3d.html): heights from brightness, or topography (3x imaging)",
+                    default="brightness",
                     choices=("brightness", "topography", "none")),
         "full_res": F("bool", "also the mosaic at tile resolution (_full.tiff)", default=True),
     },
@@ -176,18 +182,18 @@ BLOCKS = {
                         hi=86400.0),
     },
     "calibration": {
-        "target": F("choice", "grid (pixel size, rotation, stage axes), stage_repeatability, navcam_offset, "
-                    "eds_energy",
+        "target": F("choice", "grid: pixel size, rotation, stage axes",
                     choices=("grid", "stage_repeatability", "navcam_offset", "eds_energy")),
         "pitch_um": F("number", "grid pitch (grid)", unit="µm", lo=0.01, hi=10000.0),
-        "repeats": F("int", "repeats (stage_repeatability)", default=5, lo=1, hi=100),
-        "distance_um": F("number", "move away and back (stage_repeatability)", unit="µm", default=1000.0,
+        "repeats": F("int", "stage_repeatability", default=5, lo=1, hi=100),
+        "distance_um": F("number", "away and back (stage_repeatability)", unit="µm", default=1000.0,
                          lo=1.0, hi=20000.0),
-        "elements": F("elements", "the elements present, for eds_energy"),
+        "elements": F("elements", "eds_energy: elements present"),
+        "overview": F("str", "navcam_offset: overview \"<request>/<name>\""),
+        "sockets": F("at", "navcam_offset: {socket: [fx, fy]}, 3+"),
     },
     "particles": {
-        "threshold": F("number_or_preset", "auto (Otsu's), low (rough, shaded sides), dim (uneven brightness), or "
-                       "0–1 of the range", default="auto", lo=0.0, hi=1.0, choices=("auto", "low", "dim")),
+        "threshold": F("number_or_preset", "auto (Otsu's), low (rough), dim (uneven), or 0–1 of the range", default="auto", lo=0.0, hi=1.0, choices=("auto", "low", "dim")),
         "min_diameter_um": F("number", "smallest particle kept", unit="µm", default=1.0, lo=0.0, hi=100000.0),
         "max_particles": F("int", "at most this many (the largest first)", default=200, lo=1, hi=100000),
         "exclude_edge": F("bool", "drop particles cut by the image edge", default=True),
@@ -214,41 +220,41 @@ TOP = {"kind": "the study's kind", "images": "PNGs of the results (true/false)",
        "expect": "expected values [{quantity, value, tol}] checked after the run"}
 
 KINDS = {
-    "image": {"doc": "SEM images at the current spot or at stage `points` (µm offsets from home)",
+    "image": {"doc": "SEM images here or at stage `points` (µm from home)",
               "blocks": ("sample", "setup", "acquire", "focus", "points"), "phase": 2},
     "navcam": {"doc": "a NavCam (optical) image, or the Phenom's overview; no beam", "blocks": ("sample", "navcam"),
                "phase": 2},
     "move": {"doc": "move the stage (backlash-corrected) to an offset from home, or home", "blocks": ("move",),
              "phase": 2},
-    "focus": {"doc": "focus now (Phenom's autofocus or a scored WD sweep); kept for the rest of the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
+    "focus": {"doc": "focus now (Phenom's autofocus or a scored WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
     "montage": {"doc": "tiles over an area, snake order, focus every N tiles; stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage"), "phase": 3},
     "series": {"doc": "repeated images at one spot (beam damage, drift, in-situ)",
                "blocks": ("sample", "setup", "acquire", "focus", "series"), "phase": 3},
     "calibration": {"doc": "pixel size and scale on a grid, stage repeatability, NavCam offset, EDS energy axis",
                     "blocks": ("sample", "setup", "acquire", "focus", "calibration", "eds"), "phase": 3},
-    "particles": {"doc": "particles in a BSD image (sizes, shapes, positions); with `eds`, a spectrum on each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
+    "particles": {"doc": "particles in a BSD image (sizes, shapes, positions); `eds`: a spectrum on each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
     "eds_point": {"doc": "an image, then EDS spectra over the field or at spots; .msa; peaks, elements",
                   "blocks": ("sample", "setup", "acquire", "focus", "eds"), "phase": 4, "eds": True},
-    "eds_grid": {"doc": "a coarse element map from spot spectra on a grid (EdsMap is not licensed)",
+    "eds_grid": {"doc": "a coarse element map: spot spectra on a grid (EdsMap unlicensed)",
                  "blocks": ("sample", "setup", "acquire", "focus", "eds", "eds_grid"), "phase": 4, "eds": True},
 }
 
 CONVENTIONS = [
     "A request is {name: study}; each has a kind; they run in name order (1_a, 2_b, 10_c).",
     "Stage positions (points, move, eds.at_um): µm from home (the start, a stay move's end, or a survey stub's "
-    "centre), +x right, +y up; the stage returns home at the end.",
+    "centre), +x right, +y up; back home at the end.",
     "scan_center and eds.spots: fractions of the field WIDTH, image axes (+y down = stage −y); |x| <= 0.5, "
     "|y| <= 0.5 x height/width (±0.28 on 16:9), minus half a sub-field.",
-    "kV is positive (PyPhenom reports it negative); presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
-    "EDS: a spectrum cannot be stopped early: short eds.live_s, with repeats (summed). Spectra, peaks, elements, "
-    "net counts; no quantification (licensed). Energy axis: the last eds_energy calibration at that kV.",
+    "kV is positive; presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
+    "EDS: a spectrum can't stop early: short eds.live_s, repeats summed. Peaks, elements, net counts; "
+    "no quantification. Energy axis: the last eds_energy calibration at that kV.",
 ]
 
 EXAMPLE = {
     "overview": {"kind": "image", "sample": {"name": "C-Ni"}, "setup": {"kv": "Analysis", "detector": "All"},
                  "acquire": {"size_px": [1024, 1024], "frames": 4, "hfw_um": 500}, "focus": {"mode": "auto"},
                  "images": True},
-    "three_spots": {"kind": "eds_point", "sample": {"name": "C-Ni"}, "setup": {"kv": 15, "spot": "Map", "wd_mm": 6.3},
+    "three_spots": {"kind": "eds_point", "setup": {"kv": 15, "spot": "Map", "wd_mm": 6.3},
                     "eds": {"live_s": 2, "repeats": 2, "spots": [[0, 0], [0.2, -0.1], [-0.25, 0.15]],
                             "elements": ["C", "O", "Ni", "P"]}},
 }
@@ -497,6 +503,9 @@ def _cross_checks(kind, s, prof, errors, warnings):
             errors.append("calibration.pitch_um is required for target grid (the grid's pitch)")
         if t == "eds_energy" and not c.get("elements"):
             errors.append("calibration.elements is required for target eds_energy (what the sample contains)")
+        if t == "navcam_offset":
+            from . import images
+            errors.extend(images.offset_errors(c, prof))
 
 
 def _check_eds_wd(setup, prof, errors, warnings):

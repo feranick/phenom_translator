@@ -432,7 +432,7 @@ goes through them, chooses representative images, takes EDS where it helps, and 
    (`phnt holder grid`), not recorded socket by socket; the NavCam's 100 mm field puts 'i' at the stage's origin.
    **Which sockets hold a stub** is set per load: by the operator in the plan, or proposed by Claude from the NavCam
    image and confirmed in the plan's Yes.
-2. **The NavCam overview -> stage**, the `navcam_offset` calibration put off since phase 3: a feature's NavCam pixel
+2. **The NavCam overview -> stage** (written in 2026.12.04.1), the `navcam_offset` calibration put off since phase 3: a feature's NavCam pixel
    to its stage position (offset, scale, rotation), measured once per holder type by a person (fiducials seen in the
    NavCam overview and at low magnification in the SEM: the sockets' edges, a mark), kept with the holder map. Then
    the survey needs no switch: the overview at the start (taken by the operator in the UI, or a `navcam` study
@@ -705,8 +705,12 @@ entries at its end).
    `get_file`; first benchmarks; test mode (`hardware_test`) and TESTING.md phase 2.
 4c. **Phase 2c, user mode for the facility** (decided 2026-12-01; design above): sessions paired with a code shown
    on the PC, a Claude Desktop extension as the bridge, the admin page for limits and permissions; after H7 and H8.
-5. **Phase 3 written (2026.12.01.26)**: montage, series, calibration (grid, stage_repeatability), particles; TESTING K0-K5; navcam_offset later. Phase 3: `montage`, `series`, `calibration`, `particles`.
+5. **Phase 3 written (2026.12.01.26)**: montage, series, calibration (grid, stage_repeatability), particles; TESTING K0-K5; navcam_offset in 2026.12.04.1 (phase 5 item 2). Phase 3: `montage`, `series`, `calibration`, `particles`.
 6. **Phase 4 written (2026.12.02.5)**: `eds_point` (field or spots), `eds_grid` (maps from spot spectra), particles with EDS, calibration `eds_energy`; `eds.py` (phnt's line table, Bearden's, checked against PyPhenom's `LineEnergy` by L1; SNIP background; peaks; identification with the heavier-family rule and a residual search; non-negative least-squares net counts; calibration by least-squares line fits above 0.5 keV; .msa; plots). TESTING L0-L7. No quantification (case 1).
 7. ~~Installer, `connect`, first release~~ (done during phases 2-4).
 8. **Phase 5, automated survey of loaded samples** (planned 2026-12-02; design above): the holder map and
    `navcam_offset`, plans approved once, focus per stub, contact sheets, long runs, the plan's summary for a report.
+   2026.12.04.1: `navcam_offset` (an affine fit of sockets picked on the overview) and a move to a point on the
+   overview; the long runs' standby timer and health between studies; `resume`; a stub size per stub; the report's
+   material (`report.md`, `report.html`); for user mode, a run cut short marked `interrupted` and the session's check
+   that it reaches the Phenom. To confirm at the XL: TESTING M9-M11, U6's addition, U8.

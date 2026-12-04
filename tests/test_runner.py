@@ -189,9 +189,9 @@ def test_navcam_moves_the_sample_under_the_navcam_and_back(never):
 
 
 def test_what_phase_4_does_not_run_yet():
+    # 2026.12.04.1: navcam_offset runs; without its overview and sockets it does not validate
     r = api.run_studies({"nav": {"kind": "calibration", "calibration": {"target": "navcam_offset"}}})
-    assert not r["ok"] and r["error"] == "not runnable in this phase"
-    assert "nav: calibration navcam_offset is not run yet" in " | ".join(r["errors"])
+    assert not r["ok"] and "calibration.overview" in " | ".join(r["validation"]["nav"]["errors"])
     assert "calibration.elements" in api.runnable("cal", {"kind": "calibration",
                                                          "calibration": {"target": "eds_energy"}})[0]
     for ok in ({**IMG, "points": [[0, 0], [10, 0]]}, {**IMG, "kind": "montage", "montage": {"tiles": [2, 2]}},
