@@ -318,8 +318,8 @@ def test_a_black_focus_check_gets_the_automatic_contrast_first(monkeypatch):
     real, calls = runner.Run._focus_check, {"cb": 0}
     flat = {"sharpness": 0.0, "snr": 0.0, "contrast": 0.0, "coverage": 0.0}
 
-    def check(self, det="All"):
-        return flat if calls["cb"] == 0 else real(self, det)
+    def check(self, det="All", tag=""):
+        return flat if calls["cb"] == 0 else real(self, det, tag)
     monkeypatch.setattr(runner.Run, "_focus_check", check)
     monkeypatch.setattr(fake.FakeAdapter, "auto_contrast",
                         lambda self: calls.__setitem__("cb", calls["cb"] + 1) or {"contrast": 2.0, "brightness": 0.5})
@@ -327,8 +327,9 @@ def test_a_black_focus_check_gets_the_automatic_contrast_first(monkeypatch):
     fo = res["studies"]["fo"]
     assert calls["cb"] >= 1 and fo["check_auto_contrast"] == {"contrast": 2.0, "brightness": 0.5}
     assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["fallback"]["mode"] == "curve", fo
-    # flat even after it: said, not judged
-    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All": flat)
+    # flat even after it: said, not judged (away from the false end: there it is undone whatever the check says)
+    fake.set_state(autofocus_false_end_m=None)
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All", tag="": flat)
     res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
     assert "could not be checked" in res["studies"]["fo"]["warning"]
 
@@ -439,16 +440,35 @@ def test_a_far_autofocus_that_ends_blurred_is_not_kept(monkeypatch):
     fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=3.3e-3, sample_wd_m=7.6e-3)
     scores = iter([{"sharpness": 0.03, "snr": 9.0, "contrast": 0.2}, {"sharpness": 0.25, "snr": 9.3, "contrast": 0.2}])
     real = runner.Run._focus_check
-    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All": next(scores, None) or real(self, det))
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All", tag="": next(scores, None) or real(self, det, tag))
     res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
     fo = res["studies"]["fo"]
     assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["fallback"]["mode"] == "curve", fo
-    assert "still blurred there" in " ".join(res.get("warnings", []))
+    assert "the WD put back" in " ".join(res.get("warnings", []))
     assert abs(fo["wd_mm"] - 3.3) > 1.0
     # blurred and not far, with no fallback: kept, warned, and not remembered
     scores2 = iter([{"sharpness": 0.03, "snr": 9.0, "contrast": 0.2}, {"sharpness": 0.1, "snr": 9.0, "contrast": 0.2}])
-    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All": next(scores2, None) or real(self, det))
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All", tag="": next(scores2, None) or real(self, det, tag))
     fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=None, sample_wd_m=7.6e-3)
     res2, _ = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
     assert "still blurred or noisy" in res2["studies"]["fo"]["warning"]
     assert all(v.get("how") != "focus auto" for v in store.read(runner.Run.MEMORY).values())
+
+
+def test_the_phenoms_false_end_is_undone_and_the_check_images_kept(monkeypatch):
+    # M11 at the XL with .11 (2026-12-04): bare carbon from 7.5 mm, the Phenom at 3.3 mm a third time, its check scored
+    # 0.95 (sharp!) and it was kept. Its false end is now a fact of the profile: a jump there is undone
+    fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=3.3e-3, sample_wd_m=7.6e-3)
+    scores = iter([{"sharpness": 0.03, "snr": 9.0, "contrast": 0.2}, {"sharpness": 0.95, "snr": 30.0, "contrast": 0.3}])
+    real = runner.Run._focus_check
+    monkeypatch.setattr(runner.Run, "_focus_check",
+                        lambda self, det="All", tag="": next(scores, None) or real(self, det, tag))
+    res, f = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
+    fo = res["studies"]["fo"]
+    assert fo["rejected"]["wd_mm"] == pytest.approx(3.3) and fo["fallback"]["mode"] == "curve", fo
+    assert "where it stops when it fails" in " ".join(res.get("warnings", []))
+    monkeypatch.setattr(runner.Run, "_focus_check", real)
+    fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=None, sample_wd_m=7.6e-3)
+    res2, g = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
+    assert sorted(p.name for p in g.glob("focus_check_*.png")) == ["focus_check_01_before.png",
+                                                                  "focus_check_02_after.png"]

@@ -308,6 +308,9 @@ noise correlated along the line counted as detail; fixed in .10 (that image now 
 has nothing to focus on at either WD), so it was kept, with the "still blurred" warning, and remembered as the
 holder's last focus: **fail**. Fixed in .11: a jump over 1 mm that ends blurred is undone, the sweep follows; a
 blurred focus is not remembered. To redo with .11, then on a feature (a crystal's edge) for a real pass.
+*With .11 (run_20261204_142159_dc1be6):* 3.3 mm again, and the check there scored 0.95 (its image not kept: unknown
+why; the final image there is noise, scoring 0.0): kept: **fail**. .12: the false end (`ranges.autofocus_false_end_mm`
+3.3) is undone whatever the check says; the check images are kept to see why it scored so. To redo with .12.
 
 **M12 Two instruments** (2026.12.04.11, before the Pure). `phnt profile set instrument.name "Phenom XL"` on the PC
 (admin): the next question reads "phnt request ... on the Phenom XL: ...", the panel's title and `instrument` status

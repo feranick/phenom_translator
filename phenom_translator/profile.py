@@ -31,7 +31,10 @@ DEFAULT = {
         "stage_x_mm": [-50.0, 50.0], "stage_y_mm": [-50.0, 50.0], "image_px_max": 2048,
         "live_view_px": [960, 540],
         # the largest field shrinks at short WD, close to linearly (~50–52 µm per mm of WD), measured 2026-11-23
-        "hfw_max_um_at_wd_mm": {"3.30": 726.007, "3.90": 755.281, "6.30": 877.216, "8.70": 1003.2}},
+        "hfw_max_um_at_wd_mm": {"3.30": 726.007, "3.90": 755.281, "6.30": 877.216, "8.70": 1003.2},
+        # where the Phenom's autofocus stops when it fails (the XL: 3.3 mm, seen 2026-12-03 and three times in M11,
+        # 2026-12-04); an autofocus that jumps there is undone; null: no such end
+        "autofocus_false_end_mm": 3.3},
     "limits": {  # set by a person
         "kv_max": 15.0, "kv_max_sensitive": 10.0,
         "spot_max": 5.1, "spot_max_sensitive": 3.3,

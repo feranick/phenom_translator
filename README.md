@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.12 | 2b | The Phenom's false autofocus end (3.3 mm) undone; the focus check images kept |
 | 2026.12.04.11 | 6 | The instrument's name everywhere; `phnt-client install --name` for a second instrument; a far autofocus that ends blurred is undone |
 | 2026.12.04.10 | 2b | The sharpness score measures the noise between lines (scan noise had scored as detail: M11 kept the false 3.3 mm focus) |
 | 2026.12.04.9 | 5 | `calibration.stubs` removed (no height shift: M9 passes on the stubs' tops); edges on the overview ~0.6 mm inside |
