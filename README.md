@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.13 | 5 | Survey question names the instrument and the resume; the report covers the resumed parts and carries its images; a stub's time counts its arrival |
 | 2026.12.04.12 | 2b | The Phenom's false autofocus end (3.3 mm) undone; the focus check images kept |
 | 2026.12.04.11 | 6 | The instrument's name everywhere; `phnt-client install --name` for a second instrument; a far autofocus that ends blurred is undone |
 | 2026.12.04.10 | 2b | The sharpness score measures the noise between lines (scan noise had scored as detail: M11 kept the false 3.3 mm focus) |

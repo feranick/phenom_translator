@@ -298,6 +298,13 @@ studies with `health` in its results. (c) STOP a survey after two stubs, `end_su
 `report.html` in the survey folder opens on the PC with every stub's images and captions; `report.md` the same.
 (e) A stub size: one stub given `d_mm: 25` (a large stub), its neighbours refused if they overlap it.
 
+*2026-12-04 at the XL (2026.12.04.11):* (e) a 25 mm stub in h refused (overlaps i: 15.4 mm apart): **pass**. (c) a
+survey of h and j, ended after h (survey_20261204_143629_16db0c); `resume`: only j offered, with its settings: **pass**
+(the question did not say it resumes: .13). (d) report.html and report.md written with j's image and caption: **pass**,
+with fixes in .13 (the earlier part's h missing, no images when the page is sent alone, "ended, ended", "kv 15",
+"4.0 frames"; j's time shown 0.0 min). On arrival each stub's height was found (WD sweep, then the Phenom's
+autofocus at 300 µm: 6.37 mm on h, 7.05 mm on j, both sharp). (a), (b): to do (a long run).
+
 **M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
 paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the
 image after it sharp. With `"fallback": "none"` the request goes on at the WD as it was, with the warning.
@@ -311,6 +318,10 @@ blurred focus is not remembered. To redo with .11, then on a feature (a crystal'
 *With .11 (run_20261204_142159_dc1be6):* 3.3 mm again, and the check there scored 0.95 (its image not kept: unknown
 why; the final image there is noise, scoring 0.0): kept: **fail**. .12: the false end (`ranges.autofocus_false_end_mm`
 3.3) is undone whatever the check says; the check images are kept to see why it scored so. To redo with .12.
+*With .12 (run_20261204_145429_4931ed):* 3.3 mm a fourth time: rejected (the false end), phnt's sweep focused at
+7.23 mm (the carbon at ~7.1 mm). **Pass.** The kept after-check (focus_check_02_after.png) was 62 % white: the score
+(0.91) misread it; fixed in .13 (clipped images score 0). Survey arrivals on h and j showed the Phenom's autofocus
+right on features (M10).
 
 **M12 Two instruments** (2026.12.04.11, before the Pure). `phnt profile set instrument.name "Phenom XL"` on the PC
 (admin): the next question reads "phnt request ... on the Phenom XL: ...", the panel's title and `instrument` status

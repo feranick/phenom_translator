@@ -45,6 +45,13 @@ def _wait(req, states, timeout=60):
     raise AssertionError(f"{req}: {api.study_status(req)}")
 
 
+def _free(timeout=10):
+    """Until the runner of a final request has let the lock go (it writes its final state just before)."""
+    end = time.time() + timeout
+    while runner.lock_holder() and time.time() < end:
+        time.sleep(0.05)
+
+
 SV = {"stubs": {"A1": {"name": "particles", "setup": {"kv": 15, "spot": "Map", "detector": "All"},
                        "plan": {"regions": 2, "hfw_um": [100], "eds": "particles"}},
                 "B1": {"name": "film", "sensitive": True,
@@ -545,6 +552,9 @@ def test_resume_a_stopped_survey_and_its_report():
     assert rep["images"] == 1 and rep["report"].endswith("report.html")
     html = open(rep["report"], encoding="utf-8").read()
     assert "A1: particles" in html and "15 kV" in html and f"../{r['request']}/1_a.png" in html
+    assert "data:image/png;base64," in html and "kv 15" not in html          # a small copy in the page (M10, 12-04)
+    a1 = survey.active()                                                     # the stub's share of its request's time
+    assert a1["stubs"]["A1"]["seconds"] >= a1["used_s"] - 0.1 >= a1["stubs"]["A1"]["studies"][0]["seconds"] - 0.25
     e = api.end_survey()
     _wait(e["request"], ("done",))
     summ = store.read_json(api._folder(sid) / "survey_summary.json")
@@ -556,6 +566,7 @@ def test_resume_a_stopped_survey_and_its_report():
     assert r2["ok"], r2
     st2 = _wait(r2["request"], ("awaiting_confirmation",))
     assert "1 stub(s)" in st2["question"] and "B1 'film'" in st2["question"]
+    assert f"on the Phenom XL (resumes survey {sid}" in st2["question"]
     assert api.confirm(r2["request"], "yes")["ok"]
     _wait(r2["request"], ("done",))
     act = survey.active()
@@ -563,8 +574,17 @@ def test_resume_a_stopped_survey_and_its_report():
     assert list(act["survey"]["stubs"]) == ["B1"]
     bad = api.start_survey({"resume": "survey_nope"})
     assert not bad["ok"]
+    _free()
+    r3 = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=act["id"])
+    assert r3["ok"], r3
+    _wait(r3["request"], ("done",))
     e = api.end_survey()
     _wait(e["request"], ("done",))
+    # the resumed survey's report: both parts, A1 from the first, B1 from this one; "ended" once
+    rep2 = store.read_json(api._folder(act["id"]) / "survey_summary.json")["report"]
+    assert rep2["parts"] == [sid, act["id"]] and rep2["images"] == 2, rep2
+    md = open(rep2["markdown"], encoding="utf-8").read()
+    assert "## A1: particles" in md and "## B1: film" in md and "ended, ended" not in md and ".0 frames" not in md
 
 
 def test_a_health_flag_stops_a_request_between_studies(monkeypatch):

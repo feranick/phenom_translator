@@ -472,3 +472,12 @@ def test_the_phenoms_false_end_is_undone_and_the_check_images_kept(monkeypatch):
     res2, g = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 100}, "focus": {"mode": "auto"}}})
     assert sorted(p.name for p in g.glob("focus_check_*.png")) == ["focus_check_01_before.png",
                                                                   "focus_check_02_after.png"]
+
+
+def test_a_clipped_image_says_nothing_about_focus():
+    # M11 at the XL with .12 (2026-12-04): the check at the false end was 62 % white and scored 0.91
+    from phenom_translator import analysis
+    rng = np.random.default_rng(2)
+    img = np.clip(300 + 120 * rng.normal(0, 1, (512, 512)), 0, 255).astype(np.uint8)       # mostly at 255
+    m = analysis.tile_metrics(img)
+    assert m["sharpness"] == 0.0 and m["clipped"] > 0.5

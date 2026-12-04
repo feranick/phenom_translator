@@ -284,7 +284,9 @@ def question(sid: str, sv: dict, prof: dict, est: dict) -> str:
         parts.append(f"{code} '{st.get('name') or '?'}' ({', '.join(b for b in bits if b)})")
     kinds = sv.get("kinds", list(KINDS))
     tl = sv.get("time_limit_min")
-    return (f"phnt survey {sid}: {len(parts)} stub(s) on holder {(h or {}).get('name') or htype}: "
+    rs = f" (resumes survey {sv['resumed_from']}: its stubs with no study done)" if sv.get("resumed_from") else ""
+    return (f"phnt survey {sid} on the {profile.instrument_name(prof)}{rs}: {len(parts)} stub(s) on holder "
+            f"{(h or {}).get('name') or htype}: "
             f"{'; '.join(parts)}. Study kinds: {', '.join(kinds)}. "
             f"{'It may run with nobody at the microscope. ' if sv.get('unsupervised') else ''}"
             f"Estimate ~{est['minutes']:.0f} min; {'no time limit' if tl is None else f'time limit {tl:g} min'}. "
@@ -390,12 +392,23 @@ def record(sid: str, request: str, studies: dict, results: dict, seconds: float,
     if act.get("id") != sid:
         return
     act["used_s"] = round(float(act.get("used_s", 0.0)) + seconds, 1)
-    for name, r in (results.get("studies") or {}).items():
+    rs = results.get("studies") or {}
+    # each stub gets its share of the request's whole time (the arrival's WD search and autofocus, moves and saving
+    # too: M10 at the XL, 2026-12-04, showed 0.0 min for a stub whose request took 0.7 min), by its studies' seconds
+    own = {}
+    for name, r in rs.items():
+        code = (studies.get(name) or {}).get("stub")
+        own[code] = own.get(code, 0.0) + float(r.get("seconds") or 0.0)
+    tot = sum(own.values())
+    for name, r in rs.items():
         code = (studies.get(name) or {}).get("stub")
         d = act.setdefault("stubs", {}).setdefault(code, {"studies": [], "seconds": 0.0})
         d["studies"].append({"request": request, "study": name, "kind": r.get("kind"), "ok": r.get("ok"),
                              "seconds": r.get("seconds")})
-        d["seconds"] = round(d["seconds"] + float(r.get("seconds") or 0.0), 1)
+    for code, o in own.items():
+        d = act["stubs"][code]
+        share = (o / tot) if tot > 0 else 1.0 / len(own)
+        d["seconds"] = round(d["seconds"] + max(float(seconds), tot) * share, 1)
     act.setdefault("requests", []).append({"request": request, "state": final, "seconds": round(seconds, 1)})
     if final == "stopped":
         act["state"] = "stopped"
@@ -450,59 +463,100 @@ def _caption(req: dict, name: str, r: dict) -> str:
             f"{m.get('kv'):g} kV" if isinstance(m.get("kv"), (int, float)) else None, m.get("detector"),
             f"field {field:g} µm" if isinstance(field, (int, float)) else None,
             f"WD {m['wd_m'] * 1e3:.2f} mm" if isinstance(m.get("wd_m"), (int, float)) else None,
-            f"{m['frames']} frames" if m.get("frames") else None,
+            f"{float(m['frames']):g} frames" if m.get("frames") else None,
             f"{r['seconds']:g} s" if isinstance(r.get("seconds"), (int, float)) else None]
     return ", ".join(str(b) for b in bits if b)
+
+
+def _setup_words(setup: dict) -> str:
+    w = {"kv": lambda v: f"{v:g} kV" if isinstance(v, (int, float)) else f"kV {v}",
+         "spot": lambda v: f"spot {v}", "detector": lambda v: f"detector {v}",
+         "charge_reduction": lambda v: f"charge reduction {v}", "emission": lambda v: f"emission {v}"}
+    return ", ".join(w.get(k, lambda v, k=k: f"{k} {v}")(v) for k, v in setup.items())
+
+
+def chain_of(rec: dict) -> list:
+    """The survey's parts, first to last: the surveys it resumed (resumed_from), then itself."""
+    out, seen, cur = [rec], {rec.get("id")}, rec
+    while (cur.get("survey") or {}).get("resumed_from") and len(out) < 20:
+        sid = cur["survey"]["resumed_from"]
+        if sid in seen:
+            break
+        prev = record_of(sid)
+        if not prev:
+            break
+        out.insert(0, prev)
+        seen.add(sid)
+        cur = prev
+    return out
 
 
 def write_report(rec: dict) -> dict:
     """The survey's report material (2026-12-04): report.md and report.html in its folder, per stub every image of
     its studies with a caption (kind, sample, kV, detector, field, WD, frames, time) and its request and study, to
-    choose from for a report. The images stay in their requests' folders (linked: ../<request>/<file>)."""
+    choose from for a report; a resumed survey's report has its earlier parts too. The images stay in their
+    requests' folders (linked: ../<request>/<file>); the HTML page also carries a small copy of each (M10 at the XL,
+    2026-12-04: the page sent on its own showed no images)."""
     from pathlib import Path
+    import base64
     import html as _h
+    from . import render
     folder = Path(rec.get("folder") or (config.out_dir() / str(rec.get("id"))))
-    sv = rec.get("survey") or {}
-    md = [f"# Survey {rec.get('id')}", "",
-          f"Approved {rec.get('approved') or '?'} by {rec.get('by') or '?'}; {rec.get('state') or '?'}"
-          f"{', ended ' + rec['ended'] if rec.get('ended') else ''}; {round(float(rec.get('used_s') or 0) / 60, 1)} "
-          "min used.", ""]
+    parts = chain_of(rec)
+    md = [f"# Survey {rec.get('id')}", ""]
     body = []
     n_img = 0
-    for code, st in (sv.get("stubs") or {}).items():
-        setup = st.get("setup") or {}
-        head = f"{code}: {st.get('name') or '?'}"
-        sub = ", ".join(f"{k} {v}" for k, v in setup.items())
-        md += [f"## {head}", "", sub, ""] if sub else [f"## {head}", ""]
-        body.append(f"<h2>{_h.escape(head)}</h2>" + (f"<p>{_h.escape(sub)}</p>" if sub else ""))
-        rows = []
-        for x in ((rec.get("stubs") or {}).get(code) or {}).get("studies") or []:
-            rq, nm = x.get("request"), x.get("study")
-            req = store.read_json(config.out_dir() / str(rq) / "request.json")
-            res = (store.read_json(config.out_dir() / str(rq) / "results.json").get("studies") or {}).get(nm) or {}
-            pngs = [v for v in (res.get("files") or {}).values() if isinstance(v, str) and v.endswith(".png")]
-            if not pngs:
-                pngs = sorted(p.name for p in (config.out_dir() / str(rq)).glob(f"{nm}*.png"))
-            cap = _caption(req, nm, res) + ("" if x.get("ok") else " (not ok)")
-            for p in pngs:
-                n_img += 1
-                rel = f"../{rq}/{p}"
-                md += [f"![{cap}]({rel})", "", f"*{n_img}. {cap}* ({rq}/{nm})", ""]
-                rows.append(f'<figure><a href="{_h.escape(rel)}"><img src="{_h.escape(rel)}" loading="lazy"></a>'
-                            f"<figcaption><b>{n_img}.</b> {_h.escape(cap)} <small>({_h.escape(str(rq))}/"
-                            f"{_h.escape(str(nm))})</small></figcaption></figure>")
-        if not rows:
-            md += ["(no images)", ""]
-        body.append("<div class=g>" + "".join(rows) + "</div>" if rows else "<p>(no images)</p>")
+    for part in parts:
+        sv = part.get("survey") or {}
+        end = (f"ended {part['ended']}" if part.get("ended") else str(part.get("state") or "?"))
+        line = (f"{'Survey ' + str(part.get('id')) + ': a' if len(parts) > 1 else 'A'}pproved "
+                f"{part.get('approved') or '?'} by {part.get('by') or '?'}; {end}; "
+                f"{round(float(part.get('used_s') or 0) / 60, 1)} min used.")
+        md += [line, ""]
+        body.append(f"<p>{_h.escape(line)}</p>")
+        for code, st in (sv.get("stubs") or {}).items():
+            studies = ((part.get("stubs") or {}).get(code) or {}).get("studies") or []
+            if len(parts) > 1 and not studies:
+                continue                       # a stub left for a later part: shown there
+            head = f"{code}: {st.get('name') or '?'}"
+            sub = _setup_words(st.get("setup") or {})
+            md += [f"## {head}", "", sub, ""] if sub else [f"## {head}", ""]
+            body.append(f"<h2>{_h.escape(head)}</h2>" + (f"<p>{_h.escape(sub)}</p>" if sub else ""))
+            rows = []
+            for x in studies:
+                rq, nm = x.get("request"), x.get("study")
+                req = store.read_json(config.out_dir() / str(rq) / "request.json")
+                res = (store.read_json(config.out_dir() / str(rq) / "results.json").get("studies") or {}).get(nm) or {}
+                pngs = [v for v in (res.get("files") or {}).values() if isinstance(v, str) and v.endswith(".png")]
+                if not pngs:
+                    pngs = sorted(p.name for p in (config.out_dir() / str(rq)).glob(f"{nm}*.png"))
+                cap = _caption(req, nm, res) + ("" if x.get("ok") else " (not ok)")
+                for p in pngs:
+                    n_img += 1
+                    rel = f"../{rq}/{p}"
+                    src = rel
+                    try:
+                        small = render.thumbnail(render.read_png((config.out_dir() / str(rq) / p).read_bytes()),
+                                                 480, 480)
+                        src = "data:image/png;base64," + base64.b64encode(render.png_bytes(small)).decode("ascii")
+                    except Exception:  # noqa: BLE001 - the link alone
+                        pass
+                    md += [f"![{cap}]({rel})", "", f"*{n_img}. {cap}* ({rq}/{nm})", ""]
+                    rows.append(f'<figure><a href="{_h.escape(rel)}"><img src="{_h.escape(src)}"></a>'
+                                f"<figcaption><b>{n_img}.</b> {_h.escape(cap)} <small>({_h.escape(str(rq))}/"
+                                f"{_h.escape(str(nm))})</small></figcaption></figure>")
+            if not rows:
+                md += ["(no images)", ""]
+            body.append("<div class=g>" + "".join(rows) + "</div>" if rows else "<p>(no images)</p>")
     (folder / "report.md").write_text("\n".join(md), encoding="utf-8")
     page = ("<!DOCTYPE html><html><head><meta charset=utf-8><title>Survey " + _h.escape(str(rec.get("id")))
             + "</title><style>body{font-family:system-ui,sans-serif;margin:1.5em}.g{display:grid;grid-template-columns:"
             "repeat(auto-fill,minmax(260px,1fr));gap:12px}figure{margin:0}img{width:100%;border:1px solid #ccc}"
             "figcaption{font-size:13px;margin-top:4px}</style></head><body>"
-            + f"<h1>Survey {_h.escape(str(rec.get('id')))}</h1><p>{_h.escape(md[2])}</p>" + "".join(body)
-            + "</body></html>")
+            + f"<h1>Survey {_h.escape(str(rec.get('id')))}</h1>" + "".join(body) + "</body></html>")
     (folder / "report.html").write_text(page, encoding="utf-8")
-    return {"report": str(folder / "report.html"), "markdown": str(folder / "report.md"), "images": n_img}
+    return {"report": str(folder / "report.html"), "markdown": str(folder / "report.md"), "images": n_img,
+            "parts": [p.get("id") for p in parts]}
 
 
 def status(prof: dict) -> dict:

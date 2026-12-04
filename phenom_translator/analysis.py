@@ -753,6 +753,13 @@ def tile_metrics(img) -> dict:
     g2 = float((np.diff(b, axis=1) ** 2).mean() + (np.diff(b, axis=0) ** 2).mean())
     detail = math.sqrt(max(0.0, g2 - 4.4 * sb * sb))       # 10% over the noise's own share: its scatter
     t = otsu(b)
+    # an image mostly at its top or bottom value says nothing about focus (M11 at the XL with .12, 2026-12-04: the
+    # check at the Phenom's false end was 62 % white; with most neighbours equal there the noise read as none and the
+    # noise as detail: 0.91); scored 0, the share said
+    clipped = float(max((a >= a.max()).mean(), (a <= a.min()).mean())) if integer else 0.0
+    if clipped > 0.25:
+        return {"sharpness": 0.0, "snr": round(spread / max(sb, 1e-9), 1), "contrast": round(spread / full, 3),
+                "coverage": 0.0, "clipped": round(clipped, 3)}
     return {"sharpness": round(7.0 * detail / spread, 3), "snr": round(spread / max(sb, 1e-9), 1),
             "contrast": round(spread / full, 3),
             "coverage": round(float((b > t).mean()), 3) if hi - lo > 0.02 * full else 0.0}
