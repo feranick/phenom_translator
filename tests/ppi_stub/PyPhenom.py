@@ -97,6 +97,15 @@ class Phenom:
     def GetSemHighTension(self):
         return -15000.0
 
+    def SemGetDetectorMixFactors(self):
+        return _O(bsdA=0.25, bsdB=0.25, bsdC=0.25, bsdD=0.25, sed=0.0, stem=0.0)
+
+    def GetSemContrast(self):
+        return 0.5
+
+    def GetSemBrightness(self):
+        return 0.5
+
     def GetSemHighTensionRange(self):
         return _r(-20500.0, -4800.0)
 

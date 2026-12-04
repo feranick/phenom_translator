@@ -235,7 +235,8 @@ class Adapter:
     # composed reads --------------------------------------------------------------------------------------------
     READS = ("versions", "instrument_mode", "operational_mode", "sem_mode", "door", "holder", "stage", "stroke",
              "hfw", "high_tension", "spot", "emission", "wd", "sed", "charge_reduction", "exclusive",
-             "viewing_mode", "beam_blank", "spectrometer", "health", "licenses", "features")
+             "viewing_mode", "beam_blank", "spectrometer", "health", "licenses", "features", "mix_factors",
+             "contrast_brightness")
 
     # what changes from second to second: read often by watches (and the phase-2 watchdog); a full status took
     # 0.39 s on the XL (2026-11-23), too long to poll fast

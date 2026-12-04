@@ -139,7 +139,7 @@ BLOCKS = {
         "hfw_um": F("number", "horizontal field width (or pixel_um); the largest depends on the WD", unit="µm",
                     lo=lambda p: p["ranges"]["hfw_um"][0], hi=lambda p: p["ranges"]["hfw_um"][1]),
         "pixel_um": F("number", "pixel size (or hfw_um)", unit="µm", lo=0.0005, hi=1000.0),
-        "scan_center": F("pair", "centre of a sub-field, fractions of the field width, +x right, +y down",
+        "scan_center": F("pair", "sub-field centre, fractions of the field width, +x right, +y down",
                          default=[0.0, 0.0], lo=-0.5, hi=0.5),
         "scan_scale": F("number", "sub-field size as a fraction of the field", default=1.0, lo=0.01, hi=1.0),
     },
@@ -159,7 +159,7 @@ BLOCKS = {
         "y_um": F("number", "stage offset from home, +y up (stage axes)", unit="µm", default=0.0),
         "to_home": F("bool", "go back to the home spot", default=False),
         "stay": F("bool", "the new position becomes home", default=False),
-        "image": F("str", "or a point of an image \"<request>/<name>\" (an overview: navcam_offset first)"),
+        "image": F("str", "or a point of an image \"<request>/<name>\" (overview: navcam_offset first)"),
         "at": F("pair", "with image: [x, y], fractions of width, height from top-left",
                 lo=0.0, hi=1.0),
     },
@@ -191,6 +191,7 @@ BLOCKS = {
         "elements": F("elements", "eds_energy: elements present"),
         "overview": F("str", "navcam_offset: overview \"<request>/<name>\""),
         "sockets": F("at", "navcam_offset: {socket: [fx, fy]}, 3+"),
+        "stubs": F("at", "navcam_offset: stubs' disc centres (height)"),
     },
     "particles": {
         "threshold": F("number_or_preset", "auto (Otsu's), low (rough), dim (uneven), or 0–1 of the range", default="auto", lo=0.0, hi=1.0, choices=("auto", "low", "dim")),
@@ -202,7 +203,7 @@ BLOCKS = {
         "live_s": F("number", "live time per spectrum (cannot be stopped early: keep short)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
         "repeats": F("int", "spectra per point, summed (also a stability check)", default=1, lo=1, hi=100),
         "elements": F("elements", "elements to look for (default: identify from the spectrum)"),
-        "spots": F("pairs", "spots: fractions of the field width, +x right, +y down (none: the field)"),
+        "spots": F("pairs", "fractions of the field width, +x right, +y down (none: the field)"),
         "at_um": F("pair", "go first to this offset from home", unit="µm", lo=-1e5, hi=1e5),
         "max_spots": F("int", "particles: spectra on at most this many", default=50, lo=1, hi=10000),
         "spot_frame": F("enum", "spot frame", default="live", choices=("live", "image")),
@@ -210,7 +211,7 @@ BLOCKS = {
     },
     "eds_grid": {
         "grid": F("pair_int", "points [nx, ny]", lo=2, hi=256),
-        "area": F("pair", "area covered [w, h], fractions of the field width (default: the field)",
+        "area": F("pair", "area [w, h], fractions of the field width (default: all)",
                   lo=0.01, hi=1.0),
     },
 }
@@ -226,27 +227,27 @@ KINDS = {
                "phase": 2},
     "move": {"doc": "move the stage (backlash-corrected) to an offset from home, or home", "blocks": ("move",),
              "phase": 2},
-    "focus": {"doc": "focus now (Phenom's autofocus or a scored WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
-    "montage": {"doc": "tiles over an area, snake order, focus every N tiles; stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage"), "phase": 3},
+    "focus": {"doc": "focus now (Phenom's autofocus or a WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
+    "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage"), "phase": 3},
     "series": {"doc": "repeated images at one spot (beam damage, drift, in-situ)",
                "blocks": ("sample", "setup", "acquire", "focus", "series"), "phase": 3},
-    "calibration": {"doc": "pixel size and scale on a grid, stage repeatability, NavCam offset, EDS energy axis",
+    "calibration": {"doc": "grid scale, stage repeatability, NavCam overview -> stage, EDS energy",
                     "blocks": ("sample", "setup", "acquire", "focus", "calibration", "eds"), "phase": 3},
-    "particles": {"doc": "particles in a BSD image (sizes, shapes, positions); `eds`: a spectrum on each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
-    "eds_point": {"doc": "an image, then EDS spectra over the field or at spots; .msa; peaks, elements",
+    "particles": {"doc": "particles in a BSD image (sizes, shapes, positions); `eds`: a spectrum each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
+    "eds_point": {"doc": "an image, then EDS over the field or at spots; .msa; peaks, elements",
                   "blocks": ("sample", "setup", "acquire", "focus", "eds"), "phase": 4, "eds": True},
     "eds_grid": {"doc": "a coarse element map: spot spectra on a grid (EdsMap unlicensed)",
                  "blocks": ("sample", "setup", "acquire", "focus", "eds", "eds_grid"), "phase": 4, "eds": True},
 }
 
 CONVENTIONS = [
-    "A request is {name: study}; each has a kind; they run in name order (1_a, 2_b, 10_c).",
-    "Stage positions (points, move, eds.at_um): µm from home (the start, a stay move's end, or a survey stub's "
+    "A request is {name: study}, each with a kind, run in name order (1_a, 2_b, 10_c).",
+    "Stage positions (points, move, eds.at_um): µm from home (the start, a stay move's end, a survey stub's "
     "centre), +x right, +y up; back home at the end.",
     "scan_center and eds.spots: fractions of the field WIDTH, image axes (+y down = stage −y); |x| <= 0.5, "
-    "|y| <= 0.5 x height/width (±0.28 on 16:9), minus half a sub-field.",
+    "|y| <= 0.5 x height/width, minus half a sub-field.",
     "kV is positive; presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
-    "EDS: a spectrum can't stop early: short eds.live_s, repeats summed. Peaks, elements, net counts; "
+    "EDS: spectra can't stop early: short eds.live_s, repeats summed. Peaks, elements, counts; "
     "no quantification. Energy axis: the last eds_energy calibration at that kV.",
 ]
 

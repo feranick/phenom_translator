@@ -554,7 +554,9 @@ class Run:
                                   f"({(s.get('eds') or {}).get('repeats', 3)} x "
                                   f"{(s.get('eds') or {}).get('live_s', 10):g} s over the field; kept for this kV)",
                     "navcam_offset": f"the NavCam overview mapped to the stage from {len(c.get('sockets') or {})} "
-                                     "sockets picked on it (nothing moves; kept for this holder type)"}.get(
+                                     "sockets picked on it" + (f" and {len(c['stubs'])} stubs' discs for their "
+                                                               "height" if c.get("stubs") else "")
+                                     + " (nothing moves; kept for this holder type)"}.get(
                 c.get("target"), f"calibration {c.get('target')}")
         elif k == "particles":
             what = "particles in an SEM image at the current spot (sizes, shapes, positions)"
@@ -1595,13 +1597,29 @@ class Run:
         pairs = [(float(v[0]), float(v[1]), float(sockets[k]["x_mm"]), float(sockets[k]["y_mm"]))
                  for k, v in (c.get("sockets") or {}).items() if k in sockets]
         fit = images.fit_affine(pairs)
+        stubs = {k: v for k, v in (c.get("stubs") or {}).items() if k in sockets}
+        if stubs:
+            # the shift at the stubs' height (the NavCam's oblique view): each stub's true centre (the holder map)
+            # less where the holes' fit puts its disc's centre picked on the overview
+            (a, b, cc), (d, e, ff) = fit["affine"]
+            ds = [(float(sockets[k]["x_mm"]) - (a * v[0] + b * v[1] + cc),
+                   float(sockets[k]["y_mm"]) - (d * v[0] + e * v[1] + ff)) for k, v in stubs.items()]
+            fit["stub_shift_mm"] = [round(sum(x for x, _ in ds) / len(ds), 4), round(sum(y for _, y in ds) / len(ds), 4)]
+            fit["stub_shifts_mm"] = {k: [round(x, 4), round(y, 4)] for k, (x, y) in zip(stubs, ds)}
         rec = {**fit, "holder_type": t, "overview": c.get("overview"), "sockets": c.get("sockets"),
-               "when": time.strftime("%Y-%m-%d %H:%M:%S"), "request": self.id}
+               "stubs": stubs or None, "when": time.strftime("%Y-%m-%d %H:%M:%S"), "request": self.id}
         allm = store.read(images.MAP)
         allm[t] = rec
         store.write(images.MAP, allm)
         out = {"ok": True, "kind": "calibration", "target": "navcam_offset", "holder_type": t, **fit,
                "sockets_used": len(pairs)}
+        if not stubs:
+            out["note"] = ("no stubs given: points picked on a stub's top may land up to ~1 mm off (the NavCam's "
+                           "oblique view); add calibration.stubs, the discs' centres of loaded stubs")
+        elif len(stubs) > 1 and max(math.hypot(x - fit["stub_shift_mm"][0], y - fit["stub_shift_mm"][1])
+                                    for x, y in fit["stub_shifts_mm"].values()) > 0.4:
+            out["warning"] = (f"the stubs' shifts differ by more than 0.4 mm ({fit['stub_shifts_mm']}): stubs of "
+                              "different heights, or a centre picked off; the mean is used")
         if fit["residual_mm"] > 0.5:
             out["warning"] = (f"a socket is {fit['residual_mm']} mm off the fit: check the points picked on the "
                               "overview (each socket's centre) and the holder map; a move from the overview may be "

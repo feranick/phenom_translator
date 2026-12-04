@@ -268,7 +268,10 @@ the grid chip, and j, crystals on carbon); `navcam_offset` from the holes of soc
 residual 0.049 mm, scale 100.09 mm, rotation -0.04°. A move to the grid chip's corner (30.8 mm) was refused at the
 move by `limits.max_move_mm` 10 mm, after the question (now refused before it, .5) and the image after it ran at the
 old spot (now the request stops, .5). Within 10 mm: stub j's rim picked at (0.591, 0.500) -> stage (9.408, -0.125)
-mm; the 850 µm image there shows the rim through its centre (within ~0.05 mm). **Pass** (the reload part not tried).
+mm; the 850 µm image there shows the rim through its centre (within ~0.05 mm). Across the holder (limit raised to
+145 mm, .6): the grid chip's top corner on stub h landed with x right, y ~0.7-1 mm low (the NavCam's oblique view:
+the stub's top stands above the holes' face). From .7: `calibration.stubs` with the discs' centres of h and j;
+then the chip's corner again: within ~0.3 mm expected. **Pass** at the holder's face; on the stubs' tops to redo.
 
 **M10 Long runs** (2026.12.04.1). (a) A survey of an hour or more with the Phenom's standby timer short (Settings):
 the instrument never goes to Standby during it. (b) Open the door's interlock or let a health flag go false during
