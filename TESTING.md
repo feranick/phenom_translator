@@ -308,6 +308,10 @@ autofocus at 300 µm: 6.37 mm on h, 7.05 mm on j, both sharp). (a), (b): to do (
 **M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
 paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the
 image after it sharp. With `"fallback": "none"` the request goes on at the WD as it was, with the warning.
+*2026-12-04 at the XL (2026.12.04.2):* on stub j the Phenom's autofocus was good (WD 17 -> 6.80 mm, sharpness
+0.38 -> 2.9): not rejected. On bare carbon at 10 µm, from WD 6.80: the check images were black (the contrast set
+for the crystals), sharpness 0 before and after, so nothing could be judged (fixed in .5: the automatic contrast
+first). Not yet seen: a rejection at the XL. To try again with .5.
 *2026-12-04 with .8 (run_20261204_111015_19ec65, carbon at 20 µm, from WD 7.5):* the Phenom went to 3.3 mm (its
 false end); the check scored the pure-noise image there 3.1 against 0.9 before and kept it: **fail**. Cause: scan
 noise correlated along the line counted as detail; fixed in .10 (that image now 0.0). To redo with .10.
@@ -328,10 +332,11 @@ right on features (M10).
 say it. On the Mac: `phnt-client install --name phnt-xl2 --apps claude-code` (or another app): a second entry next to
 phnt-sem, `~/.phnt-client/phnt-xl2` made at its first start; pair both with the same session's line in turn: each
 keeps its own pairing. `phnt-client uninstall --name phnt-xl2` removes only it.
-*2026-12-04 at the XL (2026.12.04.2):* on stub j the Phenom's autofocus was good (WD 17 -> 6.80 mm, sharpness
-0.38 -> 2.9): not rejected. On bare carbon at 10 µm, from WD 6.80: the check images were black (the contrast set
-for the crystals), sharpness 0 before and after, so nothing could be judged (fixed in .5: the automatic contrast
-first). Not yet seen: a rejection at the XL. To try again with .5.
+*2026-12-04, across two PCs (2026.12.04.13 on the Pure's PC, PyPhenom's simulator, `PHNT_MODE=ppisim`, named "Phenom
+Pure (simulator)"):* on the Mac a `phnt-pure` entry next to the XL's (here the SSH entry `phnt`); the Pure's session
+line given to `phnt-pure`: the pairing answered "Phenom Pure (simulator)", admin; both `instrument` tools at once in
+one chat, each with its own name and backend (`ppisim`, simulator Off, holder 868; `phenom`, the XL in NavCam, holder
+100): **pass**. The .13 release had no macOS client binary (the installer's download: 404).
 
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the

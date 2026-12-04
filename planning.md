@@ -748,4 +748,6 @@ entries at its end).
      - The XL read: `GetActivatedFeatures` ["XL 100 x 100 mm stage"] (on the Pure, once licensed, the same read says
        its stage: the profile's stroke and limits); `GetStandbyTimeout` 3600 s (readable: M10a can confirm the
        short timer and its restore); SED reads refused ("not allowed"); `GetStemSegmentSelection` not implemented.
+     - M12 passes across the two PCs (2026-12-04): the Pure's PC on the simulator paired as `phnt-pure` next to the
+       XL, each named in its answers.
      - To do with the license: the probe again on the Pure (its instrument part), then `instrument discover`.
