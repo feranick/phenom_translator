@@ -268,6 +268,24 @@ def study_offsets(s: dict, prof: dict, origin_m=None) -> list:
     return [[float(x), float(y)] for x, y in (s.get("points") or [])] + ([[float(at[0]), float(at[1])]] if at else [])
 
 
+TOPO_PLAIN = 0.05       # each BSD segment's weight at the dial's centre (read at the XL, 2026-12-04)
+
+
+def topo_mix(angle_deg: float, strength: float) -> dict:
+    """The detector mix of the Phenom UI's Topological imaging dial (read off the XL at its centre, 0°, 45°, 90°,
+    45° half-way; 2026-12-04): the direction on the square (x, y each -1..1: 0° = (1, 0), 45° = (1, 1)) weights the
+    four BSD quadrants, A upper right, B upper left, C lower right, D lower left: A (x + y)/4, B (y - x)/4,
+    C (x - y)/4, D -(x + y)/4; the strength blends from plain BSD (TOPO_PLAIN each, the centre) to that (the rim)."""
+    t = math.radians(float(angle_deg))
+    c, s = math.cos(t), math.sin(t)
+    m = max(abs(c), abs(s))
+    x, y = c / m, s / m
+    k = min(1.0, max(0.0, float(strength)))
+    d = {"bsdA": (x + y) / 4, "bsdB": (y - x) / 4, "bsdC": (x - y) / 4, "bsdD": -(x + y) / 4}
+    out = {key: round(TOPO_PLAIN * (1 - k) + k * v, 6) for key, v in d.items()}
+    return {**out, "sed": 0.0, "stem": 0.0}
+
+
 def study_order(studies: dict) -> list:
     """The studies in the order of their names, numbers as numbers (1_a, 2_b, 10_c): what reaches phnt may have its
     keys reordered on the way (2026-12-01: the app's call came sorted by name), so the order is a rule, not luck."""
@@ -622,8 +640,10 @@ class Run:
         mixes = [n for n in names if (self.studies[n].get("setup") or {}).get("detector") == "Mix"]
         if mixes:
             tail.append("for " + ", ".join(mixes) + " phnt sets the detector mix itself (" +
-                        "; ".join(f"BSD {100 * (1 - self.sed_share(self.studies[n])):.0f} %, SED "
-                                  f"{100 * self.sed_share(self.studies[n]):.0f} %" for n in mixes) +
+                        "; ".join((lambda t: f"the topo dial at {t[0]:g}°, strength {t[1]:g}" if t else
+                                   f"BSD {100 * (1 - self.sed_share(self.studies[n])):.0f} %, SED "
+                                   f"{100 * self.sed_share(self.studies[n]):.0f} %")(
+                                      (self.studies[n].get("setup") or {}).get("topo")) for n in mixes) +
                         ") and puts the one found back at the end")
         if seds:
             try:
@@ -1321,16 +1341,22 @@ class Run:
     @staticmethod
     def sed_share(s: dict) -> float:
         st = s.get("setup") or {}
-        return float(st.get("sed_fraction", Run.MIX_SED)) if st.get("detector") == "Mix" else 0.0
+        if st.get("detector") != "Mix" or st.get("topo"):
+            return 0.0                   # the topo dial: the BSD's segments only
+        return float(st.get("sed_fraction", Run.MIX_SED))
 
     def mix_for(self, s: dict) -> dict:
         """detector Mix: phnt sets the mix itself, the BSD's four segments equally and the SED its share
         (setup.sed_fraction, 0.5 as the Phenom software's Mix button), and puts the one found back at the end
         (2026-12-03: Mix took whatever the software's buttons had stored: after its BSD Topo, the four segments and
         no SED, the same as All, while phnt switched the SED on for it)."""
-        f = self.sed_share(s)
-        want = {"bsdA": (1 - f) / 4, "bsdB": (1 - f) / 4, "bsdC": (1 - f) / 4, "bsdD": (1 - f) / 4, "sed": f,
-                "stem": 0.0}
+        topo = (s.get("setup") or {}).get("topo")
+        if topo:
+            want, f = topo_mix(*topo), 0.0
+        else:
+            f = self.sed_share(s)
+            want = {"bsdA": (1 - f) / 4, "bsdB": (1 - f) / 4, "bsdC": (1 - f) / 4, "bsdD": (1 - f) / 4, "sed": f,
+                    "stem": 0.0}
         self.check()
         got = self.a.set_mix_factors(want)
         self._mix_sed = f

@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.8 | 2c | `setup.topo` [angle, strength] with detector Mix: the UI's topo dial, mapped at the XL |
 | 2026.12.04.7 | 2a | Status reads the detector mix and contrast/brightness (to map the UI's topo dial); `navcam_offset` measures the shift at the stubs' height (`calibration.stubs`) |
 | 2026.12.04.6 | 5 | `limits.max_move_mm` up to 145 mm (the whole holder from the overview) |
 | 2026.12.04.5 | 5 | Moves beyond the limit refused before the question; a failed move stops the request; the focus check's black image gets the automatic contrast; M9 passes at the XL |

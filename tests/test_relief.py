@@ -409,3 +409,22 @@ def test_a_move_beyond_the_limit_is_refused_before_the_question_and_a_failed_mov
     assert store.read_json(h / "state.json")["state"] == "stopped"
     assert res3["studies"]["2_im"]["not_done"] and "the move 1_go failed" in res3["stopped"]
     fake.set_state(stage=st)
+
+
+def test_the_topo_dial_mix():
+    # the Phenom UI's Topological imaging dial, read off the XL (2026-12-04) at its centre, 0°, 90°, 45° and 45° half-way
+    m = runner.topo_mix
+    assert m(0, 1)["bsdA"] == 0.25 and m(0, 1)["bsdB"] == -0.25 and m(0, 1)["bsdC"] == 0.25 and m(0, 1)["bsdD"] == -0.25
+    assert [m(90, 1)[k] for k in ("bsdA", "bsdB", "bsdC", "bsdD")] == [0.25, 0.25, -0.25, -0.25]
+    assert m(45, 1)["bsdA"] == pytest.approx(0.4978, abs=0.005) and m(45, 1)["bsdD"] == pytest.approx(-0.4978, abs=0.005)
+    h = m(45, 0.924)
+    assert h["bsdA"] == pytest.approx(0.4657, abs=1e-3) and h["bsdB"] == pytest.approx(0.0038, abs=1e-3)
+    assert all(m(0, 0)[k] == 0.05 for k in ("bsdA", "bsdB", "bsdC", "bsdD")) and m(0, 0)["sed"] == 0.0
+    bad = api.validate({"t": {"kind": "image", "setup": {"detector": "All", "topo": [0, 1]}}})
+    assert "setup.topo goes with detector Mix" in " ".join(bad["t"]["errors"])
+    assert "strength" in " ".join(api.validate({"t": {"kind": "image", "setup": {"detector": "Mix", "topo": [0, 2]}}})[
+        "t"]["errors"])
+    res, f = _done({"t": {"kind": "image", "setup": {"detector": "Mix", "topo": [90, 1]},
+                          "acquire": {"size_px": [64, 64], "frames": 1}}})
+    assert res["studies"]["t"]["ok"], res
+    assert res["studies"]["t"]["setup"]["mix"]["bsdC"] == -0.25, res["studies"]["t"]["setup"]

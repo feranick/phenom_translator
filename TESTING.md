@@ -273,6 +273,15 @@ mm; the 850 µm image there shows the rim through its centre (within ~0.05 mm). 
 the stub's top stands above the holes' face). From .7: `calibration.stubs` with the discs' centres of h and j;
 then the chip's corner again: within ~0.3 mm expected. **Pass** at the holder's face; on the stubs' tops to redo.
 
+**T1 The topo dial** (2026.12.04.8). Read at the XL with .7 (`instrument` status's `mix_factors`, the dial set in
+the Phenom UI): centre 0.05 each; 0° A +.25 B -.25 C +.25 D -.25; 90° A +.25 B +.25 C -.25 D -.25; 45° rim A +.498
+D -.498 B, C ~0; 45° part-way A +.466 B, C +.004 D -.458; no SED. Model in `runner.topo_mix`. To check: images with
+`setup: {detector: Mix, topo: [0|90|180|270, 1]}` at one spot: the shading from the four sides, as in the UI.
+*Segments (run_20261204_103915_9b6588, 906 µm on stub j, 16-bit, no auto contrast):* A and B sharp (snr ~140-170 on
+the previews), C and D noisy and soft (snr ~17-24), All ~ A + B (correlation 0.93 with A). C and D give a fraction of
+A's and B's signal: relief works along A-B (the dial's 0°/180°, the UI's screenshots agree), barely along 90°/270°
+(A + B against the weak C + D). Weighting C and D up would only raise their noise. **For Thermo: C and D weak.**
+
 **M10 Long runs** (2026.12.04.1). (a) A survey of an hour or more with the Phenom's standby timer short (Settings):
 the instrument never goes to Standby during it. (b) Open the door's interlock or let a health flag go false during
 a survey (or simulate: the vacuum vented in the UI between two requests' studies): the request stops between

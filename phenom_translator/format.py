@@ -125,8 +125,9 @@ BLOCKS = {
         "detector": F("choice", "BSD (All, a segment, NorthSouth, EastWest), Sed, Mix", choices=DETECTORS),
         "wd_mm": F("number", "working distance (focus)", unit="mm",
                    lo=lambda p: p["ranges"]["wd_mm"][0], hi=lambda p: p["ranges"]["wd_mm"][1]),
-        "auto_contrast": F("bool", "auto contrast first (default: on a detector/device change)"),
+        "auto_contrast": F("bool", "auto contrast first (default: on a detector change)"),
         "sed_fraction": F("number", "Mix: the SED's share", default=0.5, lo=0.0, hi=1.0),
+        "topo": F("pair", "Mix as the UI's topo dial: [angle°, strength 0-1]", lo=0.0, hi=360.0),
     },
     "acquire": {
         "size_px": F("pair_int", "image size [width, height]", unit="px", default=[1024, 1024], lo=16,
@@ -144,7 +145,7 @@ BLOCKS = {
         "scan_scale": F("number", "sub-field size as a fraction of the field", default=1.0, lo=0.01, hi=1.0),
     },
     "focus": {
-        "mode": F("choice", "auto (Phenom's), fine, curve (WD sweep scored by sharpness), fixed_wd, none",
+        "mode": F("choice", "auto (Phenom's), fine, curve (WD sweep), fixed_wd, none",
                   default="auto", choices=("auto", "fine", "curve", "fixed_wd", "none")),
         "every_n": F("int", "focus again every N points or tiles (0: once)", default=0, lo=0, hi=10000),
         "wd_mm": F("number", "the WD for fixed_wd", unit="mm", lo=lambda p: p["ranges"]["wd_mm"][0],
@@ -171,7 +172,7 @@ BLOCKS = {
         "tiles": F("pair_int", "tiles [nx, ny] (or area_um)", lo=1, hi=200),
         "area_um": F("pair", "area [width, height] to cover (or tiles)", unit="µm", lo=1.0, hi=100000.0),
         "overlap": F("number", "overlap between tiles", default=0.15, lo=0.05, hi=0.5),
-        "relief": F("choice", "3D page (_3d.html): heights from brightness, or topography (3x imaging)",
+        "relief": F("choice", "3D page: heights from brightness, or topography (3x imaging)",
                     default="brightness",
                     choices=("brightness", "topography", "none")),
         "full_res": F("bool", "also the mosaic at tile resolution (_full.tiff)", default=True),
@@ -200,9 +201,9 @@ BLOCKS = {
         "exclude_edge": F("bool", "drop particles cut by the image edge", default=True),
     },
     "eds": {
-        "live_s": F("number", "live time per spectrum (cannot be stopped early: keep short)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
-        "repeats": F("int", "spectra per point, summed (also a stability check)", default=1, lo=1, hi=100),
-        "elements": F("elements", "elements to look for (default: identify from the spectrum)"),
+        "live_s": F("number", "live time per spectrum (keep short)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
+        "repeats": F("int", "spectra per point, summed", default=1, lo=1, hi=100),
+        "elements": F("elements", "elements to look for (default: identified)"),
         "spots": F("pairs", "fractions of the field width, +x right, +y down (none: the field)"),
         "at_um": F("pair", "go first to this offset from home", unit="µm", lo=-1e5, hi=1e5),
         "max_spots": F("int", "particles: spectra on at most this many", default=50, lo=1, hi=10000),
@@ -378,6 +379,11 @@ def _cross_checks(kind, s, prof, errors, warnings):
         warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
         eds = {}
     # beam settings against the caps a person set
+    if "topo" in setup:
+        if setup.get("detector") != "Mix" or "sed_fraction" in setup:
+            errors.append("setup.topo goes with detector Mix, without sed_fraction (the four BSD segments only)")
+        elif isinstance(setup["topo"], (list, tuple)) and len(setup["topo"]) == 2 and not 0 <= setup["topo"][1] <= 1:
+            errors.append("setup.topo: the strength (second) is 0 (plain BSD) to 1 (the dial's rim)")
     if "sed_fraction" in setup and setup.get("detector") != "Mix":
         errors.append("setup.sed_fraction goes with detector Mix (the SED's share of the mix)")
     if "kv" in setup:
