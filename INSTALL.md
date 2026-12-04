@@ -70,6 +70,14 @@ the line) changes the folder.
 installs (`C:\Program Files\Python312\DLLs` first). If it is elsewhere, set the system environment variable
 `PHNT_PYPHENOM` to its folder.
 
+**A PC without the instrument's license yet** (the Pure's, 2026-12-04): phnt runs there on PyPhenom's simulator,
+which needs no license. As administrator: `[Environment]::SetEnvironmentVariable("PHNT_MODE", "ppisim", "Machine")`,
+then `Restart-Service sshd` (an SSH session takes its variables from the service) and restart *phnt session* if it
+runs. `phnt status` then shows mode `ppisim`. Name it so no question is mistaken for the real instrument's:
+`phnt profile set instrument.name "Phenom Pure (simulator)"`. The simulator's records are kept apart from the
+instrument's. When the license is installed: `[Environment]::SetEnvironmentVariable("PHNT_MODE", $null, "Machine")`,
+the same restarts, and the name set again.
+
 ## From another computer, over SSH
 
 The Claude app on the other computer runs `ssh` and, on the instrument PC, phnt's MCP server; the MCP messages go

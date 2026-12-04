@@ -732,3 +732,20 @@ entries at its end).
    - Next, once Thermo sends the Pure's PPI license: phnt on the Pure's PC; `instrument discover` (read only); its
      profile reviewed (`instrument.name "Phenom Pure"`); a fake Pure next to the fake XL, for the tests; its own
      TESTING rows.
+   - **Probed on both PCs** (2026-12-04, `tools/probe_pyphenom.py`, read only; the files in Nicola's
+     `Desktop/PyPhenom/xl` and `pure`):
+     - Both PCs: Windows 10 build 17763, Python 3.12.2 in `C:\Program Files\Python312`, PyPhenom 2.1.0
+       **byte-identical** (sha256 `46e2a8cb…4519d`, 34,668,720 bytes; the API listings match line for line). The
+       Pure's copy came from the XL; nothing was lost in the copy.
+     - Licenses: the XL's store holds one, for its own instrument ID; the Pure's store is empty ("No license"). The
+       nine PPI add-on features are off on both.
+     - Each PC finds its own Phenom at 192.168.200.101 (a private link per PC): the XL is MVE082023-10818-L, **the
+       Pure MVE093710-60515-S**, the ID Thermo's license for it must name.
+     - **PyPhenom's simulator answers the same on both** (71 of 80 reads, same values): phnt can run on the Pure's
+       PC now with `PHNT_MODE=ppisim` (installer, session, pairing, panel, a second client entry: M12 across two
+       PCs), before the license. Not for imaging: the simulator is not a Pure (holder type 868, 5.3 kV, kV 2-25,
+       BSD gain 0-26, SED reads allowed where the XL refuses them, WD 0-50 mm).
+     - The XL read: `GetActivatedFeatures` ["XL 100 x 100 mm stage"] (on the Pure, once licensed, the same read says
+       its stage: the profile's stroke and limits); `GetStandbyTimeout` 3600 s (readable: M10a can confirm the
+       short timer and its restore); SED reads refused ("not allowed"); `GetStemSegmentSelection` not implemented.
+     - To do with the license: the probe again on the Pure (its instrument part), then `instrument discover`.

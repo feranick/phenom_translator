@@ -116,9 +116,12 @@ def test_study_names_name_folders():
     assert not r["bad name/.."]["ok"] and "use letters, digits" in r["bad name/.."]["errors"][0]
 
 
-def test_study_format_stays_compact():
+def test_study_format_stays_compact(tmp_path):
     import json
-    assert len(json.dumps(api.study_format())) < 13000      # the template's 10-12 kB
+    # the status carries this run's folders; pytest's are longer than the PC's (C:\ProgramData\phnt...) and grow
+    # with the test's name and pytest's run counter: measured with the PC's instead
+    text = json.dumps(api.study_format()).replace(json.dumps(str(tmp_path))[1:-1], r"C:\\ProgramData\\phnt")
+    assert len(text) < 13000      # the template's 10-12 kB
 
 
 def test_eds_grid_estimate_matches_the_measurement():
