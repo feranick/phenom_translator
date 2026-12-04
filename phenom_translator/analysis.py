@@ -733,11 +733,21 @@ def tile_metrics(img) -> dict:
     k = 4
     h, w = a.shape
     b = a[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean(axis=(1, 3))
-    sig = 1.4826 * float(np.median(np.abs(np.diff(a, axis=1)))) / math.sqrt(2.0)
+    # the noise from neighbours on both axes, the larger: along a scan line neighbours share noise (M11 at the XL,
+    # 2026-12-04: pure noise at WD 3.3 mm, correlated 0.27 along the line, scored sharpness 1.7, sharper than the
+    # carbon it left; between lines it is independent)
+    sig = 1.4826 * max(float(np.median(np.abs(np.diff(a, axis=1)))),
+                       float(np.median(np.abs(np.diff(a, axis=0))))) / math.sqrt(2.0)
     if integer:
         # at least the rounding to whole counts (2026-12-03: 8-frame W images, most neighbours equal: noise 0, snr 1e11)
         sig = max(sig, 1.0 / math.sqrt(12.0))
     sb = sig / k
+    if h // k >= 2 and w // k >= 2:
+        # the binned noise measured: the bins of the even lines against those of the odd lines (the same detail,
+        # independent noise): along-the-line correlation leaves more noise in a bin than sig / k
+        ev = a[0:h // k * k:2, :w // k * k].reshape(h // k, k // 2, w // k, k).mean(axis=(1, 3))
+        od = a[1:h // k * k:2, :w // k * k].reshape(h // k, k // 2, w // k, k).mean(axis=(1, 3))
+        sb = max(sb, 1.4826 * float(np.median(np.abs(ev - od))) / 2.0)
     lo, hi = np.percentile(b, [1, 99])
     spread = max(float(hi - lo), 1e-9)
     g2 = float((np.diff(b, axis=1) ** 2).mean() + (np.diff(b, axis=0) ** 2).mean())

@@ -301,6 +301,9 @@ studies with `health` in its results. (c) STOP a survey after two stubs, `end_su
 **M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
 paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the
 image after it sharp. With `"fallback": "none"` the request goes on at the WD as it was, with the warning.
+*2026-12-04 with .8 (run_20261204_111015_19ec65, carbon at 20 µm, from WD 7.5):* the Phenom went to 3.3 mm (its
+false end); the check scored the pure-noise image there 3.1 against 0.9 before and kept it: **fail**. Cause: scan
+noise correlated along the line counted as detail; fixed in .10 (that image now 0.0). To redo with .10.
 *2026-12-04 at the XL (2026.12.04.2):* on stub j the Phenom's autofocus was good (WD 17 -> 6.80 mm, sharpness
 0.38 -> 2.9): not rejected. On bare carbon at 10 µm, from WD 6.80: the check images were black (the contrast set
 for the crystals), sharpness 0 before and after, so nothing could be judged (fixed in .5: the automatic contrast

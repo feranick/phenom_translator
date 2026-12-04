@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.10 | 2b | The sharpness score measures the noise between lines (scan noise had scored as detail: M11 kept the false 3.3 mm focus) |
 | 2026.12.04.9 | 5 | `calibration.stubs` removed (no height shift: M9 passes on the stubs' tops); edges on the overview ~0.6 mm inside |
 | 2026.12.04.8 | 2c | `setup.topo` [angle, strength] with detector Mix: the UI's topo dial, mapped at the XL |
 | 2026.12.04.7 | 2a | Status reads the detector mix and contrast/brightness (to map the UI's topo dial); `navcam_offset` measures the shift at the stubs' height (`calibration.stubs`) |

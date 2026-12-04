@@ -416,3 +416,17 @@ def test_the_topo_dial_mix():
                           "acquire": {"size_px": [64, 64], "frames": 1}}})
     assert res["studies"]["t"]["ok"], res
     assert res["studies"]["t"]["setup"]["mix"]["bsdC"] == -0.25, res["studies"]["t"]["setup"]
+
+
+def test_noise_correlated_along_the_scan_line_is_not_sharp():
+    # M11 at the XL (2026-12-04): pure noise at the Phenom's false WD 3.3 mm (correlated 0.27 along the line) scored
+    # sharpness 1.7, above the carbon it left, so the autofocus was kept
+    from phenom_translator import analysis
+    rng = np.random.default_rng(1)
+    w = rng.normal(0, 1, (512, 520))
+    n = w[:, :512] + 0.6 * w[:, 1:513] + 0.3 * w[:, 2:514]                       # smeared along each line
+    img = np.clip(128 + 30 * n, 0, 255).astype(np.uint8)
+    assert analysis.tile_metrics(img)["sharpness"] < 0.2
+    y, x = np.mgrid[:512, :512]
+    edges = np.clip(128 + 60 * np.sign(np.sin(x / 9.0) * np.sin(y / 13.0)) + 30 * n, 0, 255).astype(np.uint8)
+    assert analysis.tile_metrics(edges)["sharpness"] > 1.0
