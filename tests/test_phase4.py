@@ -604,3 +604,42 @@ def test_a_trace_element_scattered_by_the_fit_is_not_chosen_for_colour():
     pb = np.where(rng.random((8, 8)) > 0.9, 190.0, 0.0)          # sparse, weak: a big change, few counts
     assert overlay.choose({"W": w, "C": c, "O": o, "Pb": pb}) == ["W", "C", "O"]
     assert overlay.choose({"W": w, "Pb": pb}, given=["Pb"]) == ["Pb"]       # asked for: drawn
+
+
+def test_an_eds_grid_writes_a_3d_page_with_its_elements_as_layers():
+    # phase 7, step 2: the same elements and colours as the overlay, a checkbox each, packed in one RGBA texture
+    import base64
+    import json
+    import re
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [12, 12]}}})
+    g = res["studies"]["gr"]
+    html = (f / g["files"]["html"]).read_text(encoding="utf-8")
+    cfg = json.loads(re.search(r"const C=(\{.*?\}), TEX=", html).group(1))
+    lay = cfg["layers"]
+    assert lay["names"] == g["overlay"]["elements"] and lay["nx"] == 12 and lay["ny"] == 12 and lay["nearest"]
+    assert [list(c) for c in lay["colors"][:len(lay["names"])]] == [g["overlay"]["colors"][n] for n in lay["names"]]
+    lb = re.search(r'LB="([^"]*)"', html).group(1)
+    assert len(base64.b64decode(lb)) == 12 * 12 * 4
+    assert html.count('data-l="') == len(lay["names"]) and 'id="op"' in html and "no quantification" in html
+    assert "http://" not in html and "https://" not in html            # one file, nothing from the network
+
+
+def test_a_relief_page_without_layers_is_as_before():
+    from phenom_translator import relief
+    z = np.random.default_rng(0).random((20, 20))
+    html = relief.page(z, z, [100.0, 100.0], "t", "brightness")
+    assert '"layers"' not in html and 'data-l="' not in html and 'LB=""' in html
+
+
+def test_an_eds_grid_with_topography_takes_its_heights_from_the_bsd_slopes():
+    # phase 7, step 3: two images more at the field (EastWest, NorthSouth), the page's heights from them
+    from phenom_translator import format as fmt, plan
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5},
+                           "eds_grid": {"grid": [8, 8], "relief": "topography"}}})
+    g = res["studies"]["gr"]
+    assert g["relief"]["source"] == "topography" and set(g["relief"]["likeness_to_normal"]) == {"EastWest", "NorthSouth"}
+    assert (f / g["files"]["eastwest_png"]).exists() and (f / g["files"]["northsouth_png"]).exists()
+    assert "NorthSouth and EastWest" in (f / g["files"]["html"]).read_text(encoding="utf-8")
+    s = {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [8, 8], "relief": "topography"}}
+    from phenom_translator import profile
+    assert "relief" in plan.estimate("eds_grid", s, profile.load())["parts_s"]

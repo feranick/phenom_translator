@@ -133,6 +133,8 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         parts["focus"] = focus_s(focus, acq, prof)
         parts["image"] = image_s(acq, prof)
         parts["spectra"] = nx * ny * (spectrum_s(eds, prof) + _t(prof, "spot_move_s"))
+        if (s.get("eds_grid") or {}).get("relief") == "topography":
+            parts["relief"] = 2 * image_s(acq, prof)       # the NorthSouth and EastWest images
     total = sum(parts.values())
     assumed = sorted({k for k, v in prof.get("timing_source", {}).items() if str(v).startswith("assumed")})
     return {"minutes": round(total / 60.0, 2), "seconds": round(total, 1),

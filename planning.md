@@ -570,6 +570,13 @@ much their maps change across the field ((p98 - median) / p98), not by their sum
 counts picked the tape's C, O and Si over the particles' Fe and Ni. The colours mixed by weight, the opacity from the
 strongest (layered, the last element hid the first).
 
+**Steps 2 and 3 written in 2026.12.04.22:** every `eds_grid` also writes `<name>_3d.html`: the grid's image draped
+over heights, the same elements as layers (a checkbox each, an opacity slider; the maps packed into one RGBA texture,
+an element a channel, coloured in the shader as overlay.compose colours them; blocks drawn with NEAREST). Heights from
+the image's brightness, or with `eds_grid.relief: "topography"` from the BSD's EastWest and NorthSouth images taken at
+the field after the grid (2 images more, in the estimate), a dead segment pair left out as for montages. Checked in
+a browser (WebGL, SwiftShader) on the fake XL: the layers sit on the particles and the copper grid, and turn off.
+
 ## Architecture
 
 ```

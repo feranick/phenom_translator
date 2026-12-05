@@ -172,7 +172,7 @@ BLOCKS = {
         "tiles": F("pair_int", "tiles [nx, ny] (or area_um)", lo=1, hi=200),
         "area_um": F("pair", "area [width, height] to cover (or tiles)", unit="µm", lo=1.0, hi=100000.0),
         "overlap": F("number", "overlap between tiles", default=0.15, lo=0.05, hi=0.5),
-        "relief": F("choice", "3D page: heights from brightness, or topography (3x imaging)",
+        "relief": F("choice", "3D page heights: brightness, or topography (3x imaging)",
                     default="brightness",
                     choices=("brightness", "topography", "none")),
         "full_res": F("bool", "also the mosaic at tile resolution (_full.tiff)", default=True),
@@ -211,8 +211,10 @@ BLOCKS = {
     },
     "eds_grid": {
         "grid": F("pair_int", "points [nx, ny]", lo=2, hi=256),
-        "area": F("pair", "area [w, h], fractions of the field width (default: all)",
+        "area": F("pair", "area [w, h] in field widths (default: all)",
                   lo=0.01, hi=1.0),
+        "relief": F("choice", "3D heights; topography: 2 more images", default="brightness",
+                    choices=("brightness", "topography")),
     },
 }
 

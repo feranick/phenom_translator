@@ -125,6 +125,23 @@ def compose(base, maps: dict, xs, ys, aw, ah, elements=None, mode: str = "blend"
     return np.clip(out, 0, 255).astype(np.uint8), info
 
 
+def layers(maps: dict, info: dict, xs, ys, aw, ah, image_hw) -> dict:
+    """What the 3D page needs to colour the same elements (relief.page's layers): each map scaled to the range the
+    picture used (0-1), the colours, and where the grid lies on the image (u0, v0, u1, v1 in its width and height)."""
+    h, w = image_hw
+    r = h / w
+    rect = [0.5 - aw / 2.0, 0.5 - (ah / 2.0) / r, 0.5 + aw / 2.0, 0.5 + (ah / 2.0) / r]
+    m01 = []
+    for el in info["elements"]:
+        lo, hi = info["ranges_counts"][el]
+        m01.append(np.clip((np.asarray(maps[el], float) - lo) / (hi - lo if hi > lo else 1.0), 0, 1))
+    return {"names": list(info["elements"]), "colors": [info["colors"][el] for el in info["elements"]],
+            "maps01": m01, "rect": [round(v, 6) for v in rect], "opacity": info["opacity"],
+            "cells": "blocks" if info["cells"] == "blocks" else "smooth",
+            "ranges": {el: f"{info['ranges_counts'][el][0]:g}-{info['ranges_counts'][el][1]:g}"
+                       for el in info["elements"]}}
+
+
 def legend(img, info: dict, title: str = "", cell_um=None) -> np.ndarray:
     """The picture with a white strip under it: the title, then a swatch, the element and its range per element."""
     h, w = img.shape[:2]

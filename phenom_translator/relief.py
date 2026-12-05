@@ -11,7 +11,8 @@ The heights come from one of
   shaded(texture, z)            the mosaic lit from the north-west by its heights (a PNG to look at)
   page(texture, z, ...)         one HTML file, with no other files and nothing loaded from the network (the
                                 instrument PC may be offline): drag to turn, wheel to zoom, sliders for the height
-                                and the light
+                                and the light; with `layers` (an EDS grid's element maps, phase 7 step 2) a checkbox
+                                per element and an opacity slider, the colours composed in the shader
 
 numpy and the standard library only, as render.py.
 """
@@ -167,8 +168,10 @@ def shaded(texture, z, extent_um, max_px: int = 1536) -> np.ndarray:
     return np.clip(t * (0.45 + 0.55 * sh), 0, 255).astype(np.uint8)
 
 
-def page(texture, z, extent_um, title: str, source: str, note: str = "") -> str:
-    """The viewer: one HTML page, the mosaic and the heights inside it."""
+def page(texture, z, extent_um, title: str, source: str, note: str = "", layers: dict | None = None) -> str:
+    """The viewer: one HTML page, the mosaic and the heights inside it. layers (overlay.layers): up to four element
+    maps (each 0-1, the grid's own size), their colours and where the grid lies on the texture (rect: u0, v0, u1, v1),
+    packed into one RGBA texture (an element a channel) that the shader colours as overlay.compose does."""
     t = render.to_u8(render.preview(_gray(texture), 1536))
     png = base64.b64encode(render.png_bytes(t)).decode("ascii")
     zg = _fit(z, GRID) if max(z.shape) > GRID else np.asarray(z, float)
@@ -176,13 +179,35 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "") -> str:
     hb = base64.b64encode(np.clip(np.round(_unit(zg) * 255), 0, 255).astype(np.uint8).tobytes()).decode("ascii")
     cfg = {"w_mm": extent_um[0] / 1000.0, "h_mm": extent_um[1] / 1000.0, "zw": zw, "zh": zh, "source": source,
            "dark_high": False}
+    lb, panel = "", ""
+    esc0 = (lambda s_: str(s_).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    if layers and layers.get("names"):
+        names = list(layers["names"])[:4]
+        ny, nx = np.asarray(layers["maps01"][0]).shape
+        pack = np.zeros((ny, nx, 4), np.uint8)
+        for k, m in enumerate(layers["maps01"][:4]):
+            pack[..., k] = np.clip(np.round(np.asarray(m, float) * 255), 0, 255).astype(np.uint8)
+        lb = base64.b64encode(pack.tobytes()).decode("ascii")
+        cols = [list(c) for c in layers["colors"][:4]] + [[0, 0, 0]] * (4 - len(names))
+        cfg["layers"] = {"names": names, "colors": cols, "nx": nx, "ny": ny, "rect": layers["rect"],
+                         "nearest": layers.get("cells", "blocks") == "blocks", "opacity": layers.get("opacity", 0.6)}
+        rows = "".join(
+            f'<label class="el"><span><input type="checkbox" data-l="{k}" checked> '
+            f'<i style="background:rgb({c[0]},{c[1]},{c[2]})"></i>{esc0(n)}</span>'
+            f'<output>{esc0(layers.get("ranges", {}).get(n, ""))}</output></label>'
+            for k, (n, c) in enumerate(zip(names, cols)))
+        panel = ('<div class="els"><label>Elements (net counts per point)</label>' + rows
+                 + '<label>Opacity <output id="opo"></output></label>'
+                 '<input type="range" id="op" min="0" max="100" value="'
+                 + str(int(round(100 * cfg["layers"]["opacity"]))) + '"></div>')
     what = ("Height from the BSD's NorthSouth and EastWest images (relative, not calibrated)."
             if source == "topography" else
             "Height from the image's brightness, smoothed: a shaded-relief picture, not a measurement.")
     esc = (lambda s_: s_.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
     return (_PAGE.replace("__TITLE__", esc(title)).replace("__WHAT__", esc(what + (" " + note if note else "")))
             .replace("__SIZE__", f"{extent_um[0] / 1000:.2f} x {extent_um[1] / 1000:.2f} mm")
-            .replace("__CFG__", json.dumps(cfg)).replace("__TEX__", png).replace("__H__", hb))
+            .replace("__CFG__", json.dumps(cfg)).replace("__TEX__", png).replace("__H__", hb)
+            .replace("__LB__", lb).replace("__LAYERS__", panel))
 
 
 _PAGE = r"""<!DOCTYPE html>
@@ -202,6 +227,8 @@ input[type=range]{width:100%;accent-color:#c8794a;height:32px;margin:0}
 .row{display:flex;flex-wrap:wrap;gap:6px}
 button{flex:1 1 auto;min-height:38px;font:600 14px system-ui,sans-serif;border:1px solid #2a2b2f;background:#16171a;
 color:#e9e6e1;border-radius:6px;cursor:pointer}button[aria-pressed=true]{background:#c8794a;border-color:#c8794a}
+.els{display:flex;flex-direction:column;gap:6px}.el span{display:flex;align-items:center;gap:8px;color:#e9e6e1}
+.el i{display:inline-block;width:14px;height:14px;border-radius:3px}.el input{width:18px;height:18px;margin:0}
 @media(max-width:720px){main{grid-template-columns:1fr}#st{height:60vh}}
 </style></head><body>
 <header><h1>__TITLE__</h1><p>__SIZE__. __WHAT__ Drag to turn, wheel or pinch to zoom, right-drag or shift-drag to pan.</p></header>
@@ -210,6 +237,7 @@ color:#e9e6e1;border-radius:6px;cursor:pointer}button[aria-pressed=true]{backgro
 <label>Height <output id="exo"></output></label><input type="range" id="ex" min="0" max="100" value="30">
 <label>Smoothing <output id="smo"></output></label><input type="range" id="sm" min="0" max="6" value="1">
 <div class="row"><button id="up" aria-pressed="false">Dark is high</button></div>
+__LAYERS__
 <div class="row"><button data-c="0" aria-pressed="true">SEM</button><button data-c="1" aria-pressed="false">Copper</button><button data-c="2" aria-pressed="false">Height</button></div>
 <label>Light from <output id="azo"></output></label><input type="range" id="az" min="0" max="359" value="315">
 <label>Light height <output id="elo"></output></label><input type="range" id="el" min="5" max="90" value="40">
@@ -217,7 +245,7 @@ color:#e9e6e1;border-radius:6px;cursor:pointer}button[aria-pressed=true]{backgro
 </aside></main>
 <script>
 {
-const C=__CFG__, TEX="data:image/png;base64,__TEX__", HB="__H__";
+const C=__CFG__, TEX="data:image/png;base64,__TEX__", HB="__H__", LB="__LB__";
 const $=i=>document.getElementById(i), cv=$('c'), tag=$('tag');
 const gl=cv.getContext('webgl',{antialias:true});
 if(!gl){tag.textContent='This browser has no WebGL.';throw 0}
@@ -231,9 +259,12 @@ const pr=gl.createProgram();
 gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec3 n;attribute vec2 u;attribute float h;uniform mat4 m;varying vec3 vn;varying vec2 vu;varying float vh;
 void main(){vn=n;vu=u;vh=h;gl_Position=m*vec4(p,1.0);}`));
 gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 vn;varying vec2 vu;varying float vh;uniform sampler2D t;uniform vec3 L;uniform int mode;
+uniform sampler2D e;uniform int has;uniform vec4 rect;uniform vec4 on;uniform float op;uniform vec3 c0;uniform vec3 c1;uniform vec3 c2;uniform vec3 c3;
 vec3 ramp(float x){vec3 a=vec3(.07,.05,.2),b=vec3(.35,.1,.45),c=vec3(.8,.25,.3),d=vec3(.98,.6,.2),e=vec3(.99,.95,.6);
 x=clamp(x,0.,1.)*4.;if(x<1.)return mix(a,b,x);if(x<2.)return mix(b,c,x-1.);if(x<3.)return mix(c,d,x-2.);return mix(d,e,x-3.);}
 void main(){float g=texture2D(t,vu).r;vec3 base=mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g));
+if(has==1){vec2 q=(vu-rect.xy)/(rect.zw-rect.xy);if(q.x>=0.&&q.x<=1.&&q.y>=0.&&q.y<=1.){vec4 w=texture2D(e,q)*on*op;
+float tot=w.r+w.g+w.b+w.a;if(tot>.001){vec3 mx=(w.r*c0+w.g*c1+w.b*c2+w.a*c3)/tot;base=mix(base,mx,min(op,tot));}}}
 float l=.35+.8*max(dot(normalize(vn),normalize(L)),0.);gl_FragColor=vec4(base*l,1.0);}`));
 gl.linkProgram(pr);gl.useProgram(pr);
 function buf(data,name,size){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
@@ -245,6 +276,17 @@ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Ar
 for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,v);
 const im=new Image();im.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)};im.src=TEX;
 const U={m:gl.getUniformLocation(pr,'m'),L:gl.getUniformLocation(pr,'L'),mode:gl.getUniformLocation(pr,'mode')};
+const G=n=>gl.getUniformLocation(pr,n);gl.uniform1i(G('t'),0);gl.uniform1i(G('e'),1);gl.uniform1i(G('has'),0);
+const LY=C.layers;
+function layers(){if(!LY)return;const on=[0,0,0,0];document.querySelectorAll('[data-l]').forEach(b=>{on[+b.dataset.l]=b.checked?1:0});
+gl.uniform4f(G('on'),on[0],on[1],on[2],on[3]);const o=+$('op').value/100;$('opo').textContent=Math.round(o*100)+' %';gl.uniform1f(G('op'),o)}
+if(LY){const lr=Uint8Array.from(atob(LB),c=>c.charCodeAt(0)),te=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,te);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,LY.nx,LY.ny,0,gl.RGBA,gl.UNSIGNED_BYTE,lr);
+const fl=LY.nearest?gl.NEAREST:gl.LINEAR;
+for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,fl],[gl.TEXTURE_MAG_FILTER,fl]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+gl.activeTexture(gl.TEXTURE0);gl.uniform1i(G('has'),1);gl.uniform4f(G('rect'),...LY.rect);
+['c0','c1','c2','c3'].forEach((n,k)=>gl.uniform3f(G(n),LY.colors[k][0]/255,LY.colors[k][1]/255,LY.colors[k][2]/255));
+document.querySelectorAll('[data-l]').forEach(b=>b.onchange=layers);$('op').oninput=layers;layers()}
 gl.enable(gl.DEPTH_TEST);
 let dark=C.dark_high,mode=0;
 function blur(a,r){if(r<1)return Float32Array.from(a);let x=Float32Array.from(a),y=new Float32Array(NV);

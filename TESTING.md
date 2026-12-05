@@ -370,6 +370,14 @@ Found: the combined picture coloured Pb and Cr (0.2 % of W's counts, scattered b
 muddied the W; and each per-element picture drew its element in the first colour, not its colour in the combined
 one: both fixed in .21. To see again with .21 (or the re-render tool, step 4): W, C, O.
 
+**O2 The 3D page with elements** (2026.12.04.22). The same `eds_grid` (or any after .22): open `<name>_3d.html` on
+the PC or the Mac. Pass: the field in 3D, the elements' colours on it where the overlay has them, a checkbox each that
+turns its colour off and on, the opacity slider, the page working offline.
+
+**O3 Topography at one field** (2026.12.04.22). An `eds_grid` with `"eds_grid": {"relief": "topography"}`. Pass: two
+images more (`_eastwest.png`, `_northsouth.png`), the page's heights from the slopes; on this XL NorthSouth likely left
+out (segments C and D), the page saying "heights from the EastWest slope only".
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

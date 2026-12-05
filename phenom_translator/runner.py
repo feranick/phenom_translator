@@ -2609,6 +2609,15 @@ class Run:
                 self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
+        # the field's topography for the 3D page (phase 7 step 3): the BSD's EastWest and NorthSouth images, after
+        # the grid so that its spots are placed on the image taken before it
+        topo = None
+        if g.get("relief") == "topography" and res.get("array") is not None:
+            try:
+                topo = self._field_topography(name, acq, res["array"], files)
+            except Exception as ex:  # noqa: BLE001 - the 3D page then takes its heights from the brightness
+                topo = {"error": f"{type(ex).__name__}: {ex}"}
+                self.log(f"topography: {topo['error']}")
         # the elements: from the sum of all points (or those given), then each point fitted with them
         r_sum = eds.analyse(dict(total, kv=total.get("kv") or kv), elements=e["elements"], corr=corr)
         names = sorted({fa["element"] for fa in r_sum["families"] if fa["detected"]} | found)
@@ -2642,7 +2651,7 @@ class Run:
             render.png(self.folder / f"{name}_grid.png", self._mark(res["array"], pts, acq["size_px"], tag_fmt=""))
             files["grid"] = f"{name}_grid.png"
             try:
-                ov = self._overlays(name, res["array"], maps, xs, ys, aw, ah, set_, files)
+                ov = self._overlays(name, res["array"], maps, xs, ys, aw, ah, set_, files, topo)
             except Exception as ex:  # noqa: BLE001 - the maps stand without their picture
                 self.log(f"overlay: {type(ex).__name__}: {ex}")
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
@@ -2654,11 +2663,51 @@ class Run:
                                    for el in names}, "files": files}
         if ov:
             out["overlay"] = ov
+        if topo:
+            out["relief"] = {"source": "topography" if "z" in topo else "brightness",
+                             **{k: v for k, v in topo.items() if k not in ("z", "files")}}
         if focus:
             out["focus"] = focus
         return out
 
-    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files) -> dict | None:
+    def _field_topography(self, name, acq, base, files) -> dict:
+        """One field's heights from the BSD's EastWest and NorthSouth images (as a montage's, relief.from_slopes), each
+        with the Phenom's automatic contrast first; a difference image that is the normal image over again (a segment
+        pair with little signal: C and D on this XL) is left out, the heights then from one slope only."""
+        from . import analysis, relief, render
+        got, out = {}, {"likeness_to_normal": {}}
+        for det in ("EastWest", "NorthSouth"):
+            self.cb_for(det, {"setup": {"auto_contrast": True}})
+            res, _ = self._acquire({**acq, "detector": det})
+            tn = f"{name}_{det.lower()}"
+            try:
+                self.a.save(res, self.folder / f"{tn}.tiff")
+            except Exception as e:  # noqa: BLE001 - kept in memory for the heights
+                self.log(f"{tn}: TIFF not saved ({type(e).__name__}: {e})")
+            if res.get("array") is not None:
+                got[det] = relief.detrend(analysis.gray(res["array"]))
+                render.png(self.folder / f"{tn}.png", render.to_u8(render.preview(got[det], 1024)))
+                files[f"{det.lower()}_png"] = f"{tn}.png"
+        normal = analysis.gray(base)
+        use = {}
+        for det, im in got.items():
+            c = relief.likeness(im, normal if normal.shape == im.shape else analysis.shrink(normal, 1))
+            out["likeness_to_normal"][det] = round(c, 3)
+            if c > relief.DEAD_PAIR_LIKENESS:
+                out.setdefault("warnings", []).append(
+                    f"{det} is the normal image over again (likeness {c:.2f}): one pair of the BSD's segments gives "
+                    "little or no signal; left out of the heights")
+            else:
+                use[det] = im
+        if not use:
+            raise RuntimeError("neither difference image follows the slopes")
+        out["z"] = relief.from_slopes(use.get("NorthSouth"), use.get("EastWest"), n=relief.SHADE_GRID)
+        if len(use) == 1:
+            out["one_direction"] = ("heights from the " + next(iter(use)) + " slope only: relief across it is seen, "
+                                    "relief along it is smoothed")
+        return out
+
+    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files, topo=None) -> dict | None:
         """The element maps in colour over the grid's own image (phase 7, step 1, 2026-12-04): <name>_overlay.png
         (the strongest elements blended), <name>_overlay_dominant.png (each cell its strongest element's colour), one
         <name>_overlay_<El>.png each, <name>_overlay.json; cells as blocks, Okabe-Ito colours (Nicola's choices)."""
@@ -2685,6 +2734,24 @@ class Run:
         store.write_json(self.folder / f"{name}_overlay.json", {"study": name, **info, "cell_um": cell_um,
                                                                 "palette": "Okabe-Ito"})
         files["overlay_json"] = f"{name}_overlay.json"
+        # the 3D page (phase 7 step 2): the image's brightness as heights, the same elements as layers to turn on
+        # and off; for one field the brightness is a picture, not a measurement (said on the page)
+        try:
+            from . import relief
+            g = np.asarray(arr, float)
+            g = g.mean(axis=-1) if g.ndim == 3 else g
+            ext = [hfw or float(g.shape[1]), (hfw or float(g.shape[1])) * g.shape[0] / g.shape[1]]
+            src = "topography" if topo and "z" in topo else "brightness"
+            z = topo["z"] if src == "topography" else relief.from_brightness(g)
+            lay = overlay.layers(maps, info, xs, ys, aw, ah, g.shape)
+            note = ("Colours: EDS net counts per point (" + ", ".join(info["elements"]) + "), no quantification."
+                    + (" " + topo["one_direction"][0].upper() + topo["one_direction"][1:] + "."
+                       if src == "topography" and topo.get("one_direction") else ""))
+            html = relief.page(g, z, ext, f"{name} ({self.folder.name})", src, note=note, layers=lay)
+            (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
+            files["html"] = f"{name}_3d.html"
+        except Exception as ex:  # noqa: BLE001 - the pictures stand without the page
+            self.log(f"3D page: {type(ex).__name__}: {ex}")
         return {k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")}
 
     def run_eds_energy(self, name: str, s: dict) -> dict:
