@@ -78,6 +78,7 @@ PC's screen (planning.md, Q23).
 | `phnt request status / confirm ID yes\|no / cancel [ID]` | A request's state and results; the operator's answer; STOP |
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
 | `phnt overlay <request>/<study> [--elements W,O] [--color W=#e69f00] [--opacity 0.6] [--cells smooth] [--relief topography]` | An `eds_grid`'s element overlays and 3D page drawn again from its saved maps, with other choices: nothing from the instrument; written as `<study>_r<N>_...` beside the run's own |
+| `phnt colors`, `phnt colors set O=red N=blue`, `phnt colors reset O \| all` | The colour each element gets in the overlays and 3D pages, the same in every picture: phnt's defaults with your own, kept in `element_colors.json` in your runs folder (also from the chat: `element_colors`) |
 | `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live in boxes (Phenom, held by, beam, stage, last checks), the request with STOP and Yes/No, the latest image |
 | `phnt panel --ssh USER@PC` | The same window on another computer (a Mac), fed over SSH by `phnt panel-feed` on the PC (INSTALL.md) |
 | `phnt panel --web [--ssh USER@PC]` | The panel in a web browser, on the PC or (with `--ssh`) on another computer; local only, with a random key in its address |
@@ -162,7 +163,7 @@ on this instrument; benchmarks with known answers come with each phase.
 `phnt-mcp` (stdio; `--http 8772` for HTTP). It answers the handshake at once and reads the instrument only when a
 tool asks. Tools: `study_format`, `validate_studies`, `instrument` (status, discover); from 2a `run_studies` (returns
 at once with the request id), `study_status` (the state; `awaiting_confirmation` with the question the person
-answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG, and where it lies on the stage), `overlay` (an `eds_grid`'s overlays and 3D page again from its saved maps, other elements, colours, opacity, cells or heights; no instrument), `panel_access` (a one-time link to the network panel and the certificate's
+answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (the person's own yes or no), `cancel` (STOP), `jobs`, `get_image` (a study's preview PNG, and where it lies on the stage), `overlay` (an `eds_grid`'s or a montage's overlays and 3D page again from its saved maps, other elements, colours, opacity, cells or heights; no instrument), `element_colors` (each element's colour in the overlays, phnt's defaults with the person's own: "oxygen red, nitrogen blue"), `panel_access` (a one-time link to the network panel and the certificate's
 fingerprint, when the person asks); from phase 5 `holder_map` (the holder's socket codes and centres),
 `survey_format`, `validate_survey`, `start_survey` (the operator's one Yes for a whole survey), `survey_status`
 (per stub: studies, minutes against the estimate, time left) and `end_survey` (puts back what was found); inside a
@@ -214,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.5 | 7 | Each element its own colour, the person's own (`phnt colors`, MCP `element_colors`); counts per point and blocked points; `phnt overlay` for montage grids; phnt's own TIFF reader |
 | 2026.12.05.4 | 7 | EDS grids on a montage (`montage.eds_grid`): maps placed where the tiles were stitched, on the mosaic and its 3D page |
 | 2026.12.05.3 | 7 | O4 at the XL: a redrawn element keeps the run's colour unless given one |
 | 2026.12.05.2 | 7 | `overlay` reads the run's PNGs without Pillow (O4 at the XL) |

@@ -132,6 +132,46 @@ def read_png(data: bytes) -> np.ndarray:
     return px.reshape(h, w, ch) if ch == 3 else px.reshape(h, w)
 
 
+def read_tiff(data: bytes) -> np.ndarray:
+    """An uncompressed TIFF -> an array (the first image): grey 8/16-bit or RGB 8-bit, in strips, either byte order;
+    phnt's own (render.tiff) and other uncompressed ones. ValueError for compressed, tiled or other kinds (phnt
+    installs no Pillow: planned 2026-12-05, written for `phnt overlay` on montages)."""
+    if data[:4] == b"II*\x00":
+        e = "<"
+    elif data[:4] == b"MM\x00*":
+        e = ">"
+    else:
+        raise ValueError("not a TIFF")
+    ifd = struct.unpack(e + "I", data[4:8])[0]
+    n = struct.unpack(e + "H", data[ifd:ifd + 2])[0]
+    size = {1: 1, 2: 1, 3: 2, 4: 4, 16: 8}
+    tags = {}
+    for k in range(n):
+        code, typ, count = struct.unpack(e + "HHI", data[ifd + 2 + 12 * k:ifd + 10 + 12 * k])
+        raw = data[ifd + 10 + 12 * k:ifd + 14 + 12 * k]
+        nb = size.get(typ, 1) * count
+        if nb > 4:
+            raw = data[struct.unpack(e + "I", raw)[0]:][:nb]
+        fmt = {3: "H", 4: "I"}.get(typ)
+        tags[code] = list(struct.unpack(e + fmt * count, raw[:nb])) if fmt else None
+    w, h = tags[256][0], tags[257][0]
+    comp = (tags.get(259) or [1])[0]
+    if comp != 1:
+        raise ValueError(f"TIFF compression {comp}: only uncompressed TIFFs are read here")
+    if 322 in tags or 273 not in tags:
+        raise ValueError("a tiled TIFF: only strips are read here")
+    spp = (tags.get(277) or [1])[0]
+    bps = (tags.get(258) or [8])[0]
+    if bps not in (8, 16) or spp not in (1, 3, 4):
+        raise ValueError(f"TIFF with {spp} samples of {bps} bits: grey or RGB, 8 or 16 bits")
+    offs, counts = tags[273], tags.get(279) or [w * h * spp * bps // 8]
+    buf = b"".join(data[o:o + c] for o, c in zip(offs, counts))
+    dt = np.dtype(np.uint8) if bps == 8 else np.dtype(e + "u2")
+    a = np.frombuffer(buf, dtype=dt, count=w * h * spp).reshape(h, w, spp) if spp > 1 else \
+        np.frombuffer(buf, dtype=dt, count=w * h).reshape(h, w)
+    return a[..., :3] if spp == 4 else a
+
+
 def thumbnail(a, max_w: int = 640, max_h: int = 300) -> np.ndarray:
     """A copy that fits max_w x max_h (block means by a whole factor)."""
     a = np.asarray(a)

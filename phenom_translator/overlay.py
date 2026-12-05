@@ -28,6 +28,22 @@ from . import render
 PALETTE = [(0, 114, 178), (230, 159, 0), (0, 158, 115), (213, 94, 0), (86, 180, 233), (204, 121, 167),
            (240, 228, 66)]
 PALETTE_NAMES = ["blue", "orange", "bluish green", "vermillion", "sky blue", "reddish purple", "yellow"]
+# plain names a person may use besides the set (not chosen for colour-vision deficiencies: their choice)
+NAMED = {"red": (228, 26, 28), "green": (44, 160, 44), "cyan": (23, 190, 207), "magenta": (214, 43, 214),
+         "purple": (123, 63, 176), "pink": (247, 129, 191), "brown": (140, 86, 75), "grey": (153, 153, 153),
+         "gray": (153, 153, 153), "white": (255, 255, 255), "black": (0, 0, 0)}
+_OI = dict(zip(PALETTE_NAMES, PALETTE))
+# each element its own colour in every picture of every run (Nicola, 2026-12-05: W was orange in one run, blue in
+# the next, by the order the picture chose its elements); the set's seven colours, a few after the CPK convention (O
+# vermillion, N blue, S yellow, Cl green, P orange); elements often found together kept apart (C, O, W; Al, Si, O;
+# Fe, Cr, Ni; Cu, Zn; Na, Cl). Two chosen elements with the same colour: the later takes the first one free.
+DEFAULT_COLORS = {el: _OI[c] for el, c in {
+    "C": "yellow", "N": "blue", "O": "vermillion", "F": "reddish purple", "Na": "reddish purple",
+    "Mg": "bluish green", "Al": "blue", "Si": "sky blue", "P": "orange", "S": "yellow", "Cl": "bluish green",
+    "K": "reddish purple", "Ca": "bluish green", "Ti": "blue", "Cr": "bluish green", "Mn": "reddish purple",
+    "Fe": "orange", "Co": "blue", "Ni": "bluish green", "Cu": "orange", "Zn": "sky blue", "Ag": "sky blue",
+    "Sn": "reddish purple", "Au": "yellow", "W": "blue", "Pt": "sky blue", "Pb": "reddish purple"}.items()}
+COLORS_FILE = "element_colors.json"
 OPACITY = 0.6
 MAX_ELEMENTS = 4
 DOMINANT_MIN = 0.15      # a cell whose strongest element is under this share of its range: left grey
@@ -154,7 +170,7 @@ def layers(maps: dict, info: dict, xs, ys, aw, ah, image_hw) -> dict:
                        for el in info["elements"]}}
 
 
-def legend(img, info: dict, title: str = "", cell_um=None) -> np.ndarray:
+def legend(img, info: dict, title: str = "", cell_um=None, note: str | None = None) -> np.ndarray:
     """The picture with a white strip under it: the title, then a swatch, the element and its range per element."""
     h, w = img.shape[:2]
     sc = 2 if w >= 900 else 1
@@ -173,17 +189,19 @@ def legend(img, info: dict, title: str = "", cell_um=None) -> np.ndarray:
         strip[y0:y0 + 7 * sc, x0:x0 + 10 * sc] = info["colors"][el]
         lo, hi = info["ranges_counts"][el]
         render.text(strip, x0 + 14 * sc, y0, f"{el} {lo:g}-{hi:g} counts", (20, 20, 20), sc)
-    note = "net counts at each point (no quantification)"
+    note = note or "net counts at each point (no quantification)"
     render.text(strip, 6 * sc, 4 * sc + line * (rows + 1), note, (110, 110, 110), sc)
     return np.concatenate([img, strip], axis=0)
 
 
 def colour(c) -> tuple:
-    """A colour given as [r, g, b] (0-255), "#rrggbb" or one of PALETTE_NAMES."""
+    """A colour given as [r, g, b] (0-255), "#rrggbb", one of PALETTE_NAMES or of NAMED."""
     if isinstance(c, str):
         t = c.strip().lower()
         if t in PALETTE_NAMES:
             return PALETTE[PALETTE_NAMES.index(t)]
+        if t in NAMED:
+            return NAMED[t]
         if len(t) == 7 and t[0] == "#":
             try:
                 return tuple(int(t[k:k + 2], 16) for k in (1, 3, 5))
@@ -191,13 +209,69 @@ def colour(c) -> tuple:
                 pass
     elif isinstance(c, (list, tuple)) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 255 for v in c):
         return tuple(int(round(v)) for v in c)
-    raise ValueError(f"colour {c!r}: [r, g, b] (0-255), '#rrggbb' or an Okabe-Ito name: " + ", ".join(PALETTE_NAMES))
+    raise ValueError(f"colour {c!r}: [r, g, b] (0-255), '#rrggbb', an Okabe-Ito name (" + ", ".join(PALETTE_NAMES)
+                     + ") or " + ", ".join(k for k in NAMED if k != "gray"))
+
+
+def colors_path():
+    """The person's own element colours: element_colors.json in their runs folder (PHNT_OUT; on a facility PC each
+    account's own)."""
+    from . import config
+    return config.out_dir() / COLORS_FILE
+
+
+def element_colors() -> dict:
+    """{element: (r, g, b)}: DEFAULT_COLORS with the person's own on top."""
+    from . import store
+    own = store.read_json(colors_path()).get("colors") or {}
+    out = dict(DEFAULT_COLORS)
+    for el, c in own.items():
+        try:
+            out[el] = colour(c)
+        except ValueError:
+            continue                    # a hand-edited value that is not a colour: the default stays
+    return out
+
+
+def _element(el: str) -> str:
+    from . import eds
+    e = str(el).strip()
+    e = e[:1].upper() + e[1:].lower()
+    if e not in eds.Z:
+        raise ValueError(f"{el!r} is not an element symbol phnt knows (e.g. O, Fe, W)")
+    return e
+
+
+def set_colors(changes: dict | None = None, reset=None) -> dict:
+    """The person's element colours changed: changes {element: colour}, reset [elements] back to the default (or
+    "all"). Returns the table: {element: {"color": "#rrggbb", "own": bool}} for the defaults and the person's."""
+    from . import store
+    p = colors_path()
+    own = dict(store.read_json(p).get("colors") or {})
+    if reset:
+        if reset == "all" or reset == ["all"]:
+            own = {}
+        else:
+            for el in reset:
+                own.pop(_element(el), None)
+    for el, c in (changes or {}).items():
+        rgb = colour(c)
+        own[_element(el)] = "#%02x%02x%02x" % rgb
+    if changes or reset:
+        store.write_json(p, {"colors": own, "note": "element colours for phnt's overlays (phnt colors; the "
+                                                     "overlay pictures and 3D pages); the rest from phnt's defaults"})
+    table = element_colors()
+    return {"ok": True, "file": str(p), "colors": {el: {"color": "#%02x%02x%02x" % table[el], "own": el in own}
+                                                   for el in sorted(table, key=lambda e: (e not in own, e))},
+            "names": PALETTE_NAMES + [k for k in NAMED if k != "gray"],
+            "note": "each element keeps its colour in every picture; two shown at once with the same colour: the "
+                    "later takes the first free one of the set"}
 
 
 def assign(names, given=None, keep=None) -> list:
-    """Each element's colour: the one given, else the one it had (keep: the run's overlay), else the first of PALETTE
-    not yet used. At the XL (O4, 2026-12-05) W given vermillion and O, by its place, took orange: two neighbours of
-    the set side by side, where O had been bluish green in every picture of the run."""
+    """Each element's colour: the one given, else its own (keep: element_colors(), the defaults with the person's
+    own), else the first of PALETTE not yet used. At the XL (O4, 2026-12-05) W given vermillion and O, by its place,
+    took orange: two neighbours of the set side by side, where O had been bluish green in every picture of the run."""
     cols, used = {}, set()
     for el in names:
         if given and el in given:
@@ -229,7 +303,7 @@ def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_
         return None
     cell_um = hfw_um * aw / len(xs) if hfw_um else None
     want = elements or choose(maps)
-    cols = assign(want, colors, keep) if (colors or keep) else None
+    cols = assign(want, colors, element_colors() if keep is None else keep)
 
     def one(tag, els, mode="blend", cs=None):
         img, info = compose(arr, maps, xs, ys, aw, ah, elements=els, mode=mode, colors=cs, opacity=opacity,
@@ -278,15 +352,18 @@ def _read_image(p):
     if p.suffix.lower() == ".png":
         a = render.read_png(p.read_bytes())
     else:
-        from PIL import Image        # ImportError where Pillow is not installed: the caller takes the PNG
-        with Image.open(p) as im:
-            a = np.asarray(im)
+        try:
+            a = render.read_tiff(p.read_bytes())       # uncompressed: phnt's own and others (2026.12.05.5)
+        except ValueError:
+            from PIL import Image    # ImportError where Pillow is not installed: the caller takes the PNG
+            with Image.open(p) as im:
+                a = np.asarray(im)
     return a if a.ndim == 2 else a[..., :3].mean(axis=-1)
 
 
 def _base_image(folder, files: dict):
-    """The grid's image: its TIFF where Pillow can read it (full size), else its preview PNG (up to 1024 px, as the
-    pictures and the 3D page's texture are drawn anyway)."""
+    """The grid's image: its TIFF (full size) where phnt's reader (uncompressed) or Pillow can read it, else its
+    preview PNG (up to 1024 px, as the pictures and the 3D page's texture are drawn anyway)."""
     for key in ("tiff", "png"):
         p = folder / files[key] if files.get(key) else None
         if p is not None and p.exists():
@@ -333,14 +410,14 @@ def again(folder, study: str, elements=None, colors=None, opacity=None, cells=No
     r = (res.get("studies") or {}).get(study)
     if r is None:
         have = [n for n, x in (res.get("studies") or {}).items() if x.get("kind") == "eds_grid"]
-        raise ValueError(f"no study {study!r} in {folder.name}" + (f": its eds_grid studies: {', '.join(have)}"
-                                                                     if have else ": it has no eds_grid"))
-    if r.get("kind") == "montage" and r.get("eds"):
-        raise ValueError(f"{study} is a montage with EDS grids: its overlays are not drawn again yet (only an "
-                         "eds_grid's); its own pictures and 3D page stand")
+        have += [n for n, x in (res.get("studies") or {}).items() if x.get("kind") == "montage" and x.get("eds")]
+        raise ValueError(f"no study {study!r} in {folder.name}" + (f": its studies with EDS maps: {', '.join(have)}"
+                                                                     if have else ": it has no EDS maps"))
+    if r.get("kind") == "montage" and r.get("eds") and r.get("ok"):
+        return _again_montage(folder, study, r, elements, colors, opacity, cells, relief_from)
     if r.get("kind") != "eds_grid" or not r.get("ok"):
         raise ValueError(f"{study} is a {r.get('kind')} study{'' if r.get('ok') else ' that did not finish'}: "
-                         "only a finished eds_grid has maps to draw")
+                         "only a finished eds_grid or montage with EDS grids has maps to draw")
     files = r.get("files") or {}
     mj = store.read_json(folder / files.get("maps_json", f"{study}_maps.json"))
     names = list(mj.get("elements") or [])
@@ -388,9 +465,7 @@ def again(folder, study: str, elements=None, colors=None, opacity=None, cells=No
     out_files: dict = {}
     ov = write(folder, prefix, f"{prefix} ({folder.name})", arr, maps, xs, ys, float(aw), float(ah),
                (r.get("setup") or {}).get("hfw_um"), out_files, topo, elements=elements, colors=colors,
-               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth",
-               keep=(r.get("overlay") or {}).get("colors")
-               or store.read_json(folder / files.get("overlay_json", f"{study}_overlay.json")).get("colors"))
+               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth")
     if ov is None:
         raise ValueError(f"{study}: every map is empty")
     return {"ok": True, "request": folder.name, "study": study, "as": prefix, "folder": str(folder),
@@ -434,7 +509,7 @@ def _resample_index(idx, h: int, w: int) -> np.ndarray:
 
 
 def compose_index(base, values: dict, idx, elements=None, mode: str = "blend", opacity: float = OPACITY,
-                  colors=None, max_px: int = 2048):
+                  colors=None, max_px: int = 2048, ranges=None):
     """compose for points that are not one grid (a montage's tiles): values {element: (n_points,) net counts},
     idx the mosaic's point per pixel (montage_index). Cells as blocks."""
     g = render.to_u8(render.preview(base, max_px))
@@ -447,9 +522,9 @@ def compose_index(base, values: dict, idx, elements=None, mode: str = "blend", o
     names = choose(values, given=elements) if elements else choose(values)
     cols = {el: tuple(colors[k]) if colors and k < len(colors) else PALETTE[k % len(PALETTE)]
             for k, el in enumerate(names)}
-    ranges, norm = {}, {}
+    given, ranges, norm = ranges or {}, {}, {}
     for el in names:
-        lo, hi = _range(values[el])
+        lo, hi = given.get(el) or _range(values[el])
         ranges[el] = [round(lo, 1), round(hi, 1)]
         v = np.clip((np.asarray(values[el], float) - lo) / (hi - lo if hi > lo else 1.0), 0, 1)
         norm[el] = np.where(inside, v[np.clip(ix, 0, None)], 0.0)
@@ -487,7 +562,7 @@ def write_montage(folder, prefix: str, title: str, mosaic, values: dict, idx, gr
     if not values or not any(np.nansum(v) > 0 for v in values.values()):
         return None, None
     want = elements or choose(values)
-    cols = assign(want, colors, keep) if (colors or keep) else None
+    cols = assign(want, colors, element_colors() if keep is None else keep)
     um_px = extent_um[0]
 
     def one(tag, els, mode="blend", cs=None):
@@ -510,3 +585,133 @@ def write_montage(folder, prefix: str, title: str, mosaic, values: dict, idx, gr
     files["overlay_json"] = f"{prefix}_overlay.json"
     return ({k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")},
             montage_layers(values, info, idx))
+
+
+COUNTS_COLOR = (204, 121, 167)
+
+
+def write_counts(folder, prefix: str, title: str, mosaic, counts, idx, grid_text: str, extent_um, files=None):
+    """<prefix>_counts.png: each point's total counts over the mosaic, in one colour (reddish purple, light where
+    few): where the EDS detector saw little, whatever the element."""
+    from pathlib import Path
+    folder = Path(folder)
+    c = np.asarray(counts, float)
+    # from zero (not the 2-98 % range: the points' few per cent of Poisson spread would fill the scale): a point
+    # the detector saw well is coloured fully, one it hardly saw is left grey
+    img, info = compose_index(mosaic, {"counts": c}, idx, elements=["counts"], colors=[COUNTS_COLOR],
+                              opacity=0.75, ranges={"counts": (0.0, float(np.percentile(c, 98)) if c.size else 1.0)})
+    info["grid_text"] = grid_text
+    img = render.scale_bar(img, extent_um[0] / img.shape[1])
+    render.png(folder / f"{prefix}_counts.png",
+               legend(img, info, title, note="total counts at each point: pale or grey where the EDS detector saw "
+                                             "little (shaded by taller features), whatever the element"))
+    if files is not None:
+        files["counts_png"] = f"{prefix}_counts.png"
+
+
+LOW_COUNTS = 0.25        # a point under this share of the median total counts: its spectrum was blocked
+LOW_COUNTS_SHARE = 0.05  # warned when more of the points than this are low
+
+
+def low_counts(counts) -> tuple[dict, str | None]:
+    """Each point's total counts: how many came back nearly empty (under LOW_COUNTS of the median), and a warning
+    when that is more than LOW_COUNTS_SHARE of them. At the XL (O5, 2026-12-05) the tape between the crystal piles
+    showed little of any element: the spot's X-rays cut off on their way to the EDS detector by taller features (it
+    looks at the sample from one side, ~28° up), not an absence of the elements."""
+    c = np.asarray(counts, float).ravel()
+    if not c.size:
+        return {}, None
+    med = float(np.median(c))
+    low = int(np.sum(c < LOW_COUNTS * med)) if med > 0 else 0
+    info = {"median": round(med), "min": round(float(c.min())), "max": round(float(c.max())), "low_points": low,
+            "low_share": round(low / c.size, 3)}
+    warn = None
+    if low > LOW_COUNTS_SHARE * c.size:
+        warn = (f"{low} of {c.size} points ({low / c.size:.0%}) gave under a quarter of the median counts: there the "
+                "X-rays were blocked on their way to the EDS detector (most likely taller features between the spot and "
+                "the detector, which looks from one side), so their maps show little of any element")
+    return info, warn
+
+
+def _checked_choices(maps, names, study, elements, colors, opacity):
+    if elements:
+        elements = [str(e).strip() for e in elements if str(e).strip()]
+        bad = [e for e in elements if e not in maps]
+        if bad:
+            raise ValueError(f"{', '.join(bad)} not mapped in {study}: its maps are {', '.join(names)}")
+        if len(elements) > MAX_ELEMENTS:
+            raise ValueError(f"at most {MAX_ELEMENTS} elements (the 3D page has four layers)")
+    if colors:
+        bad = [e for e in colors if e not in maps]
+        if bad:
+            raise ValueError(f"colours for {', '.join(bad)}, not mapped in {study}: its maps are {', '.join(names)}")
+        for c in colors.values():
+            colour(c)
+    if opacity is not None and not 0.05 <= float(opacity) <= 1.0:
+        raise ValueError("opacity: 0.05-1")
+    return elements or None
+
+
+def _again_montage(folder, study, r, elements, colors, opacity, cells, relief_from) -> dict:
+    """A montage's grids drawn again (2026.12.05.5): its mosaic (<study>.tiff, phnt's own), the stitched positions
+    (<study>.json), the maps (<study>_maps.npy/.json), its heights (<study>_heights.npy, since .5; else from the
+    mosaic's brightness)."""
+    from . import relief, store
+    files = r.get("files") or {}
+    mj = store.read_json(folder / files.get("maps_json", f"{study}_maps.json"))
+    side = store.read_json(folder / files.get("json", f"{study}.json")).get("montage") or {}
+    names = list(mj.get("elements") or [])
+    order = [tuple(k) for k in mj.get("tile_order") or []]
+    gx, gy = mj.get("grid") or [0, 0]
+    stack = np.load(folder / files.get("maps_npy", f"{study}_maps.npy"))
+    maps = {el: stack[k].reshape(-1) for k, el in enumerate(names)}
+    if not maps or not order:
+        raise ValueError(f"{study}: no element maps saved")
+    elements = _checked_choices(maps, names, study, elements, colors, opacity)
+    if cells and cells != "blocks":
+        raise ValueError("cells: a montage's grids are drawn as blocks")
+    had = (r.get("relief") or {}).get("source", "brightness")
+    relief_from = relief_from or had
+    if relief_from not in ("brightness", "topography"):
+        raise ValueError("relief: brightness or topography")
+    pos = {tuple(int(v) for v in k.split(",")): tuple(p) for k, p in (side.get("positions") or {}).items()}
+    scale = float(side.get("mosaic_scale") or 1)
+    fw, fh = r.get("field_um") or [0, 0]
+    px = float(r.get("pixel_um") or 0)
+    if not pos or not px:
+        raise ValueError(f"{study}: its stitched positions are not in {study}.json")
+    tile_hw = (int(round(fh / px)), int(round(fw / px)))
+    mosaic = _read_image(folder / files.get("tiff", f"{study}.tiff"))
+    xs, ys = mj.get("spots_x"), mj.get("spots_y")
+    aw, ah = mj.get("area") or [0.85, 0.53]
+    idx = montage_index(mosaic.shape, pos, order, tile_hw, scale, xs, ys, float(aw), float(ah))
+    ext = (r.get("geometry") or {}).get("extent_um") or [fw, fh]
+    k = 1
+    while (folder / f"{study}_r{k}_overlay.json").exists():
+        k += 1
+    prefix = f"{study}_r{k}"
+    out_files: dict = {}
+    tx, ty = mj.get("tiles") or [0, 0]
+    ov, lay = write_montage(folder, prefix, f"{prefix} ({folder.name})", mosaic, maps, idx,
+                            f"{tx} x {ty} tiles of {gx} x {gy} points", ext, out_files, elements=elements,
+                            colors=colors, opacity=OPACITY if opacity is None else float(opacity),
+                            cell_um=fw * float(aw) / gx if gx else None)
+    if ov is None:
+        raise ValueError(f"{study}: every map is empty")
+    hp = folder / f"{study}_heights.npy"
+    note_h = None
+    if relief_from == "topography" and had != "topography":
+        raise ValueError(f"{study} has no topography (its montage ran with relief: {had})")
+    if relief_from == "topography" and not hp.exists():
+        relief_from, note_h = "brightness", "its topography heights were not kept (before 2026.12.05.5): from the brightness"
+    z = np.load(hp) if (hp.exists() and relief_from == had) else relief.from_brightness(mosaic, n=relief.SHADE_GRID)
+    note = ("Colours: EDS net counts per point (" + ", ".join(ov["elements"]) + "), a grid on each tile, no "
+            "quantification.")
+    html = relief.page(mosaic, z, ext, f"{prefix} ({folder.name})", relief_from, note=note, layers=lay)
+    (folder / f"{prefix}_3d.html").write_text(html, encoding="utf-8")
+    out_files["html"] = f"{prefix}_3d.html"
+    out = {"ok": True, "request": folder.name, "study": study, "as": prefix, "folder": str(folder), "maps": names,
+           "relief": relief_from, "overlay": ov, "files": out_files}
+    if note_h:
+        out["note"] = note_h
+    return out

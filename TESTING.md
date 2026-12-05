@@ -419,6 +419,24 @@ view's shape: `{"kind": "montage", "setup": {"kv": 15, "spot": "Map"}, "acquire"
 Pass: the question names the grids and their 576 points; the estimate within ~30 %; each tile's grid after its image;
 `_maps.npy` (elements x 4 x 12 x 12), `_overlay.png` and the dominant picture with W on the crystals across tile
 seams (no step at a seam: the grids meet), no band warning; the 3D page with the same colours over the whole mosaic.
+Result 2026-12-05 at the XL with .4 (run_20261205_014950_b4c42f, 2 x 2 at 100 µm, 1920 x 1200 tiles, WD 6.98 mm
+from the curve): **pass for the montage's grids**; findings below. The question named the grids and 576 points; 11.0
+min (586.8 s of spectra: 1.02 s a point, now learned for the estimate; the estimate said 7.0 min from the PC's old
+0.7 s); each tile's grid after its image (145-148 s each); area 0.85 x 0.531, the whole share, no band; C, O, W from
+the sum; `_maps.npy`, the overlays and the 3D page written. W lies on the crystals in all four tiles and the cells meet
+at the seams. Found: (1) carbon on the tape shows strongly only on the left tile and the right edge; the tape in the
+middle and on the right has little of any element, as the middle band of the 16 x 16 grid at one field had: likely the
+crystal piles shading the EDS detector, to be told apart by each point's total counts (saved for an eds_grid, not yet
+for a montage). (2) The colours follow the order chosen for that picture (W blue here, orange in the single grids).
+(3) The stitch measured none of its 4 overlaps (stage positions used, 3-6 µm off): the tape's streaks, not the grids.
+(1) and (2) answered in .5 (total counts per point and their picture; each element its own colour).
+
+**O6 Colours, counts and a montage drawn again** (2026.12.05.5). (a) From the chat: "oxygen red" (`element_colors`),
+then `phnt colors` on the PC shows O #e41a1c as the person's own. (b) `overlay` on run_20261205_014950_b4c42f/1_mt
+(the O5 montage): `1_mt_r1_*` written with W blue, C yellow, O red (the table now, not O5's order), the 3D page with
+the same. (c) A new montage or grid on the crystal piles: `counts_per_point` and, on a montage, `_counts.png`: the
+points that showed nothing pale or grey there too; a warning if more than 5 % of the points are under a quarter of the
+median. Then "oxygen back to its default" (`reset`).
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

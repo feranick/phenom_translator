@@ -569,7 +569,9 @@ def test_an_eds_grid_draws_its_element_maps_in_colour_over_its_image():
         assert (f / g["files"][k]).exists()
     assert all((f / x).exists() for x in g["files"]["overlay_elements"])
     js = store.read_json(f / g["files"]["overlay_json"])
-    assert js["palette"] == "Okabe-Ito" and js["colors"][ov["elements"][0]] == [0, 114, 178]
+    from phenom_translator import overlay
+    table = overlay.element_colors()           # each element its own colour (2026.12.05.5), collisions aside
+    assert js["palette"] == "Okabe-Ito" and js["colors"][ov["elements"][0]] == list(table[ov["elements"][0]])
 
 
 def test_the_overlay_colours_only_the_cells_where_the_element_is():
@@ -737,3 +739,47 @@ def test_phnt_overlay_on_the_command_line(capsys, monkeypatch):
     assert cli.main(["overlay", f"{f.name}/gr", "--elements", el, "--color", f"{el}=#112233", "--cells", "smooth"]) == 0
     assert '"gr_r1"' in capsys.readouterr().out
     assert cli.main(["overlay", f"{f.name}/gr", "--color", "nocolour"]) == 2
+
+
+
+def test_element_colours_are_the_persons_own_in_every_picture(capsys):
+    # Nicola (2026-12-05): "Oxygen is red, Nitrogen blue": a file of their own, set from the chat or phnt colors
+    from phenom_translator import cli, overlay
+    t = api.element_colors()
+    assert t["ok"] and t["colors"]["O"] == {"color": "#d55e00", "own": False} and "red" in t["names"]
+    r = api.element_colors({"o": "red", "Fe": "#123456"})
+    assert r["colors"]["O"] == {"color": "#e41a1c", "own": True} and r["colors"]["Fe"]["color"] == "#123456"
+    assert list(r["colors"])[:2] == ["Fe", "O"]                            # the person's first
+    assert store.read_json(overlay.colors_path())["colors"] == {"O": "#e41a1c", "Fe": "#123456"}
+    assert not api.element_colors({"O": "mauve"})["ok"] and not api.element_colors({"Xx": "red"})["ok"]
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [8, 8]}}})
+    ov = res["studies"]["gr"]["overlay"]
+    assert "Fe" in ov["colors"] and ov["colors"]["Fe"] == [0x12, 0x34, 0x56]
+    assert api.element_colors(reset="O")["colors"]["O"]["own"] is False
+    assert cli.main(["colors", "set", "N=blue"]) == 0 and '"own": true' in capsys.readouterr().out
+    assert cli.main(["colors", "reset", "all"]) == 0
+    assert not any(v["own"] for v in api.element_colors()["colors"].values())
+    assert cli.main(["colors", "set", "N"]) == 2
+
+
+def test_an_eds_grid_says_when_many_points_came_back_nearly_empty():
+    from phenom_translator import overlay
+    c = np.full((10, 10), 4000.0)
+    info, warn = overlay.low_counts(c)
+    assert info["low_points"] == 0 and warn is None
+    c[:, 4:7] = 300.0                                       # a band shaded from the detector (O5 at the XL)
+    info, warn = overlay.low_counts(c)
+    assert info["low_points"] == 30 and "blocked on their way to the EDS detector" in warn
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}})
+    assert res["studies"]["gr"]["counts_per_point"]["median"] > 0
+
+
+def test_phnts_tiff_reader():
+    from phenom_translator import render
+    for a in (np.arange(35 * 21, dtype=np.uint8).reshape(35, 21), (np.arange(35 * 21) * 50).astype(np.uint16).reshape(35, 21)):
+        p = runner.config.out_dir() / "t.tiff"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        render.tiff(p, a)
+        assert (render.read_tiff(p.read_bytes()) == a).all()
+    with pytest.raises(ValueError):
+        render.read_tiff(b"\x89PNG....")

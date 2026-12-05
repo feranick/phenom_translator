@@ -598,6 +598,12 @@ def _t_overlay(sess, target: str, elements: str = "", colors: dict = None, opaci
     return api.overlay(target, elements, colors or None, opacity or None, cells, relief)
 
 
+def _t_element_colors(sess, colors: dict = None, reset: str = "") -> dict:
+    """The colour each element gets in this account's overlays and 3D pages: the defaults with the person's own.
+    colors {element: "#rrggbb" or a name} when the person asks; reset "O,N" or "all"; neither: the table."""
+    return api.element_colors(colors or None, reset or None)
+
+
 def _t_panel_access(sess) -> dict:
     """Only when the person asks to open the operator panel in their own browser: a one-time link (5 minutes, one
     use) and the certificate's fingerprint. Give both to the person; never open the link yourself."""

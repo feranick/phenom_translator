@@ -110,6 +110,9 @@ def main(argv=None) -> int:
     ov.add_argument("--cells", choices=["blocks", "smooth"], default="")
     ov.add_argument("--relief", choices=["brightness", "topography"], default="",
                     help="the 3D page's heights (default: as the run had them)")
+    co = sub.add_parser("colors", help="the overlays' element colours: show, set EL=COLOUR ..., reset EL ... | all")
+    co.add_argument("action", nargs="?", choices=["show", "set", "reset"], default="show")
+    co.add_argument("args", nargs="*", help="set: O=red N=blue ('#rrggbb' or a name); reset: O N, or all")
     rn = sub.add_parser("run")
     rn.add_argument("file")
     rq = sub.add_parser("request")
@@ -195,6 +198,20 @@ def main(argv=None) -> int:
                 return 2
             cols[el.strip()] = v.strip()
         out = api.overlay(a.target, a.elements, cols, a.opacity, a.cells, a.relief)
+    elif a.cmd == "colors":
+        if a.action == "set":
+            pairs = [x.partition("=") for x in a.args]
+            if not pairs or any(not v for _, _, v in pairs):
+                print("phnt colors set EL=COLOUR ..., e.g. O=red N=blue W=#0072b2", file=sys.stderr)
+                return 2
+            out = api.element_colors({el: v for el, _, v in pairs})
+        elif a.action == "reset":
+            if not a.args:
+                print("phnt colors reset EL ... | all", file=sys.stderr)
+                return 2
+            out = api.element_colors(reset="all" if a.args == ["all"] else a.args)
+        else:
+            out = api.element_colors()
     elif a.cmd == "jobs":
         out = api.jobs()
     elif a.cmd == "stop":

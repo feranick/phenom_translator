@@ -709,6 +709,18 @@ def overlay(target: str, elements=None, colors=None, opacity=None, cells: str = 
         return {"ok": False, "error": str(e)}
 
 
+def element_colors(colors=None, reset=None) -> dict:
+    """The element colours of the overlays: phnt's defaults with the person's own (element_colors.json in their runs
+    folder). colors {element: colour} sets theirs; reset [elements] (or "all") puts the defaults back."""
+    from . import overlay as ov
+    if isinstance(reset, str):
+        reset = "all" if reset.strip().lower() == "all" else [e for e in reset.replace(" ", ",").split(",") if e]
+    try:
+        return ov.set_colors(colors or None, reset or None)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+
 def image_png(request: str, name: str) -> bytes:
     """A study's image as PNG bytes: the preview the runner wrote (at most 1024 px on its longer side)."""
     f = _folder(request)

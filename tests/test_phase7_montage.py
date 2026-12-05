@@ -105,7 +105,20 @@ def test_montage_eds_validation():
     assert api.validate({"m": MT})["m"]["ok"]
 
 
-def test_a_montages_grids_are_not_redrawn_yet():
+def test_a_montages_grids_drawn_again_and_its_counts(monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "PIL", None)          # the PC's phnt has no Pillow
     res, f = _done({"mt": MT})
-    o = api.overlay(f"{f.name}/mt")
-    assert not o["ok"] and "not drawn again yet" in o["error"]
+    m = res["studies"]["mt"]
+    assert (f / m["files"]["counts_png"]).exists() and (f / m["files"]["heights_npy"]).exists()
+    assert m["eds"]["counts_per_point"]["median"] > 0
+    assert len(store.read_json(f / m["files"]["maps_json"])["counts"]) == 64
+    el = m["overlay"]["elements"][0]
+    o = api.overlay(f"{f.name}/mt", el, {el: "red"}, 0.8)
+    assert o["ok"], o
+    assert o["as"] == "mt_r1" and o["overlay"]["elements"] == [el] and o["overlay"]["colors"][el] == [228, 26, 28]
+    for k in ("overlay", "overlay_dominant", "overlay_json", "html"):
+        assert (f / o["files"][k]).exists(), k
+    html = (f / o["files"]["html"]).read_text(encoding="utf-8")
+    assert "a grid on each tile" in html and json.loads(re.search(r"const C=(\{.*?\}), TEX=", html).group(1))["layers"]["names"] == [el]
+    assert "blocks" in api.overlay(f"{f.name}/mt", cells="smooth")["error"]
+    assert "no topography" in api.overlay(f"{f.name}/mt", relief="topography")["error"]

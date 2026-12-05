@@ -234,6 +234,14 @@ def overlay(target: str, elements: str = "", colors: dict | None = None, opacity
     return api.overlay(target, elements, colors or None, opacity or None, cells, relief)
 
 
+@server.tool()
+def element_colors(colors: dict | None = None, reset: str = "") -> dict:
+    """The colour each element gets in the overlays and 3D pages (the same in every picture): phnt's defaults with
+    the person's own. To change them when the person asks ("oxygen red, nitrogen blue"): colors {element: "#rrggbb"
+    or a name}; reset "O,N" (or "all") puts the defaults back. With neither: the table, to show or check."""
+    return api.element_colors(colors or None, reset or None)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--http", type=int, help="serve MCP over streamable HTTP on this port (default: stdio)")

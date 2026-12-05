@@ -1984,6 +1984,8 @@ class Run:
                     cell_um=fw * grid["aw"] / gx)
                 if ov_sum:
                     out["overlay"] = ov_sum
+                overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_counts"], idx,
+                                     f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files)
             except Exception as e:  # noqa: BLE001 - the maps stand without their picture
                 out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
         if relief_src != "none":
@@ -2041,6 +2043,9 @@ class Run:
         fitted = self._fit_points(grid["cube"], total, names, corr, r_sum["_bg"])
         n_pts = len(order) * gx * gy
         values = {el: np.zeros(n_pts) for el in names}
+        counts = np.zeros(n_pts)
+        for (n, i, j), c in grid["cube"].items():
+            counts[n * gx * gy + j * gx + i] = float(c.sum())
         for el, got in fitted.items():
             for (n, i, j), v in got.items():
                 values[el][n * gx * gy + j * gx + i] = v
@@ -2050,7 +2055,8 @@ class Run:
             "study": name, "elements": names, "tiles": [nx, ny], "tile_order": [list(k) for k in order],
             "grid": [gx, gy], "spots_x": grid["xs"], "spots_y": grid["ys"],
             "area": [round(grid["aw"], 4), round(grid["ah"], 4)],
-            "maps": {el: [round(float(v), 1) for v in values[el]] for el in names}})
+            "maps": {el: [round(float(v), 1) for v in values[el]] for el in names},
+            "counts": [int(v) for v in counts]})
         o = self._spectrum_out(f"{name}_sum", total, kv, e,
                                f"{name}: sum of {nx} x {ny} tiles x {gx} x {gy} points, {kv:g} kV")
         o.pop("_result")
@@ -2063,9 +2069,12 @@ class Run:
                                    for el in names},
                "files": {"maps_npy": f"{name}_maps.npy", "maps_json": f"{name}_maps.json",
                          "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"]},
-               "_values": values}
+               "_values": values, "_counts": counts}
+        from . import overlay
+        out["counts_per_point"], cwarn = overlay.low_counts(counts)
+        out["_warnings"] = [cwarn] if cwarn else []
         if grid["ah"] < grid["want_ah"] - 1e-6:
-            out["_warnings"] = [
+            out["_warnings"] += [
                 f"each tile's grid covers {grid['ah'] / grid['want_ah']:.0%} of the tile's share in height (the spots "
                 "stay inside the live view's frame): a band between tile rows has no points; tiles of the live "
                 "view's shape (acquire.size_px [1920, 1200]) would cover it all"]
@@ -2147,6 +2156,8 @@ class Run:
                                           "seen, relief along it is smoothed")
         else:
             z = relief.from_brightness(m8, n=relief.SHADE_GRID)
+        np.save(self.folder / f"{name}_heights.npy", z)                  # for phnt overlay (2026.12.05.5)
+        files["heights_npy"] = f"{name}_heights.npy"
         render.png(self.folder / f"{name}_height.png", render.scale_bar(relief.height_image(z), extent_um[0] / z.shape[1]))
         pv = relief.shaded(m8, z, extent_um)
         render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
@@ -2743,7 +2754,10 @@ class Run:
                 self.log(f"overlay: {type(ex).__name__}: {ex}")
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
                      sum_msa=o["files"]["msa"], sum_png=o["files"]["png"])
+        from . import overlay as _ov
+        cinfo, cwarn = _ov.low_counts(counts_map)
         out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny], "beam": first_beam,
+               "counts_per_point": cinfo, **({"warnings": [cwarn]} if cwarn else {}),
                "area": [round(aw, 4), round(ah, 4)], "elements": names, "sum": {k: v for k, v in o.items()
                                                                                 if k != "files"},
                "range_per_point": {el: [round(float(maps[el].min()), 1), round(float(maps[el].max()), 1)]

@@ -597,6 +597,14 @@ blocks). Not chosen: grids over the overlaps too (points twice, 30 % more time f
 (3 x 2 tiles of 10 x 10: each Cu cell on a bar, each Fe or Ni cell on its particle). O5 at the XL next. Later: `phnt
 overlay` for a montage's grids; a measured time per point in the PC's estimate from the first grids since .1.
 
+**O5 at the XL and 2026.12.05.5 (Nicola: "go ahead with all of them"):** O5 passes (W on the crystals across the four
+tiles, the grids meeting at the seams, 1.02 s a point). From its findings: each element its own colour in every
+picture, the person's own on top (Nicola: kept in a file the LLM can set through phnt: `element_colors.json` in the
+runs folder, the `element_colors` tool, `phnt colors`); each point's total counts kept and a warning when many came back
+nearly empty (blocked on the way to the detector), a montage's `_counts.png`; `phnt overlay` for a montage's grids,
+with phnt's own TIFF reader (the planned fallback, needed for the montage's mosaic). Open: the stitch measured none of
+O5's overlaps on the streaky tape (stage positions used): to look at with the stitching, not the grids.
+
 **Planned, when needed: a TIFF reader of phnt's own** (Nicola, 2026-12-05). phnt installs no Pillow (numpy only); the
 redraw starts from the grid's 1024 px PNG, the size its pictures and 3D page are drawn at anyway. If the redraw's
 quality ever falls short, or a feature has to read full-size images from disk after a run (e.g. TIFFs taken in the
