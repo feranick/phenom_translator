@@ -381,6 +381,10 @@ best fit to the bright crystals within 1-2.5 µm of where it is drawn). Since .2
 element's colour; Mix colours and Smooth cells are buttons. Checked in a browser with this run's data. To see again
 on a new eds_grid with .23 (or the re-render tool, step 4). Seen in the maps: a band of points with almost no counts
 for any element beside the tallest crystals, likely the crystals shading the EDS detector.
+Seen again with .23 (run_20261204_235524_5cd32a, the same field, 5.9 min; C, W, O again, a trace of Fe not coloured):
+**pass.** The page built on the PC opens with each cell in its legend colour (C in the tape gaps, W on the crystals,
+O on some crystals' faces), Mix colours and Smooth cells work, no page errors; the maps nearly the same as the run
+before, cell by cell.
 
 **O3 Topography at one field** (2026.12.04.22). An `eds_grid` with `"eds_grid": {"relief": "topography"}`. Pass: two
 images more (`_eastwest.png`, `_northsouth.png`), the page's heights from the slopes; on this XL NorthSouth likely left
