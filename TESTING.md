@@ -437,6 +437,17 @@ then `phnt colors` on the PC shows O #e41a1c as the person's own. (b) `overlay` 
 the same. (c) A new montage or grid on the crystal piles: `counts_per_point` and, on a montage, `_counts.png`: the
 points that showed nothing pale or grey there too; a warning if more than 5 % of the points are under a quarter of the
 median. Then "oxygen back to its default" (`reset`).
+Result 2026-12-05 at the XL with .5: (a) **pass**: "oxygen red" from the chat, O #e41a1c as the person's own in
+C:\Users\ferralis\phnt_runs\element_colors.json. (b) **pass**: 1_mt_r1 of the O5 montage, W blue, C yellow, O red,
+its mosaic read with phnt's own TIFF reader (no Pillow). (c) run_20261205_135023_463646 (2 x 2, 8 x 8, a field near
+13.83, 0.87 mm): 4.9 min against 4.6 estimated (1.02 s a point learned: pass); `_counts.png` and the warning written
+("79 of 256 points (31%)"), but **the warning claims too much**: the picture shows the crystals bright, the carbon tape
+dim because carbon gives far fewer X-rays than tungsten, and only some tape cells by the crystal piles nearly grey
+(blocked); against the median of all points the plain tape counts as blocked. Also: Ca (0-203 counts a point, ~1 % of
+W's) won cells on the crystal edges of the dominant picture, each element being scaled to its own range.
+Both answered in .6 (each point against the points with the same main element; elements under 3 % of the strongest
+left out unless asked for). (d) Oxygen back to its default (`reset`): **pass**. To see again with .6: the same
+montage, the warning (if any) counting only the tape cells by the crystal piles; no Ca in the automatic pictures.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

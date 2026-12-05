@@ -215,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.6 | 7 | O6 at the XL: blocked points judged against points of the same main element; trace elements (under 3 %) out of the automatic pictures |
 | 2026.12.05.5 | 7 | Each element its own colour, the person's own (`phnt colors`, MCP `element_colors`); counts per point and blocked points; `phnt overlay` for montage grids; phnt's own TIFF reader |
 | 2026.12.05.4 | 7 | EDS grids on a montage (`montage.eds_grid`): maps placed where the tiles were stitched, on the mosaic and its 3D page |
 | 2026.12.05.3 | 7 | O4 at the XL: a redrawn element keeps the run's colour unless given one |

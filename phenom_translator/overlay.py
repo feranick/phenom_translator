@@ -47,7 +47,7 @@ COLORS_FILE = "element_colors.json"
 OPACITY = 0.6
 MAX_ELEMENTS = 4
 DOMINANT_MIN = 0.15      # a cell whose strongest element is under this share of its range: left grey
-MIN_SHARE = 0.01         # an element chosen by itself only if its summed counts reach this share of the strongest's
+MIN_SHARE = 0.03         # an element chosen by itself only if its summed counts reach this share of the strongest's
 
 
 def choose(maps: dict, n: int = MAX_ELEMENTS, given=None) -> list:
@@ -56,7 +56,9 @@ def choose(maps: dict, n: int = MAX_ELEMENTS, given=None) -> list:
     summed counts: carbon, oxygen and silicon of the tape everywhere won over the particles' iron and nickel. Only
     elements whose summed counts
     reach MIN_SHARE of the strongest's: at the XL (O1, stub j, 2026-12-04) Pb and Cr at 0.2 % of the W crystals'
-    counts, scattered by the fit on the W points, came first by their change and muddied the W."""
+    counts, scattered by the fit on the W points, came first by their change and muddied the W; (O6, 2026-12-05) Ca
+    at ~1 %, each map scaled to its own range, won the dominant picture's cells on the crystals' edges. 3 % since
+    2026.12.05.6; a weaker element is drawn when asked for by name (phnt overlay --elements)."""
     if given:
         return [el for el in given if el in maps][:len(PALETTE)]
     tot = {el: float(np.nansum(np.clip(np.asarray(m, float), 0, None))) for el, m in maps.items()}
@@ -603,8 +605,8 @@ def write_counts(folder, prefix: str, title: str, mosaic, counts, idx, grid_text
     info["grid_text"] = grid_text
     img = render.scale_bar(img, extent_um[0] / img.shape[1])
     render.png(folder / f"{prefix}_counts.png",
-               legend(img, info, title, note="total counts at each point: pale or grey where the EDS detector saw "
-                                             "little (shaded by taller features), whatever the element"))
+               legend(img, info, title, note="total counts at each point: fewer on light elements (carbon gives few "
+                                             "X-rays), grey where they were blocked on the way to the detector"))
     if files is not None:
         files["counts_png"] = f"{prefix}_counts.png"
 
@@ -613,23 +615,45 @@ LOW_COUNTS = 0.25        # a point under this share of the median total counts: 
 LOW_COUNTS_SHARE = 0.05  # warned when more of the points than this are low
 
 
-def low_counts(counts) -> tuple[dict, str | None]:
-    """Each point's total counts: how many came back nearly empty (under LOW_COUNTS of the median), and a warning
-    when that is more than LOW_COUNTS_SHARE of them. At the XL (O5, 2026-12-05) the tape between the crystal piles
-    showed little of any element: the spot's X-rays cut off on their way to the EDS detector by taller features (it
-    looks at the sample from one side, ~28° up), not an absence of the elements."""
+def low_counts(counts, values=None) -> tuple[dict, str | None]:
+    """Each point's total counts against those of the points with the same main element (the largest net counts:
+    values {element: per point}), so that a light element's fewer X-rays are not taken for a block: under LOW_COUNTS
+    of its group's median, or of the lowest group's median whatever its own, a point came back nearly empty; a
+    warning when more than LOW_COUNTS_SHARE of them did. At the XL (O5, 2026-12-05) the tape between the crystal piles
+    showed little of any element: the X-rays cut off on their way to the EDS detector by taller features (it looks at
+    the sample from one side), not an absence of the elements. Against the median of all points (2026.12.05.5) the
+    carbon tape, a tenth of the tungsten crystals' counts, was itself called blocked (O6: 31 % of the points)."""
     c = np.asarray(counts, float).ravel()
     if not c.size:
         return {}, None
-    med = float(np.median(c))
-    low = int(np.sum(c < LOW_COUNTS * med)) if med > 0 else 0
-    info = {"median": round(med), "min": round(float(c.min())), "max": round(float(c.max())), "low_points": low,
-            "low_share": round(low / c.size, 3)}
+    groups = {}
+    if values:
+        names = list(values)
+        v = np.stack([np.asarray(values[el], float).ravel() for el in names])
+        main = np.asarray(names, dtype=object)[v.argmax(axis=0)]
+        for el in names:
+            sel = main == el
+            if sel.sum() >= 5:
+                groups[el] = (sel, float(np.median(c[sel])))
+    if not groups:
+        groups = {"all": (np.ones(c.size, bool), float(np.median(c)))}
+    floor = min(m for _, m in groups.values())
+    low = c < LOW_COUNTS * floor
+    for sel, med in groups.values():
+        low |= sel & (c < LOW_COUNTS * med)
+    n = int(low.sum())
+    info = {"median": round(float(np.median(c))), "min": round(float(c.min())), "max": round(float(c.max())),
+            "low_points": n, "low_share": round(n / c.size, 3)}
+    if values and "all" not in groups:
+        info["median_by_main_element"] = {el: round(m) for el, (_, m) in groups.items()}
     warn = None
-    if low > LOW_COUNTS_SHARE * c.size:
-        warn = (f"{low} of {c.size} points ({low / c.size:.0%}) gave under a quarter of the median counts: there the "
-                "X-rays were blocked on their way to the EDS detector (most likely taller features between the spot and "
-                "the detector, which looks from one side), so their maps show little of any element")
+    if n > LOW_COUNTS_SHARE * c.size:
+        by = info.get("median_by_main_element")
+        warn = (f"{n} of {c.size} points ({n / c.size:.0%}) gave under a quarter of the counts typical for their main "
+                "element" + (" (median " + ", ".join(f"{m} with {el}" for el, m in by.items()) + ")" if by else "")
+                + ": there the X-rays were most likely blocked on their way to the EDS detector (taller features "
+                "between the spot and the detector, which looks from one side), so their maps show little of any "
+                "element")
     return info, warn
 
 

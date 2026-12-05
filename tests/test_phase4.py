@@ -770,6 +770,16 @@ def test_an_eds_grid_says_when_many_points_came_back_nearly_empty():
     c[:, 4:7] = 300.0                                       # a band shaded from the detector (O5 at the XL)
     info, warn = overlay.low_counts(c)
     assert info["low_points"] == 30 and "blocked on their way to the EDS detector" in warn
+    # O6 at the XL (2026-12-05): carbon tape at a tenth of the tungsten crystals' counts is not blocked; only the tape
+    # points well under the tape's own counts are
+    c = np.where(np.arange(100) < 60, 2000.0, 20000.0)
+    vals = {"C": np.where(np.arange(100) < 60, 1500.0, 50.0), "W": np.where(np.arange(100) < 60, 0.0, 15000.0)}
+    info, warn = overlay.low_counts(c, vals)
+    assert info["low_points"] == 0 and warn is None and info["median_by_main_element"] == {"C": 2000, "W": 20000}
+    assert overlay.low_counts(c)[0]["low_points"] == 0           # half and half: the median of all is not a tenth
+    c[:10] = 100.0                                              # tape points by a crystal pile: blocked
+    info, warn = overlay.low_counts(c, vals)
+    assert info["low_points"] == 10 and "typical for their main element (median 2000 with C, 20000 with W)" in warn
     res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}})
     assert res["studies"]["gr"]["counts_per_point"]["median"] > 0
 

@@ -2071,7 +2071,7 @@ class Run:
                          "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"]},
                "_values": values, "_counts": counts}
         from . import overlay
-        out["counts_per_point"], cwarn = overlay.low_counts(counts)
+        out["counts_per_point"], cwarn = overlay.low_counts(counts, values)
         out["_warnings"] = [cwarn] if cwarn else []
         if grid["ah"] < grid["want_ah"] - 1e-6:
             out["_warnings"] += [
@@ -2755,7 +2755,7 @@ class Run:
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
                      sum_msa=o["files"]["msa"], sum_png=o["files"]["png"])
         from . import overlay as _ov
-        cinfo, cwarn = _ov.low_counts(counts_map)
+        cinfo, cwarn = _ov.low_counts(counts_map, maps)
         out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny], "beam": first_beam,
                "counts_per_point": cinfo, **({"warnings": [cwarn]} if cwarn else {}),
                "area": [round(aw, 4), round(ah, 4)], "elements": names, "sum": {k: v for k, v in o.items()
