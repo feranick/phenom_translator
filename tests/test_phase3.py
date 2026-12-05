@@ -50,7 +50,8 @@ def test_a_montage_is_stitched_by_its_overlaps_and_the_stage_comes_home():
         assert math.dist(want, got) < 1.0, (t["tile"], want, got)
     w, h = m["mosaic_px"]
     assert render.read_png_size((f / "mt.png").read_bytes()) == (w, h)
-    assert abs(w - (512 + 2 * 512 * 0.85)) < 10 and abs(h - (512 + 512 * 0.85)) < 10
+    # within the fake stage's error (±2 µm an axis, ~5 px, over two steps; a correcting move draws again)
+    assert abs(w - (512 + 2 * 512 * 0.85)) < 16 and abs(h - (512 + 512 * 0.85)) < 16
     assert math.dist((fake.state()["stage"]["x_m"], fake.state()["stage"]["y_m"]), (home["x_m"], home["y_m"])) < 3e-6
 
 

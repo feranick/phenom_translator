@@ -122,3 +122,32 @@ def test_a_montages_grids_drawn_again_and_its_counts(monkeypatch):
     assert "a grid on each tile" in html and json.loads(re.search(r"const C=(\{.*?\}), TEX=", html).group(1))["layers"]["names"] == [el]
     assert "blocks" in api.overlay(f"{f.name}/mt", cells="smooth")["error"]
     assert "no topography" in api.overlay(f"{f.name}/mt", relief="topography")["error"]
+
+
+def test_a_tile_far_from_its_place_gets_one_correcting_move():
+    # O5 at the XL (2026-12-05): tiles 5-7 µm off their places left 2.5 µm of a 9.4 µm overlap to match
+    fake.set_state(stage_error_m=5e-6)
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    tried = [p for p in m["points"] if "first_error_um" in p]
+    assert tried, [p["error_um"] for p in m["points"]]
+    for p in tried:
+        assert p["first_error_um"] > runner.Run.MONTAGE_CORRECT_UM
+        assert p["corrected"] == (p["error_um"] < p["first_error_um"])
+        first = [p["first_at_um"][0] - p["target_um"][0], p["first_at_um"][1] - p["target_um"][1]]
+        assert np.hypot(*first) == pytest.approx(p["first_error_um"], abs=0.02)     # the target stays the tile's place
+    fake.set_state(stage_error_m=1e-6)
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15}}})
+    assert not any("first_error_um" in p for p in res["studies"]["mt"]["points"])     # within 2 µm: one move
+
+
+def test_a_small_overlap_is_warned():
+    v = api.validate({"a": {"kind": "montage", "acquire": {"hfw_um": 100, "size_px": [1920, 1200]},
+                            "montage": {"tiles": [2, 2]}},
+                      "b": {"kind": "montage", "acquire": {"hfw_um": 100, "size_px": [1920, 1200]},
+                            "montage": {"tiles": [2, 1]}},
+                      "c": {"kind": "montage", "acquire": {"hfw_um": 300}, "montage": {"tiles": [2, 2]}}})
+    assert any("9.4 µm" in w and "overlap 0.24" in w for w in v["a"]["warnings"])
+    assert not any("overlap of" in w for w in v["b"]["warnings"])          # one row: only the 15 µm across
+    assert not any("overlap of" in w for w in v["c"]["warnings"])

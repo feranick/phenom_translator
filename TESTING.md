@@ -448,6 +448,18 @@ W's) won cells on the crystal edges of the dominant picture, each element being 
 Both answered in .6 (each point against the points with the same main element; elements under 3 % of the strongest
 left out unless asked for). (d) Oxygen back to its default (`reset`): **pass**. To see again with .6: the same
 montage, the warning (if any) counting only the tape cells by the crystal piles; no Ca in the automatic pictures.
+Result 2026-12-05 with .6 (run_20261205_142348_f7fddf; the stage had moved ~130 µm from the 13:50 field, a more crowded
+one, 30-54 % of each tile crystals): **pass.** No Ca (C, O, W only); the warning now by main element ("55 of 256
+(21%) ... median 8433 with C, 5130 with W"): the tape is no longer judged against the crystals. The W points' median
+is below the tape's: crystal faces turned away from the detector count too, as the counts picture shows (dark cells
+on crystals as well as on the tape beside the piles, and the empty cells of the dominant picture there). 21 % is what
+this crowded field gives; estimate 4.6 min against 5.0; all four overlaps stitched this time (residual 1.5 px).
+
+**O7 Correcting moves in a montage** (2026.12.05.7). A 3 x 3 montage at 100 µm, no EDS, 1920 x 1200 tiles, overlap
+0.15 (validation warns: 9.4 µm between rows, overlap 0.24 gives 15). Pass: the tiles that land more than 2 µm off get
+a second move (`first_error_um`, `corrected`): does it bring them closer (error_um under first_error_um, ideally under
+2 µm)? If the second move lands as far off as the first, the stage's error is not systematic and the correction only
+costs time: take it out again and keep the warning.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

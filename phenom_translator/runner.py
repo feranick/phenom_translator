@@ -1326,9 +1326,32 @@ class Run:
                 self.a.exclusive_get(f"phnt: {self.id}")
                 self._exclusive = True
 
-    def goto(self, x_um: float, y_um: float) -> dict:
+    MONTAGE_CORRECT_UM = 2.0
+
+    def goto(self, x_um: float, y_um: float, correct_um: float | None = None) -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
-        read back. Returns {target_um, at_um, error_um}."""
+        read back. Returns {target_um, at_um, error_um}. correct_um: when the read-back is further than that from the
+        target, one more move aimed past it by the error (target + (target - at)): at_um is then where the
+        stage is, closer or not (first_at_um, first_error_um; corrected: whether it came closer): a montage's tiles
+        (O5 at the XL, 2026-12-05: tiles 5-7 µm off left 2.5 µm of a 9.4 µm overlap to match)."""
+        first = self._goto(x_um, y_um)
+        if correct_um is None or first["error_um"] <= correct_um:
+            return first
+        ax, ay = first["at_um"]
+        try:
+            again = self._goto(2 * x_um - ax, 2 * y_um - ay)
+        except Stop:
+            raise
+        except RuntimeError as e:                     # past the limits or the stroke by the few µm aimed beyond
+            self.check()
+            return dict(first, corrected=f"not: {e}")
+        again["target_um"] = [x_um, y_um]
+        again["error_um"] = round(math.hypot(again["at_um"][0] - x_um, again["at_um"][1] - y_um), 2)
+        # where the stage is now, closer or not (keeping the first reading would misplace the tile by the gap)
+        return dict(again, first_at_um=first["at_um"], first_error_um=first["error_um"],
+                    corrected=again["error_um"] < first["error_um"])
+
+    def _goto(self, x_um: float, y_um: float) -> dict:
         if self.home is None:
             raise RuntimeError("no start position yet (the sample is under the NavCam): moves are made under the SEM")
         lim = self.prof["limits"]["max_move_mm"] * 1000.0
@@ -1842,7 +1865,7 @@ class Run:
         for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
             x, y = montage_offset(i, j, nx, ny, sx, sy)
             t = [time.time()]
-            pos = self.goto(x, y)
+            pos = self.goto(x, y, correct_um=self.MONTAGE_CORRECT_UM)
             t.append(time.time())
             focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
             t.append(time.time())
