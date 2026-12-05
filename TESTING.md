@@ -357,6 +357,11 @@ line given to `phnt-pure`: the pairing answered "Phenom Pure (simulator)", admin
 one chat, each with its own name and backend (`ppisim`, simulator Off, holder 868; `phenom`, the XL in NavCam, holder
 100): **pass**. The .13 release had no macOS client binary (the installer's download: 404).
 
+**O1 Element overlay** (2026.12.04.20, phase 7 step 1). On stub j: an `eds_grid` (e.g. 32 x 32, 0.5 s live, a
+100 µm field, ~12 min). Pass: `<name>_overlay.png` shows the crystals' elements in Okabe-Ito colours over the image,
+cells as blocks, each colour where that element's map is high; `_overlay_dominant.png` and one picture per element; the
+legend's ranges match `range_per_point`; the scale bar right. Then `setup.detector "Sed"`: the same over the SED image.
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

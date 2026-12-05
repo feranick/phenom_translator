@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.20 | 7 | Element maps in colour over the grid's image (blend, dominant, per element) |
 | 2026.12.04.19 | 7 (plan) | Plan for element overlays in 2D and 3D |
 | 2026.12.04.18 | 5 | A warning when there is nothing to focus on (flat or featureless surface); a saturated focus check gets the automatic contrast |
 | 2026.12.04.17 | 5 | M10a passes; the arrival never stays at the false autofocus end; dwell_us works; field restore clamped; a series flags white images |

@@ -555,3 +555,38 @@ def test_a_cluster_is_aimed_at_its_material_not_its_centroid():
     r = A.particles(big, 0.1, min_diameter_um=1.0)
     q = r["particles"][0]
     assert big[int(q["spot_y_px"]), int(q["spot_x_px"])] > 100
+
+
+def test_an_eds_grid_draws_its_element_maps_in_colour_over_its_image():
+    # phase 7, step 1 (Nicola, 2026-12-04): Okabe-Ito colours, cells as blocks, a dominant-element picture too
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [12, 12]}}})
+    g = res["studies"]["gr"]
+    ov = g["overlay"]
+    assert ov["elements"] and len(ov["elements"]) <= 4 and ov["cells"] == "blocks"
+    assert "Cu" in ov["elements"], ov                       # the fake's copper grid
+    for k in ("overlay", "overlay_dominant", "overlay_json"):
+        assert (f / g["files"][k]).exists()
+    assert all((f / x).exists() for x in g["files"]["overlay_elements"])
+    js = store.read_json(f / g["files"]["overlay_json"])
+    assert js["palette"] == "Okabe-Ito" and js["colors"][ov["elements"][0]] == [0, 114, 178]
+
+
+def test_the_overlay_colours_only_the_cells_where_the_element_is():
+    from phenom_translator import overlay
+    base = np.full((200, 200), 128, np.uint8)
+    xs = [-0.25, 0.25]
+    ys = [-0.25, 0.25]
+    fe = np.array([[100.0, 0.0], [0.0, 0.0]])          # Fe at the top-left spot only
+    ni = np.array([[0.0, 0.0], [0.0, 80.0]])           # Ni at the bottom-right
+    img, info = overlay.compose(base, {"Fe": fe, "Ni": ni}, xs, ys, 1.0, 1.0)
+    assert info["elements"] == ["Fe", "Ni"]
+    tl, br, tr = img[50, 50].astype(int), img[150, 150].astype(int), img[50, 150].astype(int)
+    assert tl[2] > tl[0] + 40                           # blue over the grey where Fe is
+    assert br[0] > br[2] + 40                           # orange where Ni is
+    assert abs(tr[0] - 128) <= 1 and abs(tr[2] - 128) <= 1     # grey where neither is
+    dom, _ = overlay.compose(base, {"Fe": fe, "Ni": ni}, xs, ys, 1.0, 1.0, mode="dominant")
+    assert dom[50, 50, 2] > dom[50, 50, 0] and dom[150, 150, 0] > dom[150, 150, 2]
+    sm, info_s = overlay.compose(base, {"Fe": fe}, xs, ys, 1.0, 1.0, smooth=True)
+    assert info_s["cells"].startswith("smoothed") and sm[100, 100, 2] != sm[100, 100, 0]   # blended between spots
+    leg = overlay.legend(img, info, "gr", 3.0)
+    assert leg.shape[0] > img.shape[0] and leg.shape[1] == img.shape[1]

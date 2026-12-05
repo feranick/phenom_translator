@@ -558,10 +558,17 @@ O4 the re-render tool, O5 a 2x2 montage with grids.
 1. The 2D overlay on `eds_grid` (O1). 2. The 3D page with element layers, brightness heights (O2). 3. Topography at one
 field (O3). 4. `phnt overlay` and the MCP tool (O4). 5. Montage grids (O5).
 
-### To decide with Nicola
+### Decided with Nicola (2026-12-04)
 
-The first sample and elements (stub j?); the palette (Okabe-Ito by default); blocks or smoothed by default; whether
-the SED (more topographic) should be offered as the overlay's base.
+Stub j first; Okabe-Ito; cells as blocks by default; the SED offered as the base (an `eds_grid` with `setup.detector
+"Sed"` already takes its image with it).
+
+**Step 1 written in 2026.12.04.20:** every `eds_grid` writes `<name>_overlay.png` (the elements blended),
+`<name>_overlay_dominant.png`, one `<name>_overlay_<El>.png` each and `<name>_overlay.json`, with no `overlay` block
+yet (study_format stays as it is: the choices come with the re-render command, step 4). The elements chosen by how
+much their maps change across the field ((p98 - median) / p98), not by their summed counts: on the fake XL the summed
+counts picked the tape's C, O and Si over the particles' Fe and Ni. The colours mixed by weight, the opacity from the
+strongest (layered, the last element hid the first).
 
 ## Architecture
 

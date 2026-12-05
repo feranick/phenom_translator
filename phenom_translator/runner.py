@@ -2636,10 +2636,15 @@ class Run:
             "study": name, "elements": names, "grid": [nx, ny], "spots_x": xs, "spots_y": ys,
             "maps": {el: [[round(float(v), 1) for v in row] for row in maps[el]] for el in names},
             "counts": [[int(v) for v in row] for row in counts_map]})
+        ov = None
         if res.get("array") is not None:
             pts = [[x, y] for y in ys for x in xs]
             render.png(self.folder / f"{name}_grid.png", self._mark(res["array"], pts, acq["size_px"], tag_fmt=""))
             files["grid"] = f"{name}_grid.png"
+            try:
+                ov = self._overlays(name, res["array"], maps, xs, ys, aw, ah, set_, files)
+            except Exception as ex:  # noqa: BLE001 - the maps stand without their picture
+                self.log(f"overlay: {type(ex).__name__}: {ex}")
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
                      sum_msa=o["files"]["msa"], sum_png=o["files"]["png"])
         out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny], "beam": first_beam,
@@ -2647,9 +2652,40 @@ class Run:
                                                                                 if k != "files"},
                "range_per_point": {el: [round(float(maps[el].min()), 1), round(float(maps[el].max()), 1)]
                                    for el in names}, "files": files}
+        if ov:
+            out["overlay"] = ov
         if focus:
             out["focus"] = focus
         return out
+
+    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files) -> dict | None:
+        """The element maps in colour over the grid's own image (phase 7, step 1, 2026-12-04): <name>_overlay.png
+        (the strongest elements blended), <name>_overlay_dominant.png (each cell its strongest element's colour), one
+        <name>_overlay_<El>.png each, <name>_overlay.json; cells as blocks, Okabe-Ito colours (Nicola's choices)."""
+        from . import overlay, render
+        if not maps or not any(np.nansum(m) > 0 for m in maps.values()):
+            return None
+        hfw = set_.get("hfw_um")
+        cell_um = hfw * aw / len(xs) if hfw else None
+
+        def one(tag, elements=None, mode="blend"):
+            img, info = overlay.compose(arr, maps, xs, ys, aw, ah, elements=elements, mode=mode)
+            if hfw:
+                img = render.scale_bar(img, hfw / img.shape[1])
+            render.png(self.folder / f"{name}_{tag}.png", overlay.legend(img, info, f"{name}", cell_um))
+            return info
+
+        info = one("overlay")
+        files["overlay"] = f"{name}_overlay.png"
+        one("overlay_dominant", info["elements"], "dominant")
+        files["overlay_dominant"] = f"{name}_overlay_dominant.png"
+        for el in info["elements"]:
+            one(f"overlay_{el}", [el])
+        files["overlay_elements"] = [f"{name}_overlay_{el}.png" for el in info["elements"]]
+        store.write_json(self.folder / f"{name}_overlay.json", {"study": name, **info, "cell_um": cell_um,
+                                                                "palette": "Okabe-Ito"})
+        files["overlay_json"] = f"{name}_overlay.json"
+        return {k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")}
 
     def run_eds_energy(self, name: str, s: dict) -> dict:
         """The energy axis from a sample of known elements: a spectrum over the field (or at eds.spots[0]), the
