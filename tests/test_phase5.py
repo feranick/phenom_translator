@@ -632,3 +632,15 @@ def test_a_field_too_wide_for_the_stubs_wd_is_put_back_as_wide_as_allowed():
     assert "hfw_m" not in (res.get("restore_errors") or {}), res.get("restore_errors")
     st = fake.state()
     assert abs(st["wd_m"] - 0.004) < 1e-6 and st["hfw_m"] < 0.000877216182013485
+
+
+def test_an_arrival_with_no_focus_anywhere_warns_that_the_autofocus_may_fail(monkeypatch):
+    def flat(self, wd):
+        return {"from": "search", "warning": "no clear focus between 2.0 and 20.0 mm (peak over the trend 1.04)"}
+    monkeypatch.setattr(runner.Run, "focus_search", flat)
+    sid = _approved()
+    r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    assert "almost no detail to focus on" in res["arrivals"]["B1"]["featureless"]
+    assert any(w.startswith("stub B1: almost no detail") for w in res["warnings"])

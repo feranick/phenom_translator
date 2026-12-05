@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.18 | 5 | A warning when there is nothing to focus on (flat or featureless surface); a saturated focus check gets the automatic contrast |
 | 2026.12.04.17 | 5 | M10a passes; the arrival never stays at the false autofocus end; dwell_us works; field restore clamped; a series flags white images |
 | 2026.12.04.16 | 6 | U2, U3, U6 pass on the Pure; the admin page shows an admin's own row; Edit starts allowed |
 | 2026.12.04.15 | 6 | M12 passes across two PCs (the Pure on PyPhenom's simulator, next to the XL) |

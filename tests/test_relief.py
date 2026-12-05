@@ -451,8 +451,14 @@ def test_a_far_autofocus_that_ends_blurred_is_not_kept(monkeypatch):
     monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All", tag="": next(scores2, None) or real(self, det, tag))
     fake.set_state(wd_m=7.5e-3, autofocus_false_end_m=None, sample_wd_m=7.6e-3)
     res2, _ = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
-    assert "still blurred or noisy" in res2["studies"]["fo"]["warning"]
+    # both checks without detail (bare carbon): since .18 said as such, with what to do (Nicola, 2026-12-04)
+    assert "still without detail" in res2["studies"]["fo"]["warning"] and res2["studies"]["fo"]["featureless"]
     assert all(v.get("how") != "focus auto" for v in store.read(runner.Run.MEMORY).values())
+    # some detail before, blurred after: still "blurred or noisy"
+    scores3 = iter([{"sharpness": 0.3, "snr": 9.0, "contrast": 0.2}, {"sharpness": 0.28, "snr": 9.0, "contrast": 0.2}])
+    monkeypatch.setattr(runner.Run, "_focus_check", lambda self, det="All", tag="": next(scores3, None) or real(self, det, tag))
+    res3, _ = _done({"fo": {"kind": "focus", "acquire": {"hfw_um": 20}, "focus": {"mode": "auto"}}})
+    assert "still blurred or noisy" in res3["studies"]["fo"]["warning"]
 
 
 def test_the_phenoms_false_end_is_undone_and_the_check_images_kept(monkeypatch):

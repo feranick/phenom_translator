@@ -911,6 +911,11 @@ class Run:
             # skipped, and the Phenom's autofocus from there stopped at 3.3 mm three times; the stub is at ~6.5 mm)
             out["wd"] = self.focus_search(self.a.wd()["wd_m"])
             self.changed.add("wd_m")
+            if out["wd"].get("warning"):
+                # no clear focus anywhere from 2 to 20 mm: nothing to focus on at the widest field (the user's
+                # request, 2026-12-04: say that the autofocus may not work on a flat or featureless surface)
+                out["featureless"] = self.featureless_hint()
+                self.results.setdefault("warnings", []).append(f"stub {code}: {out['featureless']}")
             ov = (sv["stubs"][code].get("plan") or {}).get("overview_hfw_um")
             out.update(self._arrival_focus(ov, det))
         try:
@@ -1453,7 +1458,9 @@ class Run:
             wd0 = self.a.wd()["wd_m"]
             before = self._focus_check(det, "before")
             check_cb = None
-            if before is not None and before.get("contrast", 1.0) < self.FLAT_CONTRAST:
+            # a check image mostly white or black (the contrast set for something else) is judged after the
+            # automatic contrast too (2026-12-04, the holder's trench: 89 % white, "still blurred" for a sharp focus)
+            if before is not None and (before.get("contrast", 1.0) < self.FLAT_CONTRAST or before.get("clipped")):
                 # M11 at the XL (2026-12-04): on carbon, with the contrast set for bright crystals, the check images
                 # were black (sharpness 0 before and after): the autofocus could not be judged, nor fall back
                 try:
@@ -1488,10 +1495,15 @@ class Run:
                 blurred = (after.get("sharpness", 0) < self.ARRIVAL_MIN[1]
                            or after.get("snr", 0) < self.ARRIVAL_MIN[0])
                 far = abs(got - wd0) * 1e3 > self.FOCUS_JUMP_MM
-                flat = before.get("contrast", 1.0) < self.FLAT_CONTRAST
+                flat = before.get("contrast", 1.0) < self.FLAT_CONTRAST or bool(before.get("clipped"))
+                no_detail = (before.get("sharpness", 0) < self.NO_DETAIL and after.get("sharpness", 0) < self.NO_DETAIL
+                             and not flat and not after.get("clipped"))
+                if no_detail:
+                    out["featureless"] = True
                 if flat and not at_false_end:
-                    out["warning"] = ("the autofocus could not be checked: the check images were flat (no signal) even "
-                                      "after the automatic contrast; the focus is the Phenom's, unjudged")
+                    out["warning"] = ("the autofocus could not be checked: the check images were flat (no signal) or "
+                                      "mostly white or black even after the automatic contrast; the focus is the "
+                                      "Phenom's, unjudged")
                 elif at_false_end or after.get("sharpness", 0) < self.FOCUS_WORSE * before.get("sharpness", 0) or (
                         blurred and far):
                     # M11 at the XL (2026-12-04, .10): on bare carbon from 7.5 mm the Phenom went to 3.3 mm again,
@@ -1515,8 +1527,14 @@ class Run:
                         msg += f"; phnt's WD sweep then focused at {got * 1e3:.2f} mm (focus.fallback curve)"
                     else:
                         msg += "; focus.mode curve or a smaller field"
+                    if no_detail:
+                        msg += "; " + self.featureless_hint(self._field_now_um())
                     self.results.setdefault("warnings", []).append(msg)
                     self.log(msg)
+                elif no_detail:
+                    out["warning"] = (f"after the autofocus the image is still without detail (sharpness "
+                                      f"{after.get('sharpness')}, before {before.get('sharpness')}): "
+                                      + self.featureless_hint(self._field_now_um()))
                 elif blurred:
                     out["warning"] = (f"after the autofocus the image is still blurred or noisy (sharpness "
                                       f"{after.get('sharpness')}, snr {after.get('snr')})")
@@ -1533,6 +1551,25 @@ class Run:
         return out
 
     FOCUS_WORSE = 0.8      # an autofocus whose check image is less sharp than this share of the one before: undone
+    NO_DETAIL = 0.15       # check images under this sharpness both before and after: nothing to focus on there
+    FLAT_CURVE = 0.08      # a focus curve whose best is under this share over its worst: no peak to find
+
+    def featureless_hint(self, field_um=None) -> str:
+        """The warning for a surface with nothing to focus on (Nicola, 2026-12-04: stub h, flat silicon with a few
+        microstructures: the Phenom's autofocus went to 3.3 mm and phnt's sweeps were flat at 500 µm; on the holder's
+        machined trench beside it both found 10.3 mm within 5 µm, from 3.3 mm out)."""
+        fe = self.prof["ranges"].get("autofocus_false_end_mm")
+        at = f" at {field_um:g} µm" if field_um else ""
+        return (f"almost no detail to focus on{at}: the surface is flat or featureless here (or the signal too low); "
+                "the Phenom's autofocus may fail on it" + (f" (on this instrument it then stops at {fe} mm)" if fe
+                                                           else "")
+                + ": focus at a smaller field on an edge or a feature, or give the WD (focus.mode fixed_wd)")
+
+    def _field_now_um(self):
+        try:
+            return round(self.a.hfw()["hfw_m"] * 1e6, 1)
+        except Exception:  # noqa: BLE001
+            return None
     FOCUS_JUMP_MM = 1.0    # ... or that moved the WD further than this and still ends blurred (M11, 2026-12-04)
 
     def _focus_check(self, detector: str = "All", tag: str = "") -> dict | None:
@@ -1592,8 +1629,16 @@ class Run:
                 best = wds[i] + 0.5 * (y0 - y2) / den * (wds[1] - wds[0])
         got = self.a.set_wd(best)
         edge = i in (0, n - 1)
-        return got, {"mode": "curve", "curve": [[round(w * 1000, 4), round(v, 3)] for w, v in zip(wds, scores)],
-                     **({"warning": "the sharpest image was at the edge of the range: widen range_mm"} if edge else {})}
+        out = {"mode": "curve", "curve": [[round(w * 1000, 4), round(v, 3)] for w, v in zip(wds, scores)]}
+        lo_s, hi_s = min(scores), max(scores)
+        if lo_s > 0 and hi_s / lo_s - 1 < self.FLAT_CURVE:
+            # 2026-12-04, stub h at 100-500 µm: curves within 2-4 % end to end, no peak; the trench: 40 %
+            out["featureless"] = True
+            out["warning"] = (f"the focus curve is flat ({100 * (hi_s / lo_s - 1):.0f} % from its worst to its best): "
+                              + self.featureless_hint(self._field_now_um()))
+        elif edge:
+            out["warning"] = "the sharpest image was at the edge of the range: widen range_mm"
+        return got, out
 
     # ---- the kinds ---------------------------------------------------------------------------------------------
     def _field(self, s: dict, set_: dict) -> dict:

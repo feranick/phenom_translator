@@ -316,6 +316,13 @@ PyPhenom (the drift correction sent as a bool); a field restore out of range at 
 white from its 7th image (the 30 µm field charging under the live scan between images) and its summary read "0 µm
 drift" from white images matching each other. j's series at 100 µm: brighter by 109 % over 24 min, unclipped, drift
 1.29 µm (0.054 µm/min).
+*With .17, the same evening:* `acquire.dwell_us` 1 µs at 1024 px: 2.2 s, the field put back exactly: **pass**. A survey
+of h alone: the Phenom's autofocus went to 3.3 mm twice, both tries marked `false_end`, the WD put back to the WD
+search's 6.94 mm (`false_end_undone`); the 500 µm overview in focus: **pass**. On the holder's machined trench beside
+the stubs (−8.1, 12.3 mm), from WD 7.0 mm (3.3 mm out): the Phenom's autofocus to 10.300 mm in 6.4 s (sharpness 0.14 ->
+0.68), phnt's sweep 10.295 mm (a 42 % peak): they agree. h's flat silicon at 500 µm had given flat sweeps (2-4 %):
+nothing there to focus on, hence the warning in .18 (Nicola's request). A first try there with the UI's contrast
+left a 89 % white check image that scored 0 ("still blurred" for a sharp focus): fixed in .18.
 
 **M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
 paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the

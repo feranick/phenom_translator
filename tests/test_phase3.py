@@ -400,3 +400,44 @@ def test_a_series_that_turns_white_says_so_and_measures_no_drift_there():
     assert any("mostly white or black" in w for w in s["warnings"]) and n0 >= 0
     if "drift" in s:
         assert s["drift"]["to_image"] < white[0]
+
+
+def test_a_surface_with_nothing_to_focus_on_is_named_as_such(monkeypatch):
+    # Nicola, 2026-12-04: warn when the surface is flat or featureless that the autofocus may not work (stub h, flat
+    # silicon: the Phenom's autofocus went to 3.3 mm; phnt's sweeps were flat)
+    monkeypatch.setattr(analysis, "tile_metrics", lambda img: {"sharpness": 0.02, "snr": 30.0, "contrast": 0.3})
+    res, f = _done({"1_f": {"kind": "focus", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 300},
+                            "focus": {"mode": "auto", "fallback": "none"}}})
+    r = res["studies"]["1_f"]
+    assert r.get("featureless") and "almost no detail to focus on at 300 µm" in r["warning"]
+    assert "focus at a smaller field on an edge or a feature" in r["warning"]
+
+
+def test_an_out_of_focus_start_is_not_called_featureless(monkeypatch):
+    # the trench, 2026-12-04: 0.14 before (3.3 mm out of focus), 0.68 after: the autofocus worked, no warning
+    vals = iter([{"sharpness": 0.14, "snr": 30.0, "contrast": 0.3}, {"sharpness": 0.68, "snr": 30.0, "contrast": 0.3}])
+    monkeypatch.setattr(analysis, "tile_metrics", lambda img: next(vals))
+    res, f = _done({"1_f": {"kind": "focus", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 300},
+                            "focus": {"mode": "auto", "fallback": "none"}}})
+    r = res["studies"]["1_f"]
+    assert not r.get("featureless") and "warning" not in r
+
+
+def test_a_saturated_focus_check_gets_the_automatic_contrast_first(monkeypatch):
+    # the trench, 2026-12-04: the check before the autofocus was 89 % white (the UI's contrast), scored 0, and the
+    # sharp focus was called "still blurred"
+    vals = iter([{"sharpness": 0.0, "snr": 3.0, "contrast": 0.9, "coverage": 0.0, "clipped": 0.89},
+                 {"sharpness": 0.6, "snr": 30.0, "contrast": 0.4}, {"sharpness": 0.7, "snr": 30.0, "contrast": 0.4}])
+    monkeypatch.setattr(analysis, "tile_metrics", lambda img: next(vals))
+    res, f = _done({"1_f": {"kind": "focus", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 300},
+                            "focus": {"mode": "auto", "fallback": "none"}}})
+    r = res["studies"]["1_f"]
+    assert r.get("check_auto_contrast") and r["check"]["before"]["sharpness"] == 0.6 and "warning" not in r
+
+
+def test_a_flat_focus_curve_says_there_is_nothing_to_focus_on(monkeypatch):
+    monkeypatch.setattr(runner, "sharpness", lambda a: 100.0)
+    res, f = _done({"1_c": {"kind": "focus", "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 500},
+                            "focus": {"mode": "curve", "range_mm": 0.5, "steps": 11}}})
+    r = res["studies"]["1_c"]
+    assert r.get("featureless") and r["warning"].startswith("the focus curve is flat (0 %")
