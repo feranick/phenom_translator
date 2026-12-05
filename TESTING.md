@@ -409,7 +409,16 @@ topography rebuilt from the EastWest PNG, NorthSouth kept out), no question, no 
 Pb (not mapped) and "mauve" refused with what is allowed; run_20261204_232119_288755/2_grid (before .1) redrawn with
 brightness heights. Found: O took orange (its place in the list), next to W's vermillion and hard to tell apart where
 they blend; in the run it was bluish green. Since .3 an element keeps the run's colour unless given one.
+Seen again with .3 (the same call, as `2_grid_r2_*`, r1 kept): W vermillion, O bluish green as in the run, the two
+clear apart in the dominant picture: **pass.**
 
+**O5 A montage with EDS grids** (2026.12.05.4, phase 7 step 5). On stub j, 2 x 2 tiles at 100 µm, tiles of the live
+view's shape: `{"kind": "montage", "setup": {"kv": 15, "spot": "Map"}, "acquire": {"hfw_um": 100, "size_px": [1920,
+1200], "frames": 2}, "focus": {"mode": "curve"}, "eds": {"live_s": 0.5}, "montage": {"tiles": [2, 2], "overlap":
+0.15, "eds_grid": [12, 12]}}` (576 points, ~11 min at 1.1 s a point; add `"relief": "topography"` for its heights).
+Pass: the question names the grids and their 576 points; the estimate within ~30 %; each tile's grid after its image;
+`_maps.npy` (elements x 4 x 12 x 12), `_overlay.png` and the dominant picture with W on the crystals across tile
+seams (no step at a seam: the grids meet), no band warning; the 3D page with the same colours over the whole mosaic.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

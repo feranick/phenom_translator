@@ -108,6 +108,11 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         # topography: each tile also as the BSD's NorthSouth and EastWest images
         parts["images"] = n * image_s(acq, prof) * (3 if (s.get("montage") or {}).get("relief") == "topography" else 1)
         parts["stitching"] = 0.05 * n
+        g = (s.get("montage") or {}).get("eds_grid")
+        if g:                                               # a grid on each tile (phase 7 step 5)
+            learned = point_extra_s()
+            parts["spectra"] = n * g[0] * g[1] * (spectrum_s(eds, prof) + (learned if learned is not None
+                                                                           else _t(prof, "spot_move_s")))
     elif kind == "series":
         sr = s.get("series") or {}
         cnt = sr.get("count", 1)
@@ -153,7 +158,7 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
     assumed = sorted({k for k, v in prof.get("timing_source", {}).items() if str(v).startswith("assumed")})
     out = {"minutes": round(total / 60.0, 2), "seconds": round(total, 1),
            "parts_s": {k: round(v, 1) for k, v in parts.items()}, "assumed_timing": assumed}
-    if kind == "eds_grid" and learned is not None:
+    if kind in ("eds_grid", "montage") and parts.get("spectra") and learned is not None:
         out["point_s"] = f"{spectrum_s(eds, prof) + learned:.2f} s a point, as the last grids took (point_times.json)"
     return out
 

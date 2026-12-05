@@ -1,0 +1,111 @@
+"""Phase 7, step 5 on the fake XL: a montage with an EDS grid on each tile, the maps placed where the tiles were
+stitched, drawn on the mosaic and on its 3D page."""
+import json
+import re
+import threading
+
+import numpy as np
+import pytest
+
+from phenom_translator import api, fake, overlay, plan, profile, runner, store
+
+IMG = {"acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 200}}
+MT = {**IMG, "kind": "montage", "eds": {"live_s": 0.5}, "montage": {"tiles": [2, 2], "overlap": 0.15, "eds_grid": [4, 4]}}
+
+
+@pytest.fixture(autouse=True)
+def never(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    monkeypatch.setattr(runner.Run, "EDS_SETTLE_S", 0.02)
+    fake.set_state(sed={"present": True, "state": "Disabled"}, stage_error_m=1e-6)
+
+
+def _run(studies):
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    return f, t
+
+
+def _done(studies):
+    f, t = _run(studies)
+    t.join(180)
+    return store.read_json(f / "results.json"), f
+
+
+def test_a_montage_with_eds_grids_maps_every_tile_and_draws_them_on_the_mosaic():
+    res, f = _done({"mt": MT})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    e = m["eds"]
+    assert e["grid"] == [4, 4] and e["points"] == 2 * 2 * 16 and e["area"][0] == pytest.approx(0.85)
+    assert e["elements"] and set(e["range_per_point"]) == set(e["elements"])
+    stack = np.load(f / m["files"]["maps_npy"])
+    assert stack.shape == (len(e["elements"]), 4, 4, 4)
+    mj = store.read_json(f / m["files"]["maps_json"])
+    assert mj["tile_order"] == [[0, 0], [1, 0], [1, 1], [0, 1]]          # snake
+    for k in ("overlay", "overlay_dominant", "overlay_json", "html", "sum_msa"):
+        assert (f / m["files"][k]).exists(), k
+    assert m["overlay"]["elements"] and m["overlay"]["cells"] == "blocks"
+    html = (f / m["files"]["html"]).read_text(encoding="utf-8")
+    cfg = json.loads(re.search(r"const C=(\{.*?\}), TEX=", html).group(1))
+    assert cfg["layers"]["names"] == m["overlay"]["elements"] and cfg["layers"]["rect"] == [0.0, 0.0, 1.0, 1.0]
+    assert "a grid on each tile" in html and 'id="lmix"' in html
+    # the live view's 16:10 frame holds the tiles' 16:10 share: no band without points
+    assert not any("band between tile rows" in w for w in m.get("warnings", []))
+    # each tile's time with its spectra
+    assert all(p["seconds"]["eds"] > 0 for p in m["points"]) and m["seconds_in"]["eds"] > 0
+    # the grid's points learned for the estimate
+    assert store.read("point_times.json")["last"]["points"] == 64
+
+
+def test_square_tiles_leave_a_band_said_in_a_warning():
+    res, f = _done({"mt": {**MT, "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 200}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert any("band between tile rows" in w for w in m["warnings"]), m.get("warnings")
+    assert m["eds"]["area"][1] < 0.85
+
+
+def test_montage_index_places_each_tiles_cells_where_it_was_stitched():
+    pos = {(0, 0): (0.0, 0.0), (1, 0): (85.0, 0.0)}
+    xs = [-0.85 / 2 + (i + 0.5) * 0.85 / 2 for i in range(2)]
+    idx = overlay.montage_index((100, 185), pos, [(0, 0), (1, 0)], (100, 100), 1.0, xs, xs, 0.85, 0.85)
+    # tile 0's cells from x 7.5 to 92.5, tile 1's from 92.5 to 177.5: they meet, no gap and no overlap
+    row = idx[50]
+    assert row[5] == -1 and row[10] in (2, 3) and row[100] in (4 + 2, 4 + 3) and row[180] == -1
+    assert set(np.unique(idx)) == {-1, *range(8)}
+
+
+def test_the_question_and_estimate_count_every_tiles_points(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f, t = _run({"mt": MT})
+    import time
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "a 4 x 4 grid of EDS spot spectra on each tile after its image (0.5 s live each, 64 in all" in q
+    api.confirm(f.name, "no")
+    t.join(20)
+    e = plan.estimate("montage", MT, profile.load())
+    assert e["parts_s"]["spectra"] == pytest.approx(64 * (plan.spectrum_s(MT["eds"], profile.load())
+                                                          + profile.load()["timing"]["spot_move_s"]), rel=0.01)
+
+
+def test_montage_eds_validation():
+    v = api.validate({"a": {**IMG, "kind": "montage", "eds": {"live_s": 0.5}, "montage": {"tiles": [2, 2]}},
+                      "b": {**MT, "eds": {"live_s": 0.5, "spots": [[0, 0]]}},
+                      "c": {**MT, "montage": {"tiles": [20, 20], "eds_grid": [64, 64]}}})
+    assert any("goes with montage.eds_grid" in x for x in v["a"]["errors"])
+    assert any("eds.spots do not go with a montage" in x for x in v["b"]["errors"])
+    assert any("exceed limits.eds_points_max" in x or "montage_tiles_max" in x for x in v["c"]["errors"])
+    assert api.validate({"m": MT})["m"]["ok"]
+
+
+def test_a_montages_grids_are_not_redrawn_yet():
+    res, f = _done({"mt": MT})
+    o = api.overlay(f"{f.name}/mt")
+    assert not o["ok"] and "not drawn again yet" in o["error"]

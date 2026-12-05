@@ -98,6 +98,8 @@ Kinds: `image`, `navcam`, `move`, `focus`, `montage`, `series`, `calibration`, `
 ([examples/studies.json](examples/studies.json) has one of each; all validate). Blocks: `sample`, `setup` (kV and spot
 as numbers or the Phenom's preset names, emission, charge reduction, detector, WD), `acquire`, `focus`, `points`,
 `move`, `navcam`, `montage`, `series`, `calibration`, `particles`, `eds`, `eds_grid`; `expect` and `images` at the top.
+An `eds_grid` draws its element maps in colour over its image and on a 3D page; a `montage` with `montage.eds_grid`
+and an `eds` block takes a grid on each tile and draws the maps over the stitched mosaic (phase 7).
 
 Conventions: stage positions are offsets in µm from the home spot (where the operator left the stage), stage axes
 (+y up); the scan centre and EDS spots are fractions of the field **width** in image axes (+x right, +y down);
@@ -212,6 +214,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.4 | 7 | EDS grids on a montage (`montage.eds_grid`): maps placed where the tiles were stitched, on the mosaic and its 3D page |
 | 2026.12.05.3 | 7 | O4 at the XL: a redrawn element keeps the run's colour unless given one |
 | 2026.12.05.2 | 7 | `overlay` reads the run's PNGs without Pillow (O4 at the XL) |
 | 2026.12.05.1 | 7 | `phnt overlay` / MCP `overlay`: a grid's overlays and 3D page again from its saved maps, other choices; the grid estimate learns its time per point |

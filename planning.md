@@ -589,6 +589,14 @@ topography grid keeps its heights (`_heights.npy`); older runs get them from the
 estimate learns its time per point (live\point_times.json, the median of the last five grids). O4 at the XL next;
 then step 5 (montage grids).
 
+**Step 5 written in 2026.12.05.4:** `montage.eds_grid: [nx, ny]` with an `eds` block: each tile's grid after its
+image, covering the tile less the overlap (the grids meet; no point twice), at most the live view's frame in height
+(a warning when square tiles leave a band). One set of elements from the sum of all points; the maps placed by the
+stitched positions (`overlay.montage_index`), drawn on the mosaic and its 3D page (layers over the whole mosaic,
+blocks). Not chosen: grids over the overlaps too (points twice, 30 % more time for a 2 x 2). Checked on the fake XL
+(3 x 2 tiles of 10 x 10: each Cu cell on a bar, each Fe or Ni cell on its particle). O5 at the XL next. Later: `phnt
+overlay` for a montage's grids; a measured time per point in the PC's estimate from the first grids since .1.
+
 **Planned, when needed: a TIFF reader of phnt's own** (Nicola, 2026-12-05). phnt installs no Pillow (numpy only); the
 redraw starts from the grid's 1024 px PNG, the size its pictures and 3D page are drawn at anyway. If the redraw's
 quality ever falls short, or a feature has to read full-size images from disk after a run (e.g. TIFFs taken in the

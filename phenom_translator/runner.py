@@ -49,7 +49,8 @@ def _uses_eds(s: dict) -> bool:
     """A study that counts EDS spectra."""
     k = s.get("kind")
     return k in ("eds_point", "eds_grid") or (k == "calibration" and (s.get("calibration") or {}).get("target")
-                                              == "eds_energy") or (k == "particles" and bool(s.get("eds")))
+                                              == "eds_energy") or (k == "particles" and bool(s.get("eds"))) or \
+        (k == "montage" and bool((s.get("montage") or {}).get("eds_grid")))
 
 
 def confirm_policy() -> str:
@@ -554,6 +555,11 @@ class Run:
             nx, ny, ext = plan.montage_grid(s, self.prof)
             what = (f"a montage of {nx} x {ny} tiles over {ext[0] / 1000:.2f} x {ext[1] / 1000:.2f} mm centred on the "
                     "start, stitched")
+            if (s.get("montage") or {}).get("eds_grid"):
+                gx, gy = (s.get("montage") or {})["eds_grid"]
+                what += (f", a {gx} x {gy} grid of EDS spot spectra on each tile after its image "
+                         f"({(s.get('eds') or {}).get('live_s', 2):g} s live each, {nx * ny * gx * gy} in all: "
+                         "element maps)")
             if (s.get("montage") or {}).get("relief") == "topography":
                 what += ", each tile also with the BSD's NorthSouth and EastWest images (for its 3D relief)"
             if "focus" in s and focus:
@@ -1829,10 +1835,11 @@ class Run:
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
         relief_src = m.get("relief", "brightness")
         topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
+        grid = self._montage_grid_setup(s, acq, m, ov, fw, fh) if m.get("eds_grid") else None
         tiles, at, shots = {}, {}, []
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
-        spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0}     # where a tile's time goes (K1: the
-        for n, (i, j) in enumerate(order):                                  # estimate 4x short)
+        spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
+        for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
             x, y = montage_offset(i, j, nx, ny, sx, sy)
             t = [time.time()]
             pos = self.goto(x, y)
@@ -1853,8 +1860,21 @@ class Run:
             if res.get("array") is not None:
                 tiles[(i, j)] = analysis.gray(res["array"])
             t.append(time.time())
-            secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent)}
-            for k in spent:
+            if grid:
+                # the tile's own grid, the beam parked on its points while the tile is under it (phase 7 step 5)
+                gx, gy = len(grid["xs"]), len(grid["ys"])
+
+                def each(done, i_, j_, n_=n):
+                    self.state(point=n_ + 1, points=nx * ny, tile_spectra=[done, gx * gy])
+                cube, _, grid["total"], beam, done = self._count_grid(s, acq, grid["xs"], grid["ys"], grid["e"], each,
+                                                                      grid["total"])
+                grid["first_beam"] = grid["first_beam"] or beam
+                grid["points"] += done
+                for (i_, j_), c in cube.items():
+                    grid["cube"][(n, i_, j_)] = c
+            t.append(time.time())
+            secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent) if k != "eds" or grid}
+            for k in secs:
                 spent[k] += secs[k]
             at[(i, j)] = pos["at_um"]
             shots.append({"point": n + 1, "tile": [i, j], **pos, "files": files, "seconds": secs,
@@ -1865,12 +1885,17 @@ class Run:
             # set once (2026-12-03, 2026.12.03.5: taken between the tiles with the normal image's contrast, EastWest
             # came out black and the normal tiles' brightness wandered, gains 0.59-1.47)
             spent["image"] += self._topo_passes(name, acq, order, nx, ny, sx, sy, topo, shots)
+        eds_out = self._montage_maps(name, grid, order, nx, ny, spent["eds"]) if grid else None
         redo0 = self._partial.get("retaken_first_tile")
         out = {"ok": True, "kind": "montage", **({"retaken_first_tile": redo0} if redo0 else {}),
                "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
                "step_um": [round(sx, 3), round(sy, 3)], "pixel_um": round(px, 5), "setup": set_,
                "tile_files": [p["files"].get("tiff") for p in shots],
-               "seconds_in": {k: round(v, 1) for k, v in spent.items()}}
+               "seconds_in": {k: round(v, 1) for k, v in spent.items() if k != "eds" or grid}}
+        if eds_out:
+            out["eds"] = {k: v for k, v in eds_out.items() if not k.startswith("_")}
+            for wn in eds_out.get("_warnings", []):
+                out.setdefault("warnings", []).append(wn)
         if len(tiles) != nx * ny:
             out["warning"] = "some tiles' pixels were not readable: no mosaic (the tiles are saved)"
             return out
@@ -1944,9 +1969,26 @@ class Run:
                 out.setdefault("warnings", []).append(
                     f"no full-resolution mosaic: {full_wh[0]} x {full_wh[1]} px is over {FULL_MAX_PX} px (the tiles "
                     "are saved)")
+        layers = None
+        if eds_out:
+            files.update(eds_out["files"])
+        if eds_out and eds_out.get("_values"):
+            try:
+                from . import overlay
+                idx = overlay.montage_index(m8.shape, pos, order, (h, w), scale, grid["xs"], grid["ys"],
+                                            grid["aw"], grid["ah"])
+                gx, gy = len(grid["xs"]), len(grid["ys"])
+                ov_sum, layers = overlay.write_montage(
+                    self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_values"], idx,
+                    f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files,
+                    cell_um=fw * grid["aw"] / gx)
+                if ov_sum:
+                    out["overlay"] = ov_sum
+            except Exception as e:  # noqa: BLE001 - the maps stand without their picture
+                out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
         if relief_src != "none":
             try:
-                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src)
+                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src, layers)
                 files.update(rel.pop("files"))
                 for wn in rel.get("warnings", []):
                     out.setdefault("warnings", []).append(f"relief: {wn}")
@@ -1963,6 +2005,70 @@ class Run:
                            "flat_field": st["flat_field"], "tile_gains": st.get("gains"),
                            "seconds": round(time.time() - t0, 1)},
                    points=shots)
+        return out
+
+    def _montage_grid_setup(self, s, acq, m, ov, fw, fh) -> dict:
+        """A montage's grids (phase 7 step 5): each tile's grid covers its own share of the montage, the tile less
+        the overlap (aw = 1 - overlap of its width; the height likewise, at most the live view's frame, where the
+        spots are set): the grids meet between tiles and no point is counted twice."""
+        self._eds_ready()
+        e = self._eds_settings(s)
+        gx, gy = (int(v) for v in m["eds_grid"])
+        frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
+        aw = 1.0 - ov
+        want = (1.0 - ov) * fh / fw
+        ah = min(want, frame[1] / frame[0])
+        kv = self.a.high_tension()["kv"]
+        self._eds_view()
+        return {"e": e, "kv": kv, "corr": self.eds_corr(kv), "aw": aw, "ah": ah, "want_ah": want,
+                "xs": [(-aw / 2 + (i + 0.5) * aw / gx) for i in range(gx)],
+                "ys": [(-ah / 2 + (j + 0.5) * ah / gy) for j in range(gy)],
+                "cube": {}, "total": None, "points": 0, "first_beam": None, "field_um": [fw, fh]}
+
+    def _montage_maps(self, name, grid, order, nx, ny, seconds) -> dict | None:
+        """The montage's element maps: the elements from the sum of every tile's points (or those given), each point
+        fitted with them; <name>_maps.npy (element, tile in snake order, row, column), <name>_maps.json, the sum's
+        spectrum. Returns the results' eds block, with _values {element: (points,)} for the overlays."""
+        from . import eds
+        if not grid["cube"] or grid["total"] is None:
+            return None
+        e, kv, corr = grid["e"], grid["kv"], grid["corr"]
+        gx, gy = len(grid["xs"]), len(grid["ys"])
+        self._learn_point_time(seconds, grid["points"], e)
+        total = dict(grid["total"], kv=grid["total"].get("kv") or kv)
+        r_sum = eds.analyse(total, elements=e["elements"], corr=corr)
+        names = sorted({fa["element"] for fa in r_sum["families"] if fa["detected"]} | set(e["elements"] or []))
+        fitted = self._fit_points(grid["cube"], total, names, corr, r_sum["_bg"])
+        n_pts = len(order) * gx * gy
+        values = {el: np.zeros(n_pts) for el in names}
+        for el, got in fitted.items():
+            for (n, i, j), v in got.items():
+                values[el][n * gx * gy + j * gx + i] = v
+        np.save(self.folder / f"{name}_maps.npy", np.stack([values[el].reshape(len(order), gy, gx) for el in names])
+                if names else np.zeros((0, len(order), gy, gx)))
+        store.write_json(self.folder / f"{name}_maps.json", {
+            "study": name, "elements": names, "tiles": [nx, ny], "tile_order": [list(k) for k in order],
+            "grid": [gx, gy], "spots_x": grid["xs"], "spots_y": grid["ys"],
+            "area": [round(grid["aw"], 4), round(grid["ah"], 4)],
+            "maps": {el: [round(float(v), 1) for v in values[el]] for el in names}})
+        o = self._spectrum_out(f"{name}_sum", total, kv, e,
+                               f"{name}: sum of {nx} x {ny} tiles x {gx} x {gy} points, {kv:g} kV")
+        o.pop("_result")
+        fw = grid["field_um"][0]
+        out = {"elements": names, "grid": [gx, gy], "points": grid["points"], "live_s": e["live_s"],
+               "area": [round(grid["aw"], 4), round(grid["ah"], 4)], "cell_um": round(fw * grid["aw"] / gx, 3),
+               "seconds": round(seconds, 1), "beam": grid["first_beam"],
+               "sum": {k: v for k, v in o.items() if k != "files"},
+               "range_per_point": {el: [round(float(values[el].min()), 1), round(float(values[el].max()), 1)]
+                                   for el in names},
+               "files": {"maps_npy": f"{name}_maps.npy", "maps_json": f"{name}_maps.json",
+                         "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"]},
+               "_values": values}
+        if grid["ah"] < grid["want_ah"] - 1e-6:
+            out["_warnings"] = [
+                f"each tile's grid covers {grid['ah'] / grid['want_ah']:.0%} of the tile's share in height (the spots "
+                "stay inside the live view's frame): a band between tile rows has no points; tiles of the live "
+                "view's shape (acquire.size_px [1920, 1200]) would cover it all"]
         return out
 
     def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots) -> float:
@@ -1993,7 +2099,7 @@ class Run:
                 self.state(point=len(order) + k, points=3 * len(order))
         return t_img
 
-    def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source) -> dict:
+    def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source, layers=None) -> dict:
         """The montage's 3D relief: heights from its brightness, or from the BSD's NorthSouth and EastWest mosaics
         (placed where the tiles were stitched); <name>_relief.png (the mosaic lit by its heights, to look at) and
         <name>_3d.html (to turn in a browser; nothing loaded from the network)."""
@@ -2044,7 +2150,12 @@ class Run:
         render.png(self.folder / f"{name}_height.png", render.scale_bar(relief.height_image(z), extent_um[0] / z.shape[1]))
         pv = relief.shaded(m8, z, extent_um)
         render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
-        html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source)
+        note = None
+        if layers:
+            note = ("Colours: EDS net counts per point (" + ", ".join(layers["names"]) + "), a grid on each tile, no "
+                    "quantification." + (" " + extra["one_direction"][0].upper() + extra["one_direction"][1:] + "."
+                                         if extra.get("one_direction") else ""))
+        html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source, note=note, layers=layers)
         (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
         files.update(relief_png=f"{name}_relief.png", height_png=f"{name}_height.png", html=f"{name}_3d.html")
         return {"source": source, "files": files, **extra,
@@ -2584,35 +2695,14 @@ class Run:
         res, files = self._spots_image(name, s, set_, acq)
         self._eds_view()
         corr = self.eds_corr(kv)
-        total, cube, counts_map, done, first_beam = None, {}, np.zeros((ny, nx)), 0, None
         self._partial = {"name": name, "kind": "eds_grid", "setup": set_, "points": [], "of": nx * ny}
         found = set(e["elements"] or [])
+
+        def each(done, i, j):
+            self._partial["points"].append({"point": done, "at": [xs[i], ys[j]]})
+            self.state(point=done, points=nx * ny)
         t_points = time.time()
-        try:
-            for j, y in enumerate(ys):
-                order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)     # snake: shorter beam jumps
-                for i in order:
-                    # the settle only at the first point: the beam moves a few µm between points (L4 at the XL,
-                    # 2026-12-02: 1.5 s a point at 0.5 s live, 0.6 s of it parking)
-                    beam = self._park(xs[i], y, self._spot_frame(s, acq),
-                                      None if done == 0 else self.EDS_SETTLE_GRID_S)
-                    if done == 0:
-                        first_beam = beam
-                    sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
-                    self._unpark(s, acq)
-                    cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
-                    counts_map[j, i] = float(cube[(i, j)].sum())
-                    total = dict(sp, counts=cube[(i, j)].copy()) if total is None else \
-                        dict(total, counts=total["counts"] + cube[(i, j)], live_s=total["live_s"] + sp["live_s"],
-                             real_s=total["real_s"] + sp["real_s"])
-                    done += 1
-                    self._partial["points"].append({"point": done, "at": [xs[i], y]})
-                    self.state(point=done, points=nx * ny)
-        finally:
-            try:
-                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
-            except Exception as ex:  # noqa: BLE001
-                self.log(f"scan mode: {ex}")
+        cube, counts_map, total, first_beam, done = self._count_grid(s, acq, xs, ys, e, each)
         self._learn_point_time(time.time() - t_points, done, e)
         # the field's topography for the 3D page (phase 7 step 3): the BSD's EastWest and NorthSouth images, after
         # the grid so that its spots are placed on the image taken before it
@@ -2627,17 +2717,9 @@ class Run:
         r_sum = eds.analyse(dict(total, kv=total.get("kv") or kv), elements=e["elements"], corr=corr)
         names = sorted({fa["element"] for fa in r_sum["families"] if fa["detected"]} | found)
         maps = {el: np.zeros((ny, nx)) for el in names}
-        bg_sum = r_sum["_bg"]
-        for (i, j), c in cube.items():
-            sp = dict(total, counts=c, live_s=total["live_s"] / len(cube), real_s=total["real_s"] / len(cube))
-            # the background: the sum's, scaled to this point's counts (a point's own has too few counts)
-            scale = c.sum() / max(total["counts"].sum(), 1.0)
-            fr = eds.fit(sp, names, bg=bg_sum * scale, corr=corr)
-            best = {}
-            for fa in fr["families"]:
-                best[fa["element"]] = max(best.get(fa["element"], 0.0), fa["net"])
-            for el in names:
-                maps[el][j, i] = best.get(el, 0.0)
+        for el, got in self._fit_points(cube, total, names, corr, r_sum["_bg"]).items():
+            for (i, j), v in got.items():
+                maps[el][j, i] = v
         tag = f"{name}_sum"
         o = self._spectrum_out(tag, dict(total, kv=total.get("kv") or kv), kv, e,
                                f"{name}: sum of {nx} x {ny} points, {kv:g} kV")
@@ -2712,6 +2794,56 @@ class Run:
         if len(use) == 1:
             out["one_direction"] = ("heights from the " + next(iter(use)) + " slope only: relief across it is seen, "
                                     "relief along it is smoothed")
+        return out
+
+    def _count_grid(self, s, acq, xs, ys, e, each=None, total=None):
+        """A spot spectrum at each point of a grid on the field now (snake order: shorter beam jumps), the beam back
+        to scanning after each and at the end. Returns ({(i, j): counts}, (ny, nx) total counts, the running sum
+        spectrum, the first point's beam readback, points done); each(done, i, j) after every point."""
+        nx, ny = len(xs), len(ys)
+        cube, counts_map, done, first_beam = {}, np.zeros((ny, nx)), 0, None
+        try:
+            for j, y in enumerate(ys):
+                order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)
+                for i in order:
+                    # the settle only at the first point: the beam moves a few µm between points (L4 at the XL,
+                    # 2026-12-02: 1.5 s a point at 0.5 s live, 0.6 s of it parking)
+                    beam = self._park(xs[i], y, self._spot_frame(s, acq),
+                                      None if done == 0 else self.EDS_SETTLE_GRID_S)
+                    if done == 0:
+                        first_beam = beam
+                    sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
+                    self._unpark(s, acq)
+                    cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
+                    counts_map[j, i] = float(cube[(i, j)].sum())
+                    total = dict(sp, counts=cube[(i, j)].copy()) if total is None else \
+                        dict(total, counts=total["counts"] + cube[(i, j)], live_s=total["live_s"] + sp["live_s"],
+                             real_s=total["real_s"] + sp["real_s"])
+                    done += 1
+                    if each:
+                        each(done, i, j)
+        finally:
+            try:
+                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"scan mode: {ex}")
+        return cube, counts_map, total, first_beam, done
+
+    def _fit_points(self, cube: dict, total: dict, names, corr, bg_sum) -> dict:
+        """Each point's net counts per element, fitted with the elements found in the sum, its background the sum's
+        (bg_sum) scaled to the point's counts (a point's own has too few). {element: {key: net}}."""
+        from . import eds
+        out = {el: {} for el in names}
+        n = max(len(cube), 1)
+        for key, c in cube.items():
+            sp = dict(total, counts=c, live_s=total["live_s"] / n, real_s=total["real_s"] / n)
+            scale = c.sum() / max(total["counts"].sum(), 1.0)
+            fr = eds.fit(sp, names, bg=bg_sum * scale, corr=corr)
+            best = {}
+            for fa in fr["families"]:
+                best[fa["element"]] = max(best.get(fa["element"], 0.0), fa["net"])
+            for el in names:
+                out[el][key] = best.get(el, 0.0)
         return out
 
     POINT_TIMES = "point_times.json"

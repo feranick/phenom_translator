@@ -522,6 +522,10 @@ def for_request(studies: dict, prof: dict) -> dict:
             out["study_errors"].setdefault(name, []).append(
                 f"facility policy: kind '{k}' is not allowed for {user} (allowed: {', '.join(sorted(kinds)) or 'none'})"
                 f": {ASK}")
+        elif k == "montage" and (s.get("montage") or {}).get("eds_grid") and "eds_grid" not in kinds:
+            # a montage's EDS grids are EDS grids: the same kind allowed (phase 7 step 5)
+            out["study_errors"].setdefault(name, []).append(
+                f"facility policy: a montage with eds_grid needs kind 'eds_grid', not allowed for {user}: {ASK}")
     out["profile"] = apply_limits(prof, eff["limits"])
     return out
 

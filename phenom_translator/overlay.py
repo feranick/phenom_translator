@@ -11,6 +11,8 @@ x = xs[i], y = ys[j] in fractions of the field WIDTH from the centre (+y down), 
   legend(img, info, title)            a strip under it: a swatch, the element and its range in counts, the grid
   write(folder, prefix, ...)          the files: <prefix>_overlay.png (blend), _overlay_dominant.png, _overlay_<El>.png,
                                       _overlay.json and the 3D page _3d.html (relief.page with the elements as layers)
+  montage_index, compose_index,       step 5: a montage's grids, a grid per tile, placed where the tiles were stitched
+  write_montage
   again(folder, study, ...)           step 4: the same from a run's saved files, other choices, no instrument (written
                                       beside the run's own as <study>_r<N>_...; the run's files are kept)
 
@@ -85,6 +87,26 @@ def _smooth(v, xs, ys, fx, fy):
             + (v[y1][:, x0] * (1 - tx) + v[y1][:, x1] * tx) * ty)
 
 
+def _paint(out, norm: dict, names, cols: dict, mode: str, opacity: float):
+    """The colours over the grey picture out (h, w, 3 float): norm {element: (h, w) 0-1}."""
+    if names and mode == "dominant":
+        stack = np.stack([norm[el] for el in names])
+        k = stack.argmax(axis=0)
+        top = stack.max(axis=0)
+        a = np.where(top >= DOMINANT_MIN, opacity, 0.0)[..., None]
+        col = np.asarray([cols[el] for el in names], float)[k]
+        out = out * (1 - a) + col * a
+    elif names:
+        # the colours mixed by their weights, the opacity from the strongest: the same whatever the order (layered
+        # one over the other, the last elements hid the first)
+        a = np.stack([opacity * norm[el] for el in names])
+        tot = a.sum(axis=0)
+        mix = np.tensordot(a, np.asarray([cols[el] for el in names], float), axes=(0, 0)) / np.maximum(tot, 1e-9)[..., None]
+        alpha = np.minimum(opacity, tot)[..., None]
+        out = out * (1 - alpha) + mix * alpha
+    return out
+
+
 def compose(base, maps: dict, xs, ys, aw, ah, elements=None, mode: str = "blend", opacity: float = OPACITY,
             smooth: bool = False, colors=None, max_px: int = 1024):
     """(rgb uint8, info). base: the grid's SEM image (any dtype); maps: {element: (ny, nx) net counts}."""
@@ -108,21 +130,7 @@ def compose(base, maps: dict, xs, ys, aw, ah, elements=None, mode: str = "blend"
         else:
             pix = v[np.clip(j, 0, None)][:, np.clip(i, 0, None)]
         norm[el] = np.where(inside, pix, 0.0)
-    if names and mode == "dominant":
-        stack = np.stack([norm[el] for el in names])
-        k = stack.argmax(axis=0)
-        top = stack.max(axis=0)
-        a = np.where(top >= DOMINANT_MIN, opacity, 0.0)[..., None]
-        col = np.asarray([cols[el] for el in names], float)[k]
-        out = out * (1 - a) + col * a
-    elif names:
-        # the colours mixed by their weights, the opacity from the strongest: the same whatever the order (layered
-        # one over the other, the last elements hid the first)
-        a = np.stack([opacity * norm[el] for el in names])
-        tot = a.sum(axis=0)
-        mix = np.tensordot(a, np.asarray([cols[el] for el in names], float), axes=(0, 0)) / np.maximum(tot, 1e-9)[..., None]
-        alpha = np.minimum(opacity, tot)[..., None]
-        out = out * (1 - alpha) + mix * alpha
+    out = _paint(out, norm, names, cols, mode, opacity)
     info = {"elements": names, "colors": {el: list(cols[el]) for el in names}, "ranges_counts": ranges,
             "mode": mode, "opacity": opacity, "cells": "smoothed (interpolated)" if smooth else "blocks",
             "grid": [len(xs), len(ys)], "area": [round(aw, 4), round(ah, 4)], "image_px": [w, h]}
@@ -155,7 +163,8 @@ def legend(img, info: dict, title: str = "", cell_um=None) -> np.ndarray:
     per_row = max(1, min(len(names), w // (150 * sc))) if names else 1
     rows = -(-len(names) // per_row) if names else 0
     strip = np.full((line * (rows + 2) + 8 * sc, w, 3), 255, np.uint8)
-    grid = f"{info['grid'][0]} x {info['grid'][1]} points" + (f", cell {cell_um:.3g} µm" if cell_um else "")
+    grid = (info.get("grid_text") or f"{info['grid'][0]} x {info['grid'][1]} points") + \
+        (f", cell {cell_um:.3g} µm" if cell_um else "")
     head = (title + "  " if title else "") + f"{info['mode']}, {info['cells']}, {grid}"
     render.text(strip, 6 * sc, 4 * sc, head[: max(10, w // (6 * sc) - 2)], (40, 40, 40), sc)
     for k, el in enumerate(names):
@@ -326,6 +335,9 @@ def again(folder, study: str, elements=None, colors=None, opacity=None, cells=No
         have = [n for n, x in (res.get("studies") or {}).items() if x.get("kind") == "eds_grid"]
         raise ValueError(f"no study {study!r} in {folder.name}" + (f": its eds_grid studies: {', '.join(have)}"
                                                                      if have else ": it has no eds_grid"))
+    if r.get("kind") == "montage" and r.get("eds"):
+        raise ValueError(f"{study} is a montage with EDS grids: its overlays are not drawn again yet (only an "
+                         "eds_grid's); its own pictures and 3D page stand")
     if r.get("kind") != "eds_grid" or not r.get("ok"):
         raise ValueError(f"{study} is a {r.get('kind')} study{'' if r.get('ok') else ' that did not finish'}: "
                          "only a finished eds_grid has maps to draw")
@@ -383,3 +395,118 @@ def again(folder, study: str, elements=None, colors=None, opacity=None, cells=No
         raise ValueError(f"{study}: every map is empty")
     return {"ok": True, "request": folder.name, "study": study, "as": prefix, "folder": str(folder),
             "maps": names, "relief": "topography" if topo else "brightness", "overlay": ov, "files": out_files}
+
+
+# ------------------------------------------------------------------------------------------- montages (phase 7, step 5)
+
+def montage_index(shape_hw, pos: dict, order, tile_hw, scale: float, xs, ys, aw, ah) -> np.ndarray:
+    """For each pixel of the mosaic (shape_hw, at 1/scale of the tiles' pixels): the point it shows, as an index
+    into the montage's points (tile n of order, then row j, column i: n*nx*ny + j*nx + i), -1 where none. pos: each
+    tile's top-left in tile pixels, as stitched (analysis.stitch); each tile's grid lies on its own frame, xs, ys in
+    fractions of the tile's width from its centre, the cells aw/nx by ah/ny. A pixel two tiles' cells claim (the
+    stitched step a little shorter than the nominal one) shows the later tile's."""
+    H, W = shape_hw
+    h, w = tile_hw
+    nx, ny = len(xs), len(ys)
+    x0 = min(p[0] for p in pos.values())
+    y0 = min(p[1] for p in pos.values())
+    idx = np.full((H, W), -1, np.int32)
+    ex = (-aw / 2.0 + np.arange(nx + 1) * aw / nx)              # cell edges, fractions of the width
+    ey = (-ah / 2.0 + np.arange(ny + 1) * ah / ny)
+    for n, k in enumerate(order):
+        if k not in pos:
+            continue
+        cx, cy = pos[k][0] - x0 + w / 2.0, pos[k][1] - y0 + h / 2.0
+        px = np.clip(np.round((cx + ex * w) / scale).astype(int), 0, W)
+        py = np.clip(np.round((cy + ey * w) / scale).astype(int), 0, H)
+        for j in range(ny):
+            for i in range(nx):
+                idx[py[j]:py[j + 1], px[i]:px[i + 1]] = n * nx * ny + j * nx + i
+    return idx
+
+
+def _resample_index(idx, h: int, w: int) -> np.ndarray:
+    """The index at another size (nearest)."""
+    H, W = idx.shape
+    rows = np.minimum((np.arange(h) * H / h).astype(int), H - 1)
+    cols = np.minimum((np.arange(w) * W / w).astype(int), W - 1)
+    return idx[rows][:, cols]
+
+
+def compose_index(base, values: dict, idx, elements=None, mode: str = "blend", opacity: float = OPACITY,
+                  colors=None, max_px: int = 2048):
+    """compose for points that are not one grid (a montage's tiles): values {element: (n_points,) net counts},
+    idx the mosaic's point per pixel (montage_index). Cells as blocks."""
+    g = render.to_u8(render.preview(base, max_px))
+    if g.ndim == 3:
+        g = g[..., :3].mean(axis=-1).astype(np.uint8)
+    h, w = g.shape
+    ix = _resample_index(idx, h, w)
+    inside = ix >= 0
+    out = np.stack([g] * 3, axis=-1).astype(float)
+    names = choose(values, given=elements) if elements else choose(values)
+    cols = {el: tuple(colors[k]) if colors and k < len(colors) else PALETTE[k % len(PALETTE)]
+            for k, el in enumerate(names)}
+    ranges, norm = {}, {}
+    for el in names:
+        lo, hi = _range(values[el])
+        ranges[el] = [round(lo, 1), round(hi, 1)]
+        v = np.clip((np.asarray(values[el], float) - lo) / (hi - lo if hi > lo else 1.0), 0, 1)
+        norm[el] = np.where(inside, v[np.clip(ix, 0, None)], 0.0)
+    out = _paint(out, norm, names, cols, mode, opacity)
+    info = {"elements": names, "colors": {el: list(cols[el]) for el in names}, "ranges_counts": ranges,
+            "mode": mode, "opacity": opacity, "cells": "blocks", "image_px": [w, h]}
+    return np.clip(out, 0, 255).astype(np.uint8), info
+
+
+def montage_layers(values: dict, info: dict, idx, max_px: int = 512) -> dict:
+    """The 3D page's layers for a montage: each element's 0-1 map drawn over the whole mosaic (at most max_px on
+    its long side, nearest: the cells stay blocks), 0 where no point."""
+    H, W = idx.shape
+    f = max(1.0, max(H, W) / max_px)
+    ix = _resample_index(idx, max(1, int(round(H / f))), max(1, int(round(W / f))))
+    m01 = []
+    for el in info["elements"]:
+        lo, hi = info["ranges_counts"][el]
+        v = np.clip((np.asarray(values[el], float) - lo) / (hi - lo if hi > lo else 1.0), 0, 1)
+        m01.append(np.where(ix >= 0, v[np.clip(ix, 0, None)], 0.0))
+    return {"names": list(info["elements"]), "colors": [info["colors"][el] for el in info["elements"]],
+            "maps01": m01, "rect": [0.0, 0.0, 1.0, 1.0], "opacity": info["opacity"], "cells": "blocks",
+            "ranges": {el: f"{info['ranges_counts'][el][0]:g}-{info['ranges_counts'][el][1]:g}"
+                       for el in info["elements"]}}
+
+
+def write_montage(folder, prefix: str, title: str, mosaic, values: dict, idx, grid_text: str, extent_um,
+                  files=None, elements=None, colors=None, keep=None, opacity: float = OPACITY, cell_um=None):
+    """A montage's overlays (the pictures and their JSON, as write's) over its mosaic; returns (summary, layers for
+    its 3D page) or (None, None) when no map has counts."""
+    from pathlib import Path
+    from . import store
+    folder = Path(folder)
+    files = {} if files is None else files
+    if not values or not any(np.nansum(v) > 0 for v in values.values()):
+        return None, None
+    want = elements or choose(values)
+    cols = assign(want, colors, keep) if (colors or keep) else None
+    um_px = extent_um[0]
+
+    def one(tag, els, mode="blend", cs=None):
+        img, info = compose_index(mosaic, values, idx, elements=els, mode=mode, colors=cs, opacity=opacity)
+        info["grid_text"] = grid_text
+        img = render.scale_bar(img, um_px / img.shape[1])
+        render.png(folder / f"{prefix}_{tag}.png", legend(img, info, title, cell_um))
+        return info
+
+    info = one("overlay", want, cs=cols)
+    files["overlay"] = f"{prefix}_overlay.png"
+    order = [info["colors"][el] for el in info["elements"]]
+    one("overlay_dominant", info["elements"], "dominant", order)
+    files["overlay_dominant"] = f"{prefix}_overlay_dominant.png"
+    for el in info["elements"]:
+        one(f"overlay_{el}", [el], cs=[info["colors"][el]])
+    files["overlay_elements"] = [f"{prefix}_overlay_{el}.png" for el in info["elements"]]
+    store.write_json(folder / f"{prefix}_overlay.json", {"study": title, **info, "cell_um": cell_um,
+                                                         "palette": "Okabe-Ito"})
+    files["overlay_json"] = f"{prefix}_overlay.json"
+    return ({k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")},
+            montage_layers(values, info, idx))

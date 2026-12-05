@@ -115,9 +115,9 @@ BLOCKS = {
         "sensitive": F("bool", "beam-sensitive: lower kV and spot caps apply (limits.*_sensitive)", default=False),
     },
     "setup": {
-        "kv": F("number_or_preset", "high tension, or a preset name", unit="kV",
+        "kv": F("number_or_preset", "high tension or a preset", unit="kV",
                 lo=lambda p: p["ranges"]["kv"][0], hi=lambda p: p["ranges"]["kv"][1], choices=_kv_presets),
-        "spot": F("number_or_preset", "spot size (PyPhenom's unit), or a preset name",
+        "spot": F("number_or_preset", "spot (PyPhenom's unit) or a preset",
                   lo=lambda p: p["ranges"]["spot"][0], hi=lambda p: p["ranges"]["spot"][1], choices=_spot_presets),
         "emission": F("choice", "emission current preset", choices=lambda p: tuple(p["presets"]["emission_ua"])),
         "charge_reduction": F("choice", "vacuum charge reduction (slow)",
@@ -137,10 +137,10 @@ BLOCKS = {
                       hi=lambda p: p["limits"]["dwell_us_max"]),
         "hdr": F("bool", "16-bit raw image without contrast/brightness", default=False),
         "drift_correction": F("bool", "drift correction while averaging", default=False),
-        "hfw_um": F("number", "horizontal field width (or pixel_um); the largest depends on the WD", unit="µm",
+        "hfw_um": F("number", "field width (or pixel_um); the largest depends on the WD", unit="µm",
                     lo=lambda p: p["ranges"]["hfw_um"][0], hi=lambda p: p["ranges"]["hfw_um"][1]),
         "pixel_um": F("number", "pixel size (or hfw_um)", unit="µm", lo=0.0005, hi=1000.0),
-        "scan_center": F("pair", "sub-field centre, fractions of the field width, +x right, +y down",
+        "scan_center": F("pair", "sub-field centre, fractions of the width",
                          default=[0.0, 0.0], lo=-0.5, hi=0.5),
         "scan_scale": F("number", "sub-field size as a fraction of the field", default=1.0, lo=0.01, hi=1.0),
     },
@@ -172,14 +172,15 @@ BLOCKS = {
         "tiles": F("pair_int", "tiles [nx, ny] (or area_um)", lo=1, hi=200),
         "area_um": F("pair", "area [width, height] to cover (or tiles)", unit="µm", lo=1.0, hi=100000.0),
         "overlap": F("number", "overlap between tiles", default=0.15, lo=0.05, hi=0.5),
-        "relief": F("choice", "3D page heights: brightness, or topography (3x imaging)",
+        "relief": F("choice", "3D heights; topography: 3x imaging",
                     default="brightness",
                     choices=("brightness", "topography", "none")),
         "full_res": F("bool", "also the mosaic at tile resolution (_full.tiff)", default=True),
+        "eds_grid": F("pair_int", "EDS points [nx, ny] per tile", lo=2, hi=64),
     },
     "series": {
         "count": F("int", "number of images", lo=1, hi=lambda p: p["limits"]["series_count_max"]),
-        "interval_s": F("number", "time between image starts (0: back to back)", unit="s", default=0.0, lo=0.0,
+        "interval_s": F("number", "between image starts (0: back to back)", unit="s", default=0.0, lo=0.0,
                         hi=86400.0),
     },
     "calibration": {
@@ -194,7 +195,7 @@ BLOCKS = {
         "sockets": F("at", "navcam_offset: {socket: [fx, fy]}, 3+"),
     },
     "particles": {
-        "threshold": F("number_or_preset", "auto (Otsu's), low (rough), dim (uneven), or 0–1 of the range", default="auto", lo=0.0, hi=1.0, choices=("auto", "low", "dim")),
+        "threshold": F("number_or_preset", "auto (Otsu), low (rough), dim (uneven) or 0-1", default="auto", lo=0.0, hi=1.0, choices=("auto", "low", "dim")),
         "min_diameter_um": F("number", "smallest particle kept", unit="µm", default=1.0, lo=0.0, hi=100000.0),
         "max_particles": F("int", "at most this many (the largest first)", default=200, lo=1, hi=100000),
         "exclude_edge": F("bool", "drop particles cut by the image edge", default=True),
@@ -230,12 +231,12 @@ KINDS = {
     "move": {"doc": "move the stage (backlash-corrected) to an offset from home, or home", "blocks": ("move",),
              "phase": 2},
     "focus": {"doc": "focus now (Phenom's autofocus or a WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
-    "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage"), "phase": 3},
+    "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage", "eds"), "phase": 3},
     "series": {"doc": "repeated images at one spot (beam damage, drift, in-situ)",
                "blocks": ("sample", "setup", "acquire", "focus", "series"), "phase": 3},
     "calibration": {"doc": "grid scale, stage repeatability, NavCam overview -> stage, EDS energy",
                     "blocks": ("sample", "setup", "acquire", "focus", "calibration", "eds"), "phase": 3},
-    "particles": {"doc": "particles in a BSD image (sizes, shapes, positions); `eds`: a spectrum each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
+    "particles": {"doc": "BSD particles: sizes, shapes, positions; eds: a spectrum each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
     "eds_point": {"doc": "an image, then EDS over the field or at spots; .msa; peaks, elements",
                   "blocks": ("sample", "setup", "acquire", "focus", "eds"), "phase": 4, "eds": True},
     "eds_grid": {"doc": "a coarse element map: spot spectra on a grid (EdsMap unlicensed)",
@@ -243,14 +244,14 @@ KINDS = {
 }
 
 CONVENTIONS = [
-    "A request is {name: study}, each with a kind, run in name order (1_a, 2_b, 10_c).",
+    "A request is {name: study}, run in name order (1_a, 2_b, 10_c).",
     "Stage positions (points, move, eds.at_um): µm from home (the start, a stay move's end, a survey stub's "
     "centre), +x right, +y up; back home at the end.",
     "scan_center and eds.spots: fractions of the field WIDTH, image axes (+y down = stage −y); |x| <= 0.5, "
     "|y| <= 0.5 x height/width, minus half a sub-field.",
     "kV is positive; presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
-    "EDS: spectra can't stop early: short eds.live_s, repeats summed. Peaks, elements, counts; "
-    "no quantification. Energy axis: the last eds_energy calibration at that kV.",
+    "EDS: a spectrum can't stop early (short eds.live_s). Counts, no quantification; energy axis from the last "
+    "eds_energy calibration at that kV.",
 ]
 
 EXAMPLE = {
@@ -376,7 +377,12 @@ def _cross_checks(kind, s, prof, errors, warnings):
     lim, rng = prof["limits"], prof["ranges"]
     sensitive = bool((s.get("sample") or {}).get("sensitive"))
     setup, acq, eds = s.get("setup") or {}, s.get("acquire") or {}, s.get("eds")
-    if kind in ("eds_point", "eds_grid") and eds is None:
+    mgrid = (s.get("montage") or {}).get("eds_grid") if kind == "montage" else None
+    if kind == "montage" and eds is not None and not mgrid:
+        errors.append("montage: an eds block goes with montage.eds_grid [nx, ny] (the points on each tile)")
+    if kind == "montage" and mgrid and not prof["edx"].get("enabled", True):
+        errors.append("montage.eds_grid: EDS is turned off in the profile (edx.enabled)")
+    if (kind in ("eds_point", "eds_grid") or mgrid) and eds is None:
         warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
         eds = {}
     # beam settings against the caps a person set
@@ -459,6 +465,12 @@ def _cross_checks(kind, s, prof, errors, warnings):
                 errors.append(f"eds_grid.area height {ar[1]} is taller than the field ({a:.3f} of the width)")
         if kind == "particles":
             n = (s.get("particles") or {}).get("max_particles", 200) * eds.get("repeats", 1)
+        if mgrid:
+            if spots:
+                errors.append("montage: eds.spots do not go with a montage (its grid sets the points)")
+            if ("tiles" in (s.get("montage") or {})) != ("area_um" in (s.get("montage") or {})):
+                tx, ty, _ = plan.montage_grid(s, prof)
+                n = tx * ty * mgrid[0] * mgrid[1] * eds.get("repeats", 1)
         if n > lim["eds_points_max"]:
             errors.append(f"{n} spectra exceed limits.eds_points_max {lim['eds_points_max']}")
         if live * eds.get("repeats", 1) >= 30:
