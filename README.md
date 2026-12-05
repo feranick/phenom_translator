@@ -212,6 +212,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.2 | 7 | `overlay` reads the run's PNGs without Pillow (O4 at the XL) |
 | 2026.12.05.1 | 7 | `phnt overlay` / MCP `overlay`: a grid's overlays and 3D page again from its saved maps, other choices; the grid estimate learns its time per point |
 | 2026.12.04.23 | 7 | O2/O3 at the XL: the 3D page in each cell's strongest element's colour (mix and smooth as buttons); the question names the topography images |
 | 2026.12.04.22 | 7 | The 3D page with element layers; eds_grid relief: topography |

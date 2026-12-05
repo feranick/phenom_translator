@@ -243,19 +243,29 @@ def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_
     return {k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")}
 
 
+def _read_image(p):
+    """An image file as a grey array: phnt's own PNGs with render.read_png (phnt installs no Pillow: O4 at the XL,
+    2026-12-05, "No module named 'PIL'"); a TIFF only where Pillow happens to be there."""
+    if p.suffix.lower() == ".png":
+        a = render.read_png(p.read_bytes())
+    else:
+        from PIL import Image        # ImportError where Pillow is not installed: the caller takes the PNG
+        with Image.open(p) as im:
+            a = np.asarray(im)
+    return a if a.ndim == 2 else a[..., :3].mean(axis=-1)
+
+
 def _base_image(folder, files: dict):
-    """The grid's image at full size: its TIFF (PIL reads the Phenom's), else the preview PNG."""
-    from PIL import Image
+    """The grid's image: its TIFF where Pillow can read it (full size), else its preview PNG (up to 1024 px, as the
+    pictures and the 3D page's texture are drawn anyway)."""
     for key in ("tiff", "png"):
         p = folder / files[key] if files.get(key) else None
         if p is not None and p.exists():
             try:
-                with Image.open(p) as im:
-                    a = np.asarray(im)
-                return a if a.ndim == 2 else a[..., :3].mean(axis=-1)
-            except (OSError, ValueError):
+                return _read_image(p)
+            except (ImportError, OSError, ValueError):
                 continue
-    raise ValueError("the grid's image is not in the run's folder (neither its TIFF nor its PNG)")
+    raise ValueError("the grid's image is not readable in the run's folder (neither its TIFF nor its PNG)")
 
 
 def _topography(folder, study: str, r: dict):
@@ -268,14 +278,12 @@ def _topography(folder, study: str, r: dict):
     if p.exists():
         out["z"] = np.load(p)
         return out
-    from PIL import Image
     use = {}
     for det in ("EastWest", "NorthSouth"):
         like = (rel.get("likeness_to_normal") or {}).get(det)
         f = folder / f"{study}_{det.lower()}.png"
         if f.exists() and (like is None or like <= relief.DEAD_PAIR_LIKENESS):
-            with Image.open(f) as im:
-                use[det] = np.asarray(im.convert("L"), float)
+            use[det] = _read_image(f).astype(float)
     if not use:
         return None
     out["z"] = relief.from_slopes(use.get("NorthSouth"), use.get("EastWest"), n=relief.SHADE_GRID)

@@ -402,6 +402,8 @@ vermillion and O in its usual colour, smooth cells (Smooth cells pressed on the 
 element the run did not map, or a colour that is not one, refused with what is allowed. Also: the next `eds_grid`'s
 estimate gives `point_s` from the grids since .1 (`point_times.json` in live\), close to the ~1.1 s a point seen at
 0.5 s live.
+First try 2026-12-05 at the XL with .1: refused, "No module named 'PIL'" (the PC's phnt has no Pillow; nothing
+written). Fixed in .2: phnt's own PNG reader.
 
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the

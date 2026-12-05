@@ -2,6 +2,7 @@
 (with 2 % Cr) or of nickel-phosphorus; its spectra come from fake.eds_spectrum (bremsstrahlung, K/L/M lines through
 the detector's window, Si escape peaks, Poisson counts) on an axis reading 12 eV low, as the XL's did (Q18)."""
 import math
+import sys
 import threading
 import time
 
@@ -664,7 +665,8 @@ def test_the_question_says_the_topography_images(monkeypatch):
     t.join(10)
 
 
-def test_overlay_draws_a_grid_again_from_its_saved_files():
+def test_overlay_draws_a_grid_again_from_its_saved_files(monkeypatch):
+    monkeypatch.setitem(sys.modules, "PIL", None)        # the PC's phnt has no Pillow (O4, 2026-12-05)
     # phase 7, step 4: other elements, colours, cells from the saved maps; nothing asked, the run's files kept
     import json
     import re
@@ -692,7 +694,8 @@ def test_overlay_draws_a_grid_again_from_its_saved_files():
     assert "no request" in api.overlay("run_nope/gr")["error"]
 
 
-def test_overlay_again_with_topography_uses_the_saved_heights_or_the_slope_images():
+def test_overlay_again_with_topography_uses_the_saved_heights_or_the_slope_images(monkeypatch):
+    monkeypatch.setitem(sys.modules, "PIL", None)        # the PC's phnt has no Pillow (O4, 2026-12-05)
     res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5},
                            "eds_grid": {"grid": [4, 4], "relief": "topography"}}})
     g = res["studies"]["gr"]
@@ -720,7 +723,8 @@ def test_the_grid_estimate_learns_the_time_a_point_takes():
     assert abs(e["parts_s"]["spectra"] - 16 * (plan.spectrum_s(s["eds"], profile.load()) + 0.43)) < 0.2
 
 
-def test_phnt_overlay_on_the_command_line(capsys):
+def test_phnt_overlay_on_the_command_line(capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "PIL", None)        # the PC's phnt has no Pillow (O4, 2026-12-05)
     from phenom_translator import cli
     res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}})
     el = res["studies"]["gr"]["elements"][0]
