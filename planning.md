@@ -589,6 +589,13 @@ topography grid keeps its heights (`_heights.npy`); older runs get them from the
 estimate learns its time per point (live\point_times.json, the median of the last five grids). O4 at the XL next;
 then step 5 (montage grids).
 
+**Planned, when needed: a TIFF reader of phnt's own** (Nicola, 2026-12-05). phnt installs no Pillow (numpy only); the
+redraw starts from the grid's 1024 px PNG, the size its pictures and 3D page are drawn at anyway. If the redraw's
+quality ever falls short, or a feature has to read full-size images from disk after a run (e.g. TIFFs taken in the
+Phenom UI), `render.read_tiff`: the Phenom's uncompressed TIFFs (8/16-bit grey, strips; refuses compressed ones with
+a message), about as long as `render.read_png`, used before the PNG in `overlay._base_image`. Not Pillow in the
+installer: one more dependency on every PC for no visible gain (the same discussion).
+
 ## Architecture
 
 ```

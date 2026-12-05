@@ -685,6 +685,12 @@ def test_overlay_draws_a_grid_again_from_its_saved_files(monkeypatch):
     assert cfg["layers"]["names"] == [el] and not cfg["layers"]["nearest"] and 'id="lsm" aria-pressed="true"' in html
     assert {p.name: p.read_bytes() for p in f.iterdir() if p.is_file() and p.name in before} == before
     assert api.overlay(f.name, "", None, None, "", "")["as"] == "gr_r2"          # one eds_grid: the study found
+    # O4 at the XL (2026-12-05): an element not given keeps the run's colour (O took orange beside W's vermillion)
+    a, b = g["overlay"]["elements"][:2]
+    o = api.overlay(f"{f.name}/gr", f"{a},{b}", {a: "vermillion"})
+    assert o["overlay"]["colors"] == {a: [213, 94, 0], b: g["overlay"]["colors"][b]}
+    o = api.overlay(f"{f.name}/gr", f"{a},{b}", {a: g["overlay"]["colors"][b]})          # b's colour taken: another
+    assert o["overlay"]["colors"][b] != o["overlay"]["colors"][a]
     for bad, words in (({"elements": "Xx"}, "not mapped in gr"), ({"colors": {el: "mauve"}}, "Okabe"),
                        ({"opacity": 3}, "opacity"), ({"cells": "dots"}, "blocks or smooth"),
                        ({"relief": "topography"}, "no topography images")):

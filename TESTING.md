@@ -404,6 +404,11 @@ estimate gives `point_s` from the grids since .1 (`point_times.json` in live\), 
 0.5 s live.
 First try 2026-12-05 at the XL with .1: refused, "No module named 'PIL'" (the PC's phnt has no Pillow; nothing
 written). Fixed in .2: phnt's own PNG reader.
+Result 2026-12-05 with .2: **pass, one fix.** `2_grid_r1_*` written (W vermillion, smooth, heights from the
+topography rebuilt from the EastWest PNG, NorthSouth kept out), no question, no request, the run's results unchanged;
+Pb (not mapped) and "mauve" refused with what is allowed; run_20261204_232119_288755/2_grid (before .1) redrawn with
+brightness heights. Found: O took orange (its place in the list), next to W's vermillion and hard to tell apart where
+they blend; in the run it was bluish green. Since .3 an element keeps the run's colour unless given one.
 
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the

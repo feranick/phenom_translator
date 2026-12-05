@@ -185,10 +185,32 @@ def colour(c) -> tuple:
     raise ValueError(f"colour {c!r}: [r, g, b] (0-255), '#rrggbb' or an Okabe-Ito name: " + ", ".join(PALETTE_NAMES))
 
 
+def assign(names, given=None, keep=None) -> list:
+    """Each element's colour: the one given, else the one it had (keep: the run's overlay), else the first of PALETTE
+    not yet used. At the XL (O4, 2026-12-05) W given vermillion and O, by its place, took orange: two neighbours of
+    the set side by side, where O had been bluish green in every picture of the run."""
+    cols, used = {}, set()
+    for el in names:
+        if given and el in given:
+            cols[el] = colour(given[el])
+            used.add(cols[el])
+    for el in names:
+        if el not in cols and keep and el in keep and tuple(keep[el]) not in used:
+            cols[el] = tuple(keep[el])
+            used.add(cols[el])
+    free = [c for c in PALETTE if c not in used]
+    for el in names:
+        if el not in cols:
+            cols[el] = free.pop(0) if free else PALETTE[len(cols) % len(PALETTE)]
+            used.add(cols[el])
+    return [cols[el] for el in names]
+
+
 def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_um=None, files=None, topo=None,
-          elements=None, colors=None, opacity: float = OPACITY, smooth: bool = False, log=None) -> dict | None:
+          elements=None, colors=None, opacity: float = OPACITY, smooth: bool = False, log=None,
+          keep=None) -> dict | None:
     """The overlay pictures, their JSON and the 3D page in folder, named <prefix>_...; files gets their names.
-    colors: {element: colour} for any of the elements. Returns the summary (elements, colours, ranges, cells), or None
+    colors: {element: colour} for any of the elements; keep: {element: colour} the run gave them (assign). Returns the summary (elements, colours, ranges, cells), or None
     when no map has counts."""
     from pathlib import Path
     from . import store
@@ -198,9 +220,7 @@ def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_
         return None
     cell_um = hfw_um * aw / len(xs) if hfw_um else None
     want = elements or choose(maps)
-    cols = None
-    if colors:
-        cols = [colour(colors[el]) if el in colors else PALETTE[k % len(PALETTE)] for k, el in enumerate(want)]
+    cols = assign(want, colors, keep) if (colors or keep) else None
 
     def one(tag, els, mode="blend", cs=None):
         img, info = compose(arr, maps, xs, ys, aw, ah, elements=els, mode=mode, colors=cs, opacity=opacity,
@@ -356,7 +376,9 @@ def again(folder, study: str, elements=None, colors=None, opacity=None, cells=No
     out_files: dict = {}
     ov = write(folder, prefix, f"{prefix} ({folder.name})", arr, maps, xs, ys, float(aw), float(ah),
                (r.get("setup") or {}).get("hfw_um"), out_files, topo, elements=elements, colors=colors,
-               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth")
+               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth",
+               keep=(r.get("overlay") or {}).get("colors")
+               or store.read_json(folder / files.get("overlay_json", f"{study}_overlay.json")).get("colors"))
     if ov is None:
         raise ValueError(f"{study}: every map is empty")
     return {"ok": True, "request": folder.name, "study": study, "as": prefix, "folder": str(folder),
