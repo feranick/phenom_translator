@@ -662,3 +662,68 @@ def test_the_question_says_the_topography_images(monkeypatch):
     assert "then the BSD's EastWest and NorthSouth images (its 3D relief)" in q
     api.confirm(f.name, "no")
     t.join(10)
+
+
+def test_overlay_draws_a_grid_again_from_its_saved_files():
+    # phase 7, step 4: other elements, colours, cells from the saved maps; nothing asked, the run's files kept
+    import json
+    import re
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [8, 8]}}})
+    g = res["studies"]["gr"]
+    before = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file() and p.name.startswith("gr_")}
+    el = g["elements"][-1]
+    out = api.overlay(f"{f.name}/gr", el, {el: "vermillion"}, 0.8, "smooth", "")
+    assert out["ok"], out
+    assert out["as"] == "gr_r1" and out["overlay"]["elements"] == [el] and out["overlay"]["colors"][el] == [213, 94, 0]
+    assert out["overlay"]["cells"].startswith("smoothed") and out["relief"] == "brightness"
+    for k in ("overlay", "overlay_dominant", "overlay_json", "html"):
+        assert (f / out["files"][k]).exists() and out["files"][k].startswith("gr_r1_")
+    html = (f / out["files"]["html"]).read_text(encoding="utf-8")
+    cfg = json.loads(re.search(r"const C=(\{.*?\}), TEX=", html).group(1))
+    assert cfg["layers"]["names"] == [el] and not cfg["layers"]["nearest"] and 'id="lsm" aria-pressed="true"' in html
+    assert {p.name: p.read_bytes() for p in f.iterdir() if p.is_file() and p.name in before} == before
+    assert api.overlay(f.name, "", None, None, "", "")["as"] == "gr_r2"          # one eds_grid: the study found
+    for bad, words in (({"elements": "Xx"}, "not mapped in gr"), ({"colors": {el: "mauve"}}, "Okabe"),
+                       ({"opacity": 3}, "opacity"), ({"cells": "dots"}, "blocks or smooth"),
+                       ({"relief": "topography"}, "no topography images")):
+        o = api.overlay(f"{f.name}/gr", **{"elements": "", "colors": None, "opacity": None, "cells": "",
+                                            "relief": "", **bad})
+        assert not o["ok"] and words in o["error"], (bad, o)
+    assert "no request" in api.overlay("run_nope/gr")["error"]
+
+
+def test_overlay_again_with_topography_uses_the_saved_heights_or_the_slope_images():
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5},
+                           "eds_grid": {"grid": [4, 4], "relief": "topography"}}})
+    g = res["studies"]["gr"]
+    assert (f / g["files"]["heights_npy"]).exists()
+    out = api.overlay(f"{f.name}/gr")
+    assert out["ok"] and out["relief"] == "topography", out
+    (f / g["files"]["heights_npy"]).unlink()                      # a run before 2026.12.05.1: from the PNGs
+    out = api.overlay(f"{f.name}/gr", relief="topography")
+    assert out["ok"] and out["relief"] == "topography" and "NorthSouth and EastWest" in \
+        (f / out["files"]["html"]).read_text(encoding="utf-8")
+    assert api.overlay(f"{f.name}/gr", relief="brightness")["relief"] == "brightness"
+
+
+def test_the_grid_estimate_learns_the_time_a_point_takes():
+    # O2/O3 at the XL (2026-12-04): 1.1 s a point against 0.7 s estimated from a saved profile's spot_move_s
+    from phenom_translator import plan, profile
+    s = {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}
+    assert plan.point_extra_s() is None and "point_s" not in plan.estimate("eds_grid", s, profile.load())
+    _done({"gr": s})
+    d = store.read("point_times.json")
+    assert len(d["eds_grid_extra_s"]) == 1 and d["last"]["points"] == 16
+    store.write("point_times.json", {"eds_grid_extra_s": [0.4, 0.43, 5.0]})
+    e = plan.estimate("eds_grid", s, profile.load())
+    assert plan.point_extra_s() == 0.43 and "point_s" in e
+    assert abs(e["parts_s"]["spectra"] - 16 * (plan.spectrum_s(s["eds"], profile.load()) + 0.43)) < 0.2
+
+
+def test_phnt_overlay_on_the_command_line(capsys):
+    from phenom_translator import cli
+    res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}})
+    el = res["studies"]["gr"]["elements"][0]
+    assert cli.main(["overlay", f"{f.name}/gr", "--elements", el, "--color", f"{el}=#112233", "--cells", "smooth"]) == 0
+    assert '"gr_r1"' in capsys.readouterr().out
+    assert cli.main(["overlay", f"{f.name}/gr", "--color", "nocolour"]) == 2

@@ -590,6 +590,14 @@ def _t_get_image(sess, request: str, name: str) -> dict:
     return {"_image": api.image_png(request, name), "text": api.image_where(request, name)}
 
 
+def _t_overlay(sess, target: str, elements: str = "", colors: dict = None, opacity: float = 0.0, cells: str = "",
+               relief: str = "") -> dict:
+    """An eds_grid's overlays and 3D page drawn again from its saved maps (this account's request), other choices;
+    no instrument. target "<request>/<study>"; elements up to four, comma separated; colors {element: "#rrggbb"};
+    opacity 0.05-1; cells blocks or smooth; relief brightness or topography."""
+    return api.overlay(target, elements, colors or None, opacity or None, cells, relief)
+
+
 def _t_panel_access(sess) -> dict:
     """Only when the person asks to open the operator panel in their own browser: a one-time link (5 minutes, one
     use) and the certificate's fingerprint. Give both to the person; never open the link yourself."""

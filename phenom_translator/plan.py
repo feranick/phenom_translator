@@ -15,6 +15,18 @@ def _t(prof, k):
     return float(prof["timing"][k])
 
 
+def point_extra_s() -> float | None:
+    """An eds_grid point's time beyond its live time, as the last grids took it (the runner keeps the last five in
+    point_times.json; the median), or None before any: then the profile's spot_move_s."""
+    from . import store
+    v = store.read("point_times.json").get("eds_grid_extra_s") or []
+    try:
+        v = sorted(float(x) for x in v)
+    except (TypeError, ValueError):
+        return None
+    return v[len(v) // 2] if v else None
+
+
 def image_s(acq: dict, prof: dict) -> float:
     w, h = acq.get("size_px") or [1024, 1024]
     frames = acq.get("frames", 2)
@@ -132,13 +144,18 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         nx, ny = (s.get("eds_grid") or {}).get("grid", [1, 1])
         parts["focus"] = focus_s(focus, acq, prof)
         parts["image"] = image_s(acq, prof)
-        parts["spectra"] = nx * ny * (spectrum_s(eds, prof) + _t(prof, "spot_move_s"))
+        learned = point_extra_s()
+        parts["spectra"] = nx * ny * (spectrum_s(eds, prof) + (learned if learned is not None
+                                                                else _t(prof, "spot_move_s")))
         if (s.get("eds_grid") or {}).get("relief") == "topography":
             parts["relief"] = 2 * image_s(acq, prof)       # the NorthSouth and EastWest images
     total = sum(parts.values())
     assumed = sorted({k for k, v in prof.get("timing_source", {}).items() if str(v).startswith("assumed")})
-    return {"minutes": round(total / 60.0, 2), "seconds": round(total, 1),
-            "parts_s": {k: round(v, 1) for k, v in parts.items()}, "assumed_timing": assumed}
+    out = {"minutes": round(total / 60.0, 2), "seconds": round(total, 1),
+           "parts_s": {k: round(v, 1) for k, v in parts.items()}, "assumed_timing": assumed}
+    if kind == "eds_grid" and learned is not None:
+        out["point_s"] = f"{spectrum_s(eds, prof) + learned:.2f} s a point, as the last grids took (point_times.json)"
+    return out
 
 
 def _n_focus(focus: dict, n: int) -> int:

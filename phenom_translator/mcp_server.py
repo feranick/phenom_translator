@@ -224,6 +224,16 @@ def get_image(request: str, name: str):
     return [img, where] if where else img
 
 
+@server.tool()
+def overlay(target: str, elements: str = "", colors: dict | None = None, opacity: float = 0.0, cells: str = "",
+            relief: str = "") -> dict:
+    """An eds_grid's element overlays and 3D page drawn again from its saved maps, with other choices; no
+    instrument, no question. target "<request>/<study>"; elements up to four of its maps, comma separated (default:
+    those that change most); colors {element: "#rrggbb" or an Okabe-Ito name}; opacity 0.05-1 (0: 0.6); cells blocks
+    or smooth; relief brightness or topography (default: as the run had). Writes <study>_r<N>_... beside the run's."""
+    return api.overlay(target, elements, colors or None, opacity or None, cells, relief)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--http", type=int, help="serve MCP over streamable HTTP on this port (default: stdio)")

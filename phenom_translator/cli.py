@@ -101,6 +101,15 @@ def main(argv=None) -> int:
     r.add_argument("--every", type=float, default=0.5, metavar="S")
     r.add_argument("--no-ppisim", action="store_true")
     r.add_argument("--out", default=None, metavar="FILE")
+    ov = sub.add_parser("overlay", help="an eds_grid's overlays and 3D page again from its saved files, other choices")
+    ov.add_argument("target", help="<request>/<study>, or a request with one eds_grid")
+    ov.add_argument("--elements", default="", help="up to four, e.g. W,O (default: those that change most)")
+    ov.add_argument("--color", action="append", default=[], metavar="EL=COLOUR",
+                    help="e.g. W=#e69f00 or O=vermillion (repeat for more)")
+    ov.add_argument("--opacity", type=float, default=None, help="0.05-1 (default 0.6)")
+    ov.add_argument("--cells", choices=["blocks", "smooth"], default="")
+    ov.add_argument("--relief", choices=["brightness", "topography"], default="",
+                    help="the 3D page's heights (default: as the run had them)")
     rn = sub.add_parser("run")
     rn.add_argument("file")
     rq = sub.add_parser("request")
@@ -177,6 +186,15 @@ def main(argv=None) -> int:
                 out = api.confirm(a.args[0], a.args[1], by="phnt request confirm")
         else:
             out = api.cancel(a.args[0] if a.args else None, by="phnt request cancel")
+    elif a.cmd == "overlay":
+        cols = {}
+        for c in a.color:
+            el, _, v = c.partition("=")
+            if not v:
+                print(f"--color {c!r}: EL=COLOUR, e.g. W=#e69f00", file=sys.stderr)
+                return 2
+            cols[el.strip()] = v.strip()
+        out = api.overlay(a.target, a.elements, cols, a.opacity, a.cells, a.relief)
     elif a.cmd == "jobs":
         out = api.jobs()
     elif a.cmd == "stop":

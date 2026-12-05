@@ -9,9 +9,13 @@ x = xs[i], y = ys[j] in fractions of the field WIDTH from the centre (+y down), 
                                       following its map (mode "blend"), or each cell in its strongest element's colour
                                       (mode "dominant"); cells drawn as blocks (honest about the grid) or smoothed
   legend(img, info, title)            a strip under it: a swatch, the element and its range in counts, the grid
+  write(folder, prefix, ...)          the files: <prefix>_overlay.png (blend), _overlay_dominant.png, _overlay_<El>.png,
+                                      _overlay.json and the 3D page _3d.html (relief.page with the elements as layers)
+  again(folder, study, ...)           step 4: the same from a run's saved files, other choices, no instrument (written
+                                      beside the run's own as <study>_r<N>_...; the run's files are kept)
 
 Colours: Okabe & Ito's set, readable with the common colour-vision deficiencies (Nicola chose it, 2026-12-04).
-numpy and render.py only.
+numpy and render.py; write and again also relief.py and the run's files.
 """
 from __future__ import annotations
 
@@ -163,3 +167,189 @@ def legend(img, info: dict, title: str = "", cell_um=None) -> np.ndarray:
     note = "net counts at each point (no quantification)"
     render.text(strip, 6 * sc, 4 * sc + line * (rows + 1), note, (110, 110, 110), sc)
     return np.concatenate([img, strip], axis=0)
+
+
+def colour(c) -> tuple:
+    """A colour given as [r, g, b] (0-255), "#rrggbb" or one of PALETTE_NAMES."""
+    if isinstance(c, str):
+        t = c.strip().lower()
+        if t in PALETTE_NAMES:
+            return PALETTE[PALETTE_NAMES.index(t)]
+        if len(t) == 7 and t[0] == "#":
+            try:
+                return tuple(int(t[k:k + 2], 16) for k in (1, 3, 5))
+            except ValueError:
+                pass
+    elif isinstance(c, (list, tuple)) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 255 for v in c):
+        return tuple(int(round(v)) for v in c)
+    raise ValueError(f"colour {c!r}: [r, g, b] (0-255), '#rrggbb' or an Okabe-Ito name: " + ", ".join(PALETTE_NAMES))
+
+
+def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_um=None, files=None, topo=None,
+          elements=None, colors=None, opacity: float = OPACITY, smooth: bool = False, log=None) -> dict | None:
+    """The overlay pictures, their JSON and the 3D page in folder, named <prefix>_...; files gets their names.
+    colors: {element: colour} for any of the elements. Returns the summary (elements, colours, ranges, cells), or None
+    when no map has counts."""
+    from pathlib import Path
+    from . import store
+    folder = Path(folder)
+    files = {} if files is None else files
+    if not maps or not any(np.nansum(m) > 0 for m in maps.values()):
+        return None
+    cell_um = hfw_um * aw / len(xs) if hfw_um else None
+    want = elements or choose(maps)
+    cols = None
+    if colors:
+        cols = [colour(colors[el]) if el in colors else PALETTE[k % len(PALETTE)] for k, el in enumerate(want)]
+
+    def one(tag, els, mode="blend", cs=None):
+        img, info = compose(arr, maps, xs, ys, aw, ah, elements=els, mode=mode, colors=cs, opacity=opacity,
+                            smooth=smooth)
+        if hfw_um:
+            img = render.scale_bar(img, hfw_um / img.shape[1])
+        render.png(folder / f"{prefix}_{tag}.png", legend(img, info, title, cell_um))
+        return info
+
+    info = one("overlay", want, cs=cols)
+    files["overlay"] = f"{prefix}_overlay.png"
+    order = [info["colors"][el] for el in info["elements"]]
+    one("overlay_dominant", info["elements"], "dominant", order)
+    files["overlay_dominant"] = f"{prefix}_overlay_dominant.png"
+    for el in info["elements"]:
+        one(f"overlay_{el}", [el], cs=[info["colors"][el]])        # its colour in the others too (O1)
+    files["overlay_elements"] = [f"{prefix}_overlay_{el}.png" for el in info["elements"]]
+    store.write_json(folder / f"{prefix}_overlay.json", {"study": title, **info, "cell_um": cell_um,
+                                                         "palette": "Okabe-Ito"})
+    files["overlay_json"] = f"{prefix}_overlay.json"
+    # the 3D page (phase 7 step 2): heights from the image's brightness (a picture, not a measurement) or the
+    # field's topography; the same elements as layers to turn on and off
+    try:
+        from . import relief
+        g = np.asarray(arr, float)
+        g = g.mean(axis=-1) if g.ndim == 3 else g
+        ext = [hfw_um or float(g.shape[1]), (hfw_um or float(g.shape[1])) * g.shape[0] / g.shape[1]]
+        src = "topography" if topo and topo.get("z") is not None else "brightness"
+        z = topo["z"] if src == "topography" else relief.from_brightness(g)
+        lay = layers(maps, info, xs, ys, aw, ah, g.shape)
+        note = ("Colours: EDS net counts per point (" + ", ".join(info["elements"]) + "), no quantification."
+                + (" " + topo["one_direction"][0].upper() + topo["one_direction"][1:] + "."
+                   if src == "topography" and topo.get("one_direction") else ""))
+        html = relief.page(g, z, ext, title, src, note=note, layers=lay)
+        (folder / f"{prefix}_3d.html").write_text(html, encoding="utf-8")
+        files["html"] = f"{prefix}_3d.html"
+    except Exception as ex:  # noqa: BLE001 - the pictures stand without the page
+        if log:
+            log(f"3D page: {type(ex).__name__}: {ex}")
+    return {k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")}
+
+
+def _base_image(folder, files: dict):
+    """The grid's image at full size: its TIFF (PIL reads the Phenom's), else the preview PNG."""
+    from PIL import Image
+    for key in ("tiff", "png"):
+        p = folder / files[key] if files.get(key) else None
+        if p is not None and p.exists():
+            try:
+                with Image.open(p) as im:
+                    a = np.asarray(im)
+                return a if a.ndim == 2 else a[..., :3].mean(axis=-1)
+            except (OSError, ValueError):
+                continue
+    raise ValueError("the grid's image is not in the run's folder (neither its TIFF nor its PNG)")
+
+
+def _topography(folder, study: str, r: dict):
+    """The field's heights again: <study>_heights.npy (since 2026.12.05.1), else from the EastWest and NorthSouth
+    previews, a pair the run found to be the normal image over again left out as it was."""
+    from . import relief
+    p = folder / f"{study}_heights.npy"
+    rel = r.get("relief") or {}
+    out = {"one_direction": rel.get("one_direction")}
+    if p.exists():
+        out["z"] = np.load(p)
+        return out
+    from PIL import Image
+    use = {}
+    for det in ("EastWest", "NorthSouth"):
+        like = (rel.get("likeness_to_normal") or {}).get(det)
+        f = folder / f"{study}_{det.lower()}.png"
+        if f.exists() and (like is None or like <= relief.DEAD_PAIR_LIKENESS):
+            with Image.open(f) as im:
+                use[det] = np.asarray(im.convert("L"), float)
+    if not use:
+        return None
+    out["z"] = relief.from_slopes(use.get("NorthSouth"), use.get("EastWest"), n=relief.SHADE_GRID)
+    if len(use) == 1 and not out["one_direction"]:
+        out["one_direction"] = (f"heights from the {next(iter(use))} slope only: relief across it is seen, relief "
+                                "along it is smoothed")
+    return out
+
+
+def again(folder, study: str, elements=None, colors=None, opacity=None, cells=None, relief_from=None) -> dict:
+    """An eds_grid's overlays and 3D page drawn again from its saved files (results.json, <study>_maps.npy/.json,
+    its image, its topography), with other elements, colours, opacity, cells or heights; nothing from the instrument.
+    Written as <study>_r<N>_..., N the next free number: the run's own files stay as they were."""
+    from pathlib import Path
+    from . import store
+    folder = Path(folder)
+    res = store.read_json(folder / "results.json")
+    r = (res.get("studies") or {}).get(study)
+    if r is None:
+        have = [n for n, x in (res.get("studies") or {}).items() if x.get("kind") == "eds_grid"]
+        raise ValueError(f"no study {study!r} in {folder.name}" + (f": its eds_grid studies: {', '.join(have)}"
+                                                                     if have else ": it has no eds_grid"))
+    if r.get("kind") != "eds_grid" or not r.get("ok"):
+        raise ValueError(f"{study} is a {r.get('kind')} study{'' if r.get('ok') else ' that did not finish'}: "
+                         "only a finished eds_grid has maps to draw")
+    files = r.get("files") or {}
+    mj = store.read_json(folder / files.get("maps_json", f"{study}_maps.json"))
+    names = list(mj.get("elements") or [])
+    try:
+        stack = np.load(folder / files.get("maps_npy", f"{study}_maps.npy"))
+        maps = {el: stack[k] for k, el in enumerate(names)}
+    except (OSError, ValueError, IndexError):
+        maps = {el: np.asarray(v, float) for el, v in (mj.get("maps") or {}).items()}
+    if not maps:
+        raise ValueError(f"{study}: no element maps saved")
+    if elements:
+        elements = [str(e).strip() for e in elements if str(e).strip()]
+        bad = [e for e in elements if e not in maps]
+        if bad:
+            raise ValueError(f"{', '.join(bad)} not mapped in {study}: its maps are {', '.join(names)}")
+        if len(elements) > MAX_ELEMENTS:
+            raise ValueError(f"at most {MAX_ELEMENTS} elements (the 3D page has four layers)")
+    if colors:
+        bad = [e for e in colors if e not in maps]
+        if bad:
+            raise ValueError(f"colours for {', '.join(bad)}, not mapped in {study}: its maps are {', '.join(names)}")
+        for c in colors.values():
+            colour(c)
+    if opacity is not None and not 0.05 <= float(opacity) <= 1.0:
+        raise ValueError("opacity: 0.05-1")
+    cells = cells or "blocks"
+    if cells not in ("blocks", "smooth"):
+        raise ValueError("cells: blocks or smooth")
+    had = (r.get("relief") or {}).get("source", "brightness")
+    relief_from = relief_from or had
+    if relief_from not in ("brightness", "topography"):
+        raise ValueError("relief: brightness or topography")
+    topo = None
+    if relief_from == "topography":
+        topo = _topography(folder, study, r)
+        if not topo:
+            raise ValueError(f"{study} has no topography images (its eds_grid ran without relief: topography)")
+    xs, ys = mj.get("spots_x"), mj.get("spots_y")
+    aw, ah = r.get("area") or [1.0, 0.625]
+    arr = _base_image(folder, files)
+    k = 1
+    while (folder / f"{study}_r{k}_overlay.json").exists():
+        k += 1
+    prefix = f"{study}_r{k}"
+    out_files: dict = {}
+    ov = write(folder, prefix, f"{prefix} ({folder.name})", arr, maps, xs, ys, float(aw), float(ah),
+               (r.get("setup") or {}).get("hfw_um"), out_files, topo, elements=elements, colors=colors,
+               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth")
+    if ov is None:
+        raise ValueError(f"{study}: every map is empty")
+    return {"ok": True, "request": folder.name, "study": study, "as": prefix, "folder": str(folder),
+            "maps": names, "relief": "topography" if topo else "brightness", "overlay": ov, "files": out_files}

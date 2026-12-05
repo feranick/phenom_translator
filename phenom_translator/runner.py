@@ -2587,6 +2587,7 @@ class Run:
         total, cube, counts_map, done, first_beam = None, {}, np.zeros((ny, nx)), 0, None
         self._partial = {"name": name, "kind": "eds_grid", "setup": set_, "points": [], "of": nx * ny}
         found = set(e["elements"] or [])
+        t_points = time.time()
         try:
             for j, y in enumerate(ys):
                 order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)     # snake: shorter beam jumps
@@ -2612,6 +2613,7 @@ class Run:
                 self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
+        self._learn_point_time(time.time() - t_points, done, e)
         # the field's topography for the 3D page (phase 7 step 3): the BSD's EastWest and NorthSouth images, after
         # the grid so that its spots are placed on the image taken before it
         topo = None
@@ -2705,57 +2707,41 @@ class Run:
         if not use:
             raise RuntimeError("neither difference image follows the slopes")
         out["z"] = relief.from_slopes(use.get("NorthSouth"), use.get("EastWest"), n=relief.SHADE_GRID)
+        np.save(self.folder / f"{name}_heights.npy", out["z"])          # for phnt overlay (step 4)
+        files["heights_npy"] = f"{name}_heights.npy"
         if len(use) == 1:
             out["one_direction"] = ("heights from the " + next(iter(use)) + " slope only: relief across it is seen, "
                                     "relief along it is smoothed")
         return out
 
-    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files, topo=None) -> dict | None:
-        """The element maps in colour over the grid's own image (phase 7, step 1, 2026-12-04): <name>_overlay.png
-        (the strongest elements blended), <name>_overlay_dominant.png (each cell its strongest element's colour), one
-        <name>_overlay_<El>.png each, <name>_overlay.json; cells as blocks, Okabe-Ito colours (Nicola's choices)."""
-        from . import overlay, render
-        if not maps or not any(np.nansum(m) > 0 for m in maps.values()):
-            return None
-        hfw = set_.get("hfw_um")
-        cell_um = hfw * aw / len(xs) if hfw else None
+    POINT_TIMES = "point_times.json"
+    POINT_TIMES_KEEP = 5
 
-        def one(tag, elements=None, mode="blend", colors=None):
-            img, info = overlay.compose(arr, maps, xs, ys, aw, ah, elements=elements, mode=mode, colors=colors)
-            if hfw:
-                img = render.scale_bar(img, hfw / img.shape[1])
-            render.png(self.folder / f"{name}_{tag}.png", overlay.legend(img, info, f"{name}", cell_um))
-            return info
-
-        info = one("overlay")
-        files["overlay"] = f"{name}_overlay.png"
-        one("overlay_dominant", info["elements"], "dominant")
-        files["overlay_dominant"] = f"{name}_overlay_dominant.png"
-        for el in info["elements"]:
-            one(f"overlay_{el}", [el], colors=[info["colors"][el]])    # its colour in the others too (O1)
-        files["overlay_elements"] = [f"{name}_overlay_{el}.png" for el in info["elements"]]
-        store.write_json(self.folder / f"{name}_overlay.json", {"study": name, **info, "cell_um": cell_um,
-                                                                "palette": "Okabe-Ito"})
-        files["overlay_json"] = f"{name}_overlay.json"
-        # the 3D page (phase 7 step 2): the image's brightness as heights, the same elements as layers to turn on
-        # and off; for one field the brightness is a picture, not a measurement (said on the page)
+    def _learn_point_time(self, seconds: float, points: int, e: dict) -> None:
+        """An eds_grid's time per point beyond its spectrum's (plan.spectrum_s: the beam parked, the readback, the
+        spectrum read), kept in live\\point_times.json (the last five grids, by any account) for the estimate: at the
+        XL 1.1 s a point at 0.5 s live (O2/O3, 2026-12-04) against 0.7 s estimated from a saved profile's spot_move_s."""
+        if points < 16 or seconds <= 0:
+            return
         try:
-            from . import relief
-            g = np.asarray(arr, float)
-            g = g.mean(axis=-1) if g.ndim == 3 else g
-            ext = [hfw or float(g.shape[1]), (hfw or float(g.shape[1])) * g.shape[0] / g.shape[1]]
-            src = "topography" if topo and "z" in topo else "brightness"
-            z = topo["z"] if src == "topography" else relief.from_brightness(g)
-            lay = overlay.layers(maps, info, xs, ys, aw, ah, g.shape)
-            note = ("Colours: EDS net counts per point (" + ", ".join(info["elements"]) + "), no quantification."
-                    + (" " + topo["one_direction"][0].upper() + topo["one_direction"][1:] + "."
-                       if src == "topography" and topo.get("one_direction") else ""))
-            html = relief.page(g, z, ext, f"{name} ({self.folder.name})", src, note=note, layers=lay)
-            (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
-            files["html"] = f"{name}_3d.html"
-        except Exception as ex:  # noqa: BLE001 - the pictures stand without the page
-            self.log(f"3D page: {type(ex).__name__}: {ex}")
-        return {k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")}
+            from . import plan, profile
+            spec = plan.spectrum_s(e, profile.load())          # the live time, its real time and overhead
+            extra = round(max(seconds / points - spec, 0.0), 3)
+            d = store.read(self.POINT_TIMES)
+            keep = (list(d.get("eds_grid_extra_s") or []) + [extra])[-self.POINT_TIMES_KEEP:]
+            store.write(self.POINT_TIMES, {"eds_grid_extra_s": keep, "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                           "last": {"seconds": round(seconds, 1), "points": points,
+                                                    "live_s": e["live_s"]}})
+        except Exception as ex:  # noqa: BLE001 - the estimate is not worth a failed grid
+            self.log(f"point times: {type(ex).__name__}: {ex}")
+
+    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files, topo=None) -> dict | None:
+        """The element maps in colour over the grid's own image and the 3D page (phase 7, steps 1-3; overlay.write):
+        <name>_overlay.png (the strongest elements blended), <name>_overlay_dominant.png, one <name>_overlay_<El>.png
+        each, <name>_overlay.json, <name>_3d.html; cells as blocks, Okabe-Ito colours (Nicola's choices)."""
+        from . import overlay
+        return overlay.write(self.folder, name, f"{name} ({self.folder.name})", arr, maps, xs, ys, aw, ah,
+                             set_.get("hfw_um"), files, topo, log=self.log)
 
     def run_eds_energy(self, name: str, s: dict) -> dict:
         """The energy axis from a sample of known elements: a spectrum over the field (or at eds.spots[0]), the

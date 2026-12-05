@@ -580,7 +580,14 @@ a browser (WebGL, SwiftShader) on the fake XL: the layers sit on the particles a
 **O2/O3 at the XL (2026.12.04.23):** O3 passes. O2: the colours mixed by weight came out olive and teal where W and O
 overlap, not the legend's; the page now colours each cell in its strongest element's colour (as the 2D dominant
 picture), with Mix colours and Smooth cells as buttons, and the mixed opacity as in 2D. Placement checked (within
-1-2.5 µm). Next: step 4 (`phnt overlay`, re-rendering a run's pages with these choices), step 5 (montage grids).
+1-2.5 µm).
+
+**Step 4 written in 2026.12.05.1:** `phnt overlay <request>/<study>` and the MCP tool `overlay` (and the session's):
+`overlay.again` reads the run's files and calls `overlay.write`, the same function the runner now uses; other
+elements, colours, opacity, cells or heights; written as `<study>_r<N>_...`, the run's own files untouched. A
+topography grid keeps its heights (`_heights.npy`); older runs get them from the slope PNGs. With it, the grid's
+estimate learns its time per point (live\point_times.json, the median of the last five grids). O4 at the XL next;
+then step 5 (montage grids).
 
 ## Architecture
 

@@ -19,7 +19,7 @@ import socket
 import sys
 
 SERVER_ARGS = ["-m", "phenom_translator.mcp_server"]
-TOOLS = ["cancel", "confirm", "end_survey", "get_image", "holder_map", "instrument", "jobs", "panel_access",
+TOOLS = ["cancel", "confirm", "end_survey", "get_image", "holder_map", "instrument", "jobs", "overlay", "panel_access",
          "run_studies", "start_survey", "study_format", "study_status", "survey_format", "survey_status",
          "validate_studies", "validate_survey"]
 

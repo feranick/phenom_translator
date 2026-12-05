@@ -684,6 +684,31 @@ def jobs(n: int = 10) -> dict:
     return {"ok": True, "holder": h, "panel_running": runner.panel_alive(), "requests": rows}
 
 
+def overlay(target: str, elements=None, colors=None, opacity=None, cells: str = "", relief: str = "") -> dict:
+    """An eds_grid's overlays and 3D page drawn again from its saved files (phase 7, step 4): target
+    "<request>/<study>" (or a request with one eds_grid). Read only for the instrument: nothing is asked or moved;
+    the new files are <study>_r<N>_... beside the run's own."""
+    from . import overlay as ov
+    req, _, study = str(target or "").strip().replace("\\", "/").partition("/")
+    f = _folder(req) if req else None
+    if f is None:
+        return {"ok": False, "error": f"no request {req!r}: give <request>/<study>, e.g. run_20261204_235524_5cd32a/2_grid"}
+    if not study:
+        grids = [n for n, r in (store.read_json(f / "results.json").get("studies") or {}).items()
+                 if r.get("kind") == "eds_grid"]
+        if len(grids) != 1:
+            return {"ok": False, "error": f"{f.name} has {len(grids)} eds_grid studies ({', '.join(grids) or 'none'}): "
+                                          "give <request>/<study>"}
+        study = grids[0]
+    if isinstance(elements, str):
+        elements = [e for e in elements.replace(" ", ",").split(",") if e]
+    try:
+        return ov.again(f, study, elements=elements or None, colors=colors or None, opacity=opacity,
+                        cells=cells or None, relief_from=relief or None)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+
 def image_png(request: str, name: str) -> bytes:
     """A study's image as PNG bytes: the preview the runner wrote (at most 1024 px on its longer side)."""
     f = _folder(request)

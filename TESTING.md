@@ -393,6 +393,16 @@ Result 2026-12-04 at the XL with .22 (the same run as O2): **pass.** Both images
 came out as the plain image (likeness 0.936) and was left out, EastWest used, the page saying so. Found: the question
 did not name the two images (fixed in .23).
 
+**O4 Drawing a grid again** (2026.12.05.1, phase 7 step 4). On a finished `eds_grid` (e.g. run_20261204_235524_5cd32a,
+which has topography; runs before .1 have no `_heights.npy`, so the heights come from the slope PNGs), from the chat
+(`overlay` with "<request>/<study>") or on the PC: `phnt overlay run_20261204_235524_5cd32a/2_grid --elements W,O
+--color W=vermillion --cells smooth`. Pass: no question, nothing moved or set; `2_grid_r1_overlay.png`, `_dominant`,
+one per element, `_overlay.json` and `_r1_3d.html` written next to the run's own files, which are unchanged; W in
+vermillion and O in its usual colour, smooth cells (Smooth cells pressed on the page); a second call writes `_r2_`; an
+element the run did not map, or a colour that is not one, refused with what is allowed. Also: the next `eds_grid`'s
+estimate gives `point_s` from the grids since .1 (`point_times.json` in live\), close to the ~1.1 s a point seen at
+0.5 s live.
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

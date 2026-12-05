@@ -94,6 +94,37 @@
   }
  },
  {
+  "name": "overlay",
+  "description": "An eds_grid's overlays and 3D page drawn again from its saved maps (this account's request), other choices; no instrument. target \"<request>/<study>\"; elements up to four, comma separated; colors {element: \"#rrggbb\"}; opacity 0.05-1; cells blocks or smooth; relief brightness or topography.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "string"
+    },
+    "elements": {
+     "type": "string"
+    },
+    "colors": {
+     "type": "object"
+    },
+    "opacity": {
+     "type": "number"
+    },
+    "cells": {
+     "type": "string"
+    },
+    "relief": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "target"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
   "name": "pair",
   "description": "Pair this chat with the session: the code from the line the session window shows (the client checks the certificate against the line's fingerprint before it sends this).",
   "inputSchema": {
