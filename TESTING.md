@@ -460,6 +460,15 @@ this crowded field gives; estimate 4.6 min against 5.0; all four overlaps stitch
 a second move (`first_error_um`, `corrected`): does it bring them closer (error_um under first_error_um, ideally under
 2 µm)? If the second move lands as far off as the first, the stage's error is not systematic and the correction only
 costs time: take it out again and keep the warning.
+Result 2026-12-05 with .7 (run_20261205_150843_22fae8, 3 x 3 at 100 µm, 40 s): **the correction does not help**:
+every read-back lies on a 10 µm grid (-90, -80, 0, 50, 60, 80, 90 µm); asked for 85 the stage went to 90, the second
+move aimed at 80 went to 80 (5 µm off either way); in y from 50 (3.1 off) to 60 (6.9 off). Every stage error so far
+is at most 7.07 µm, half the grid's diagonal. Taken out in .8; the steps made whole multiples of 10 µm instead (80 x 50
+µm here). Stitch: 6 of 12 overlaps measured.
+
+**O8 Montage steps on the stage's grid** (2026.12.05.8). The same 3 x 3 at 100 µm: steps 80 x 50 µm (`step_um`,
+`overlap_um` [20, 12.5]); each tile's `error_um` the same for all tiles (home's own offset from the grid) and the
+read-backs exactly 80 and 50 µm apart; more of the 12 overlaps measured than O7's 6, the residual small.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

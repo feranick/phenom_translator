@@ -124,30 +124,19 @@ def test_a_montages_grids_drawn_again_and_its_counts(monkeypatch):
     assert "no topography" in api.overlay(f"{f.name}/mt", relief="topography")["error"]
 
 
-def test_a_tile_far_from_its_place_gets_one_correcting_move():
-    # O5 at the XL (2026-12-05): tiles 5-7 µm off their places left 2.5 µm of a 9.4 µm overlap to match
-    fake.set_state(stage_error_m=5e-6)
-    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15}}})
+def test_a_montages_steps_are_whole_multiples_of_the_stages_grid():
+    # O7 at the XL (2026-12-05): every read-back on a 10 µm grid; asked for 85 µm the stage went to 80 or 90, a second
+    # move aimed past the target landed on the grid again: steps of 80 and 50 µm land where planned
+    p = profile.load()
+    assert plan.montage_step(100, 62.5, 0.15, p) == (80.0, 50.0) and plan.montage_step(200, 200, 0.15, p) == (170.0, 170.0)
+    res, f = _done({"mt": {**IMG, "kind": "montage", "acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 100},
+                           "montage": {"tiles": [2, 2], "overlap": 0.15}}})
     m = res["studies"]["mt"]
-    assert m["ok"], m
-    tried = [p for p in m["points"] if "first_error_um" in p]
-    assert tried, [p["error_um"] for p in m["points"]]
-    for p in tried:
-        assert p["first_error_um"] > runner.Run.MONTAGE_CORRECT_UM
-        assert p["corrected"] == (p["error_um"] < p["first_error_um"])
-        first = [p["first_at_um"][0] - p["target_um"][0], p["first_at_um"][1] - p["target_um"][1]]
-        assert np.hypot(*first) == pytest.approx(p["first_error_um"], abs=0.02)     # the target stays the tile's place
-    fake.set_state(stage_error_m=1e-6)
-    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15}}})
-    assert not any("first_error_um" in p for p in res["studies"]["mt"]["points"])     # within 2 µm: one move
-
-
-def test_a_small_overlap_is_warned():
-    v = api.validate({"a": {"kind": "montage", "acquire": {"hfw_um": 100, "size_px": [1920, 1200]},
+    assert m["ok"] and m["step_um"] == [80.0, 50.0] and m["overlap_um"] == [20.0, 12.5], m.get("step_um")
+    assert not any("first_error_um" in t for t in m["points"])                   # one move a tile
+    v = api.validate({"a": {"kind": "montage", "acquire": {"hfw_um": 12, "size_px": [1920, 1200]},
                             "montage": {"tiles": [2, 2]}},
                       "b": {"kind": "montage", "acquire": {"hfw_um": 100, "size_px": [1920, 1200]},
-                            "montage": {"tiles": [2, 1]}},
-                      "c": {"kind": "montage", "acquire": {"hfw_um": 300}, "montage": {"tiles": [2, 2]}}})
-    assert any("9.4 µm" in w and "overlap 0.24" in w for w in v["a"]["warnings"])
-    assert not any("overlap of" in w for w in v["b"]["warnings"])          # one row: only the 15 µm across
-    assert not any("overlap of" in w for w in v["c"]["warnings"])
+                            "montage": {"tiles": [3, 3]}}})
+    assert any("10 µm grid" in e and "hfw_um 18.8 or more" in e for e in v["a"]["errors"])
+    assert v["b"]["ok"] and not v["b"]["warnings"]

@@ -61,13 +61,25 @@ def hfw_um(acq: dict, prof: dict) -> float:
     return prof["ranges"]["hfw_um"][1] / 2  # unknown until run time: a mid-range guess
 
 
+def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[float, float]:
+    """A montage's steps (µm): the field less the overlap, down to a whole multiple of ranges.stage_step_um (the
+    stage's grid: the tiles then land exactly where planned from each other, the overlap a little larger); 0 where
+    the field less the overlap is under one pitch (validation refuses that)."""
+    q = float(prof["ranges"].get("stage_step_um") or 0)
+    sx, sy = fw * (1 - overlap), fh * (1 - overlap)
+    if q > 0:
+        sx, sy = q * math.floor(sx / q + 1e-6), q * math.floor(sy / q + 1e-6)
+    return sx, sy
+
+
 def montage_grid(s: dict, prof: dict) -> tuple[int, int, tuple[float, float]]:
     """(nx, ny, (width_um, height_um)) of a montage."""
     m, acq = s.get("montage") or {}, s.get("acquire") or {}
     w_px, h_px = acq.get("size_px") or [1024, 1024]
     fw = hfw_um(acq, prof)
     fh = fw * h_px / w_px
-    step_x, step_y = fw * (1 - m.get("overlap", 0.15)), fh * (1 - m.get("overlap", 0.15))
+    step_x, step_y = montage_step(fw, fh, m.get("overlap", 0.15), prof)
+    step_x, step_y = step_x or fw, step_y or fh
     if "tiles" in m:
         nx, ny = m["tiles"]
     else:

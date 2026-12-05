@@ -512,19 +512,16 @@ def _cross_checks(kind, s, prof, errors, warnings):
             if math.hypot(*ext) / 2 > lim["max_move_mm"] * 1000:
                 errors.append(f"montage: its corners are {math.hypot(*ext) / 2000:.2f} mm from home, beyond "
                               f"limits.max_move_mm {lim['max_move_mm']} mm")
-            # the stage lands a few µm from a tile's place (O5 at the XL, 2026-12-05: 5-7 µm; a 9.4 µm overlap kept
-            # 2.5 µm and was not matched): an overlap near that is placed by the stage alone, to ~1 µm
             acq = s.get("acquire") or {}
             w_px, h_px = acq.get("size_px") or [1024, 1024]
             fw = plan.hfw_um(acq, prof)
+            q = float(prof["ranges"].get("stage_step_um") or 0)
             ovl = m.get("overlap", 0.15)
-            sides = ([fw] if nx > 1 else []) + ([fw * h_px / w_px] if ny > 1 else [])
-            if sides and min(sides) * ovl < OVERLAP_MIN_UM:
-                need = min(0.5, math.ceil(100 * OVERLAP_MIN_UM / min(sides)) / 100)
-                warnings.append(f"montage: an overlap of {min(sides) * ovl:.1f} µm between tiles is close to how far "
-                                f"the stage may land from a tile's place (a few µm): too little may be left to "
-                                f"match, the tiles then placed by the stage's read-back (~1 µm); overlap {need:g} "
-                                f"gives {OVERLAP_MIN_UM:g} µm")
+            sx, sy = plan.montage_step(fw, fw * h_px / w_px, ovl, prof)
+            if q and ((nx > 1 and sx < q) or (ny > 1 and sy < q)):
+                need = q / (1 - ovl) * (w_px / h_px if ny > 1 else 1.0)
+                errors.append(f"montage: the stage moves on a {q:g} µm grid (ranges.stage_step_um): the field less "
+                              f"its overlap is under one step; hfw_um {need:.3g} or more")
     if kind == "series" and "count" not in (s.get("series") or {}):
         errors.append("series.count is required")
     if kind == "calibration":
@@ -539,9 +536,6 @@ def _cross_checks(kind, s, prof, errors, warnings):
         if t == "navcam_offset":
             from . import images
             errors.extend(images.offset_errors(c, prof))
-
-
-OVERLAP_MIN_UM = 15.0     # a montage's overlap below this warned: the stage lands within a few µm (O5)
 
 
 def _check_eds_wd(setup, prof, errors, warnings):

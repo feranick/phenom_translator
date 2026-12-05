@@ -1326,32 +1326,11 @@ class Run:
                 self.a.exclusive_get(f"phnt: {self.id}")
                 self._exclusive = True
 
-    MONTAGE_CORRECT_UM = 2.0
-
-    def goto(self, x_um: float, y_um: float, correct_um: float | None = None) -> dict:
+    def goto(self, x_um: float, y_um: float) -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
-        read back. Returns {target_um, at_um, error_um}. correct_um: when the read-back is further than that from the
-        target, one more move aimed past it by the error (target + (target - at)): at_um is then where the
-        stage is, closer or not (first_at_um, first_error_um; corrected: whether it came closer): a montage's tiles
-        (O5 at the XL, 2026-12-05: tiles 5-7 µm off left 2.5 µm of a 9.4 µm overlap to match)."""
-        first = self._goto(x_um, y_um)
-        if correct_um is None or first["error_um"] <= correct_um:
-            return first
-        ax, ay = first["at_um"]
-        try:
-            again = self._goto(2 * x_um - ax, 2 * y_um - ay)
-        except Stop:
-            raise
-        except RuntimeError as e:                     # past the limits or the stroke by the few µm aimed beyond
-            self.check()
-            return dict(first, corrected=f"not: {e}")
-        again["target_um"] = [x_um, y_um]
-        again["error_um"] = round(math.hypot(again["at_um"][0] - x_um, again["at_um"][1] - y_um), 2)
-        # where the stage is now, closer or not (keeping the first reading would misplace the tile by the gap)
-        return dict(again, first_at_um=first["at_um"], first_error_um=first["error_um"],
-                    corrected=again["error_um"] < first["error_um"])
-
-    def _goto(self, x_um: float, y_um: float) -> dict:
+        read back. Returns {target_um, at_um, error_um}. The XL's stage lands on a 10 µm grid (O7, 2026-12-05:
+        error_um up to 7.07 µm, half the grid's diagonal; a second move aimed past the target lands on the grid
+        again): a montage's steps are whole multiples of ranges.stage_step_um (plan.montage_step)."""
         if self.home is None:
             raise RuntimeError("no start position yet (the sample is under the NavCam): moves are made under the SEM")
         lim = self.prof["limits"]["max_move_mm"] * 1000.0
@@ -1850,7 +1829,7 @@ class Run:
         nx, ny, _ = plan.montage_grid(s, self.prof)
         fw, fh = self._field_um(acq)
         ov = float(m.get("overlap", 0.15))
-        sx, sy = fw * (1 - ov), fh * (1 - ov)
+        sx, sy = plan.montage_step(fw, fh, ov, self.prof)          # whole multiples of the stage's grid (O7)
         w, h = acq["size_px"]
         px = fw / w
         f = s.get("focus") if "focus" in s else None
@@ -1858,14 +1837,14 @@ class Run:
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
         relief_src = m.get("relief", "brightness")
         topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
-        grid = self._montage_grid_setup(s, acq, m, ov, fw, fh) if m.get("eds_grid") else None
+        grid = self._montage_grid_setup(s, acq, m, sx, sy, fw) if m.get("eds_grid") else None
         tiles, at, shots = {}, {}, []
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
         spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
         for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
             x, y = montage_offset(i, j, nx, ny, sx, sy)
             t = [time.time()]
-            pos = self.goto(x, y, correct_um=self.MONTAGE_CORRECT_UM)
+            pos = self.goto(x, y)
             t.append(time.time())
             focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
             t.append(time.time())
@@ -1912,7 +1891,8 @@ class Run:
         redo0 = self._partial.get("retaken_first_tile")
         out = {"ok": True, "kind": "montage", **({"retaken_first_tile": redo0} if redo0 else {}),
                "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
-               "step_um": [round(sx, 3), round(sy, 3)], "pixel_um": round(px, 5), "setup": set_,
+               "step_um": [round(sx, 3), round(sy, 3)],
+               "overlap_um": [round(fw - sx, 2), round(fh - sy, 2)], "pixel_um": round(px, 5), "setup": set_,
                "tile_files": [p["files"].get("tiff") for p in shots],
                "seconds_in": {k: round(v, 1) for k, v in spent.items() if k != "eds" or grid}}
         if eds_out:
@@ -2032,23 +2012,23 @@ class Run:
                    points=shots)
         return out
 
-    def _montage_grid_setup(self, s, acq, m, ov, fw, fh) -> dict:
-        """A montage's grids (phase 7 step 5): each tile's grid covers its own share of the montage, the tile less
-        the overlap (aw = 1 - overlap of its width; the height likewise, at most the live view's frame, where the
-        spots are set): the grids meet between tiles and no point is counted twice."""
+    def _montage_grid_setup(self, s, acq, m, sx, sy, fw) -> dict:
+        """A montage's grids (phase 7 step 5): each tile's grid covers its own share of the montage, one step of it
+        (aw = step / width; the height likewise, at most the live view's frame, where the spots are set): the grids
+        meet between tiles and no point is counted twice."""
         self._eds_ready()
         e = self._eds_settings(s)
         gx, gy = (int(v) for v in m["eds_grid"])
         frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
-        aw = 1.0 - ov
-        want = (1.0 - ov) * fh / fw
+        aw = sx / fw
+        want = sy / fw
         ah = min(want, frame[1] / frame[0])
         kv = self.a.high_tension()["kv"]
         self._eds_view()
         return {"e": e, "kv": kv, "corr": self.eds_corr(kv), "aw": aw, "ah": ah, "want_ah": want,
                 "xs": [(-aw / 2 + (i + 0.5) * aw / gx) for i in range(gx)],
                 "ys": [(-ah / 2 + (j + 0.5) * ah / gy) for j in range(gy)],
-                "cube": {}, "total": None, "points": 0, "first_beam": None, "field_um": [fw, fh]}
+                "cube": {}, "total": None, "points": 0, "first_beam": None, "field_um": [fw]}
 
     def _montage_maps(self, name, grid, order, nx, ny, seconds) -> dict | None:
         """The montage's element maps: the elements from the sum of every tile's points (or those given), each point
