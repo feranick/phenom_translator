@@ -343,7 +343,7 @@ def test_a_good_autofocus_stands():
 def test_the_wd_is_put_back_before_the_field():
     import inspect
     src = inspect.getsource(runner.Run.restore)
-    assert src.index('("wd_m", self.a.set_wd)') < src.index('("hfw_m", self.a.set_hfw)')
+    assert src.index('("wd_m", self.a.set_wd)') < src.index('("hfw_m", self.hfw_safe)')
 
 
 def test_a_point_on_the_navcam_overview_after_its_calibration():

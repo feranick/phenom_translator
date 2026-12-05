@@ -27,7 +27,8 @@ from . import config
 PPI_ALLOWED = {
     # module level and types (no instrument access)
     "Phenom": 0, "__version__": 0, "HasLicense": 0, "Features": 0, "SampleHolderType": 0, "Name": 0,
-    "Error": 0, "Position": 1, "Size": 1, "ScanParams": 1, "ScanParamsEx": 1, "DetectorMode": 1, "ScanMode": 1,
+    "Error": 0, "Position": 1, "Size": 1, "ScanParams": 1, "ScanParamsEx": 1, "DriftCorrection": 1,
+    "DetectorMode": 1, "ScanMode": 1,
     "EdsTimeType": 1, "NavigationAlgorithm": 2, "ImagingDevice": 2, "OperationalMode": 0, "Save": 1,
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
     "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1, "DetectorMixFactors": 1,
@@ -623,7 +624,10 @@ class PhenomAdapter(Adapter):
         sp.center = ppi.Position(float(cx), float(cy))
         if ex:
             sp.dwellTime = float(acq.get("dwell_us") or 0.32) * 1e-6
-            sp.driftCorrect = bool(acq.get("drift_correction", False))
+            # an enum, not a bool: PyPhenom refused True/False with an ArgumentError, so any study with dwell_us failed
+            # (2026-12-04, M10a at the XL: "None.None(ScanParamsEx, bool) did not match ... DriftCorrection")
+            dc = ppi.DriftCorrection
+            sp.driftCorrect = dc.On if acq.get("drift_correction") else dc.Off
             a = self._p.SemAcquireImageEx(sp)
         else:
             a = self._p.SemAcquireImage(sp)

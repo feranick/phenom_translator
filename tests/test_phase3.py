@@ -372,3 +372,31 @@ def test_particles_with_shaded_sides_and_scan_bands():
     assert len(got) == 5, got
     for g, t in zip(got, sorted(truth)):
         assert abs(g - t) < 0.08 * t, (got, sorted(truth))
+
+
+def test_a_series_that_turns_white_says_so_and_measures_no_drift_there():
+    # 2026-12-04, M10a on stub h: the field charged under the live scan between images, white from the 7th on; the
+    # white images matched each other and the series said "0 µm drift"
+    orig = fake.FakeAdapter.acquire_sem
+    count = {"n": 0}
+
+    def whitening(self, acq):
+        res = orig(self, acq)
+        count["n"] += 1
+        if count["n"] >= 3 and res.get("array") is not None:
+            a = np.asarray(res["array"])
+            res = {**res, "array": np.full_like(a, np.iinfo(a.dtype).max if np.issubdtype(a.dtype, np.integer)
+                                                 else 1.0)}
+        return res
+    fake.FakeAdapter.acquire_sem = whitening
+    try:
+        res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 4}}})
+    finally:
+        fake.FakeAdapter.acquire_sem = orig
+    s = res["studies"]["s"]
+    n0 = count["n"] - 4                                  # images before the series' own (a first check)
+    white = [r["index"] for r in s["images"] if r.get("clipped")]
+    assert white and white == s["clipped_images"] and all("drift_um" not in s["images"][i - 1] for i in white)
+    assert any("mostly white or black" in w for w in s["warnings"]) and n0 >= 0
+    if "drift" in s:
+        assert s["drift"]["to_image"] < white[0]

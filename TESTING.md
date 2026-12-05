@@ -304,6 +304,18 @@ survey of h and j, ended after h (survey_20261204_143629_16db0c); `resume`: only
 with fixes in .13 (the earlier part's h missing, no images when the page is sent alone, "ended, ended", "kv 15",
 "4.0 frames"; j's time shown 0.0 min). On arrival each stub's height was found (WD sweep, then the Phenom's
 autofocus at 300 µm: 6.37 mm on h, 7.05 mm on j, both sharp). (a), (b): to do (a long run).
+*(a) 2026-12-04 at the XL (2026.12.04.14), the standby timer at its 60 min (shortening it needs the Phenom UI's
+password-protected Advanced settings):* survey_20261204_182618_c3eda9, supervised, Yes at 18:27:39, ended 19:27:08
+(59.5 min): h (overview, 3 regions at 100 and 20 µm, a series of 13 images 2 min apart, 30 µm) and j (the same, the
+series at 100 µm); between the series' images phnt lets go of the instrument, the Phenom only live-scanning.
+`instrument` read **Operational, LiveSem** at 18:35, 18:43, 18:49, 18:55, 19:08, 19:16, 19:20 and 19:27: never
+Standby: **pass**, with a caveat: the Phenom UI was used meanwhile (its EDS held the detector at 18:49 and 19:07), which
+also resets the UI's timer; a clean repeat would leave the UI untouched for over an hour. Found and fixed in .17:
+the arrival left the WD at the Phenom's false end (3.3 mm: h's overview blurred); `acquire.dwell_us` failed in
+PyPhenom (the drift correction sent as a bool); a field restore out of range at the stub's WD; h's series turned
+white from its 7th image (the 30 µm field charging under the live scan between images) and its summary read "0 µm
+drift" from white images matching each other. j's series at 100 µm: brighter by 109 % over 24 min, unclipped, drift
+1.29 µm (0.054 µm/min).
 
 **M11 Autofocus fallback** (2026.12.04.1). On a sample where the Phenom's autofocus is refused (low contrast, the
 paper at 5.3 kV): `focus {"mode": "auto"}`. Pass: the result's `fallback` shows phnt's WD sweep and its WD; the

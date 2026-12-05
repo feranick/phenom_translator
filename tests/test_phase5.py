@@ -599,3 +599,36 @@ def test_a_health_flag_stops_a_request_between_studies(monkeypatch):
     st = _wait(r["request"], ("stopped", "done", "failed"))
     assert st["state"] == "stopped" and "VacuumOK" in st["message"], st
     assert st["results"]["1_a"]["ok"] and "2_b" not in st["results"]
+
+
+def test_the_arrival_never_leaves_the_wd_at_the_false_autofocus_end(monkeypatch):
+    # 2026-12-04, M10a at the XL: on stub h the Phenom's autofocus stopped at 3.3 mm at 300 and 100 µm, every check
+    # was noise, and the arrival left the WD there: the overview came out blurred
+    from phenom_translator import analysis
+    monkeypatch.setattr(analysis, "tile_metrics", lambda img: {"sharpness": 0.0, "snr": 4.0})
+    fake.set_state(autofocus_false_end_m=3.3e-3)
+    try:
+        sid = _approved()
+        r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
+        _wait(r["request"], ("done", "failed"))
+        res = store.read_json(api._folder(r["request"]) / "results.json")
+        arr = res["arrivals"]["B1"]
+        assert all(t.get("false_end") for t in arr["autofocus"] if "wd_mm" in t)
+        assert abs(arr["wd_mm"] - 3.3) > 0.05 and arr["false_end_undone"]["wd_mm"] == arr["wd_mm"]
+    finally:
+        fake.set_state(autofocus_false_end_m=None)
+
+
+def test_a_field_too_wide_for_the_stubs_wd_is_put_back_as_wide_as_allowed():
+    # 2026-12-04, M10a: inside a survey the WD stays the stub's; the field found (836 µm) was then out of range
+    # ("Max: 0.000770138" at WD 4.2 mm) and its restore failed
+    fake.set_state(hfw_m=0.000877216182013485, wd_m=0.0063)
+    sid = _approved()
+    r = api.run_studies({"1_f": {"kind": "focus", "stub": "B1", "setup": {"wd_mm": 4.0},
+                                 "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 100},
+                                 "focus": {"mode": "fixed_wd", "wd_mm": 4.0}}}, survey=sid)
+    _wait(r["request"], ("done", "failed"))
+    res = store.read_json(api._folder(r["request"]) / "results.json")
+    assert "hfw_m" not in (res.get("restore_errors") or {}), res.get("restore_errors")
+    st = fake.state()
+    assert abs(st["wd_m"] - 0.004) < 1e-6 and st["hfw_m"] < 0.000877216182013485

@@ -180,3 +180,34 @@ def test_standby_over_ssh_no_vacuum_noise_and_eds_not_ready():
     sm, warnings = adapter.summarise(s)
     assert sm["eds_ready"] is False and sm["can_image"] is False
     assert len(warnings) == 1 and "Standby" in warnings[0]
+
+
+def test_dwell_time_sends_drift_correction_as_the_enum():
+    # PyPhenom's ScanParamsEx.driftCorrect takes DriftCorrection.Off/On/Default, never a bool (2026-12-04, M10a)
+    import types
+
+    class DC:
+        Off, On, Default = "DC.Off", "DC.On", "DC.Default"
+
+    class Params:
+        pass
+
+    sent = {}
+
+    class P:
+        def SemAcquireImageEx(self, sp):
+            sent["sp"] = sp
+            raise RuntimeError("stop here")
+
+    fake = types.SimpleNamespace(ScanParamsEx=Params, ScanParams=Params, DriftCorrection=DC,
+                                 Size=lambda w, h: (w, h), Position=lambda x, y: (x, y),
+                                 DetectorMode=types.SimpleNamespace(All="All"))
+    a = adapter.PhenomAdapter.__new__(adapter.PhenomAdapter)
+    a.ppi, a._p = fake, P()
+    for dcv, want in ((None, DC.Off), (False, DC.Off), (True, DC.On)):
+        acq = {"size_px": [64, 64], "frames": 1, "dwell_us": 1.0}
+        if dcv is not None:
+            acq["drift_correction"] = dcv
+        with pytest.raises(RuntimeError, match="stop here"):
+            a.acquire_sem(acq)
+        assert sent["sp"].driftCorrect == want and abs(sent["sp"].dwellTime - 1e-6) < 1e-12

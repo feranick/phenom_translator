@@ -797,6 +797,8 @@ class Run:
         where one at 850 µm was right."""
         from . import analysis
         out, tries = {}, []
+        start_wd = self.a.wd()["wd_m"]          # where the WD search left it
+        false_end = self.prof["ranges"].get("autofocus_false_end_mm")
         rng = self.a.hfw().get("range_m") or [0.0, 300e-6]
         self.changed.add("hfw_m")
         fields = []
@@ -832,16 +834,24 @@ class Run:
             except Exception as e:  # noqa: BLE001
                 m = {"error": f"{type(e).__name__}: {e}"}
             t["check"] = m
+            # the Phenom's false end is never a stub's height, whatever its check says (2026-12-04, M10a: the
+            # arrival on h ended at 3.3 mm three times and left the WD there; .12 undid it only in focus studies)
+            if false_end and "wd_mm" in t and abs(t["wd_mm"] - float(false_end)) < 0.05:
+                t["false_end"] = True
             tries.append(t)
-            if ok(m, self.ARRIVAL_GOOD):
+            if ok(m, self.ARRIVAL_GOOD) and not t.get("false_end"):
                 break
         out["autofocus"] = tries
-        usable = [t for t in tries if "wd_mm" in t and ok(t["check"], self.ARRIVAL_MIN)]
+        usable = [t for t in tries if "wd_mm" in t and not t.get("false_end") and ok(t["check"], self.ARRIVAL_MIN)]
         best = max(usable, key=lambda t: t["check"].get("sharpness", 0)) if usable else None
         if best and best is not tries[-1]:
             self.changed.add("wd_m")
             self.a.set_wd(best["wd_mm"] / 1000.0)
             out["kept"] = {"field_um": best["field_um"], "wd_mm": best["wd_mm"]}
+        if not best and false_end and abs(self.a.wd()["wd_m"] * 1e3 - float(false_end)) < 0.05:
+            self.changed.add("wd_m")
+            self.a.set_wd(start_wd)
+            out["false_end_undone"] = {"wd_mm": round(start_wd * 1e3, 4), "note": "back to the WD search's"}
         if not best:
             last = tries[-1].get("check") or {} if tries else {}
             at = ", ".join(f"{t_['field_um']:g}" for t_ in tries)
@@ -1008,8 +1018,10 @@ class Run:
                 errors["contrast_brightness"] = f"{type(e).__name__}: {e}"
         # the WD before the field: the widest field allowed depends on the WD (2026-12-03: the field 1.18 mm refused
         # with the WD still at 3.3 mm, where 0.73 mm was the most)
+        # the field through hfw_safe: inside a survey the WD stays the stub's, where the field found may be too wide
+        # (2026-12-04, M10a: "SetSEMHFW: (0.000835893) is out of range ... Max: 0.000770138" at WD 4.2 mm)
         for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("wd_m", self.a.set_wd),
-                        ("hfw_m", self.a.set_hfw)):
+                        ("hfw_m", self.hfw_safe)):
             if key in self.changed:
                 try:
                     done[key] = fn(self.found[key])
@@ -1146,7 +1158,7 @@ class Run:
             r = self.a.hfw().get("range_m")
         except Exception:  # noqa: BLE001
             r = None
-        if r:
+        if r and not r[0] <= hfw_m <= r[1]:          # a field inside the range is set as it is (a restore exact)
             hfw_m = min(max(hfw_m, r[0] * 1.001), r[1] * 0.999)
         return self.a.set_hfw(hfw_m)
 
@@ -2037,7 +2049,14 @@ class Run:
             if arr is not None:
                 g = analysis.gray(arr)
                 rec["mean"] = round(float(g.mean()), 3)
-                if first is None:
+                # an image mostly at its top or bottom value: nothing to match (2026-12-04, M10a on stub h: the
+                # field charged under the live scan between the images, white from the 7th on, and the white images
+                # matched each other: "0 µm drift")
+                clip = float(max((g >= g.max()).mean(), (g <= g.min()).mean())) \
+                    if np.issubdtype(np.asarray(arr).dtype, np.integer) else 0.0
+                if clip > 0.25:
+                    rec["clipped"] = round(clip, 3)
+                elif first is None:
                     first = g
                     rec["drift_um"] = [0.0, 0.0]
                 else:
@@ -2056,13 +2075,25 @@ class Run:
                "files": {"png": [r["files"].get("png") for r in shots if r["files"].get("png")]}}
         if focus:
             out["focus"] = focus
-        if len(shots) > 1 and "drift_um" in shots[-1]:
-            d = shots[-1]["drift_um"]
-            mins = max(shots[-1]["t_s"] / 60.0, 1e-9)
+        measured = [r for r in shots if "drift_um" in r]
+        if len(measured) > 1:
+            last = measured[-1]
+            d = last["drift_um"]
+            mins = max(last["t_s"] / 60.0, 1e-9)
             out["drift"] = {"total_um": [d[0], d[1]], "um": round(math.hypot(*d), 4),
-                            "um_per_min": round(math.hypot(*d) / mins, 4)}
-            if shots[0].get("mean"):
-                out["brightness_change"] = round(shots[-1]["mean"] / shots[0]["mean"] - 1, 4)
+                            "um_per_min": round(math.hypot(*d) / mins, 4),
+                            **({"to_image": last["index"]} if last is not shots[-1] else {})}
+        if len(shots) > 1 and shots[0].get("mean"):
+            out["brightness_change"] = round(shots[-1]["mean"] / shots[0]["mean"] - 1, 4)
+        clipped = [r["index"] for r in shots if r.get("clipped")]
+        if clipped:
+            out["clipped_images"] = clipped
+            w = (f"series {name}: image(s) {', '.join(map(str, clipped))} of {len(shots)} mostly white or black "
+                 f"(the mean {shots[0].get('mean')} -> {shots[-1].get('mean')}): nothing to measure there; a "
+                 "brightening field charges under the live scan between the images: a wider field, a lower kV or "
+                 "spot, or charge reduction")
+            out["warnings"] = out.get("warnings", []) + [w]
+            self.results.setdefault("warnings", []).append(w)
         return out
 
     def run_calibration(self, name: str, s: dict) -> dict:
