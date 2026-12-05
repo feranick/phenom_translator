@@ -2668,8 +2668,8 @@ class Run:
         hfw = set_.get("hfw_um")
         cell_um = hfw * aw / len(xs) if hfw else None
 
-        def one(tag, elements=None, mode="blend"):
-            img, info = overlay.compose(arr, maps, xs, ys, aw, ah, elements=elements, mode=mode)
+        def one(tag, elements=None, mode="blend", colors=None):
+            img, info = overlay.compose(arr, maps, xs, ys, aw, ah, elements=elements, mode=mode, colors=colors)
             if hfw:
                 img = render.scale_bar(img, hfw / img.shape[1])
             render.png(self.folder / f"{name}_{tag}.png", overlay.legend(img, info, f"{name}", cell_um))
@@ -2680,7 +2680,7 @@ class Run:
         one("overlay_dominant", info["elements"], "dominant")
         files["overlay_dominant"] = f"{name}_overlay_dominant.png"
         for el in info["elements"]:
-            one(f"overlay_{el}", [el])
+            one(f"overlay_{el}", [el], colors=[info["colors"][el]])    # its colour in the others too (O1)
         files["overlay_elements"] = [f"{name}_overlay_{el}.png" for el in info["elements"]]
         store.write_json(self.folder / f"{name}_overlay.json", {"study": name, **info, "cell_um": cell_um,
                                                                 "palette": "Okabe-Ito"})

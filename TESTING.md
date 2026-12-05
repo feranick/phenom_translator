@@ -361,6 +361,14 @@ one chat, each with its own name and backend (`ppisim`, simulator Off, holder 86
 100 µm field, ~12 min). Pass: `<name>_overlay.png` shows the crystals' elements in Okabe-Ito colours over the image,
 cells as blocks, each colour where that element's map is high; `_overlay_dominant.png` and one picture per element; the
 legend's ranges match `range_per_point`; the scale bar right. Then `setup.detector "Sed"`: the same over the SED image.
+*2026-12-04 at the XL (2026.12.04.20), run_20261204_221701_a6b41f:* stub j's crystals at 100 µm, 15 kV, spot 5.1, WD
+6.88 mm (phnt's sweep, a clear peak), 32 x 32 at 0.5 s live: 20.6 min (1.15 s a point, more than the 0.7 s
+estimated), 11.5 M counts, dead time 6 %. The crystals are **tungsten** (W M 5,825 cps, W L 919), on carbon tape
+(C 2,593, O 381). The W map lies on the crystals and C on the tape between them, cell by cell (3.1 µm cells; the grid
+over the live frame's 16:10, the image's middle band): **pass** for the overlay's place and the per-element picture.
+Found: the combined picture coloured Pb and Cr (0.2 % of W's counts, scattered by the fit on W points) before O, which
+muddied the W; and each per-element picture drew its element in the first colour, not its colour in the combined
+one: both fixed in .21. To see again with .21 (or the re-render tool, step 4): W, C, O.
 
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the

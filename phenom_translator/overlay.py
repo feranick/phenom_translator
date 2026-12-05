@@ -25,20 +25,26 @@ PALETTE_NAMES = ["blue", "orange", "bluish green", "vermillion", "sky blue", "re
 OPACITY = 0.6
 MAX_ELEMENTS = 4
 DOMINANT_MIN = 0.15      # a cell whose strongest element is under this share of its range: left grey
+MIN_SHARE = 0.01         # an element chosen by itself only if its summed counts reach this share of the strongest's
 
 
 def choose(maps: dict, n: int = MAX_ELEMENTS, given=None) -> list:
     """The elements to colour: those given (that have a map), else the n whose maps change most across the field:
     (high - median) / high, the 98th percentile for high, ties by the summed counts. On the fake XL first tried by
-    summed counts: carbon, oxygen and silicon of the tape everywhere won over the particles' iron and nickel."""
+    summed counts: carbon, oxygen and silicon of the tape everywhere won over the particles' iron and nickel. Only
+    elements whose summed counts
+    reach MIN_SHARE of the strongest's: at the XL (O1, stub j, 2026-12-04) Pb and Cr at 0.2 % of the W crystals'
+    counts, scattered by the fit on the W points, came first by their change and muddied the W."""
     if given:
         return [el for el in given if el in maps][:len(PALETTE)]
+    tot = {el: float(np.nansum(np.clip(np.asarray(m, float), 0, None))) for el, m in maps.items()}
+    top = max(tot.values()) if tot else 0.0
     score = {}
     for el, m in maps.items():
         m = np.clip(np.asarray(m, float), 0, None)
         hi, med = float(np.nanpercentile(m, 98)), float(np.nanmedian(m))
-        if hi > 0:
-            score[el] = ((hi - med) / hi, float(np.nansum(m)))
+        if hi > 0 and tot[el] >= MIN_SHARE * top:
+            score[el] = ((hi - med) / hi, tot[el])
     return [el for el, _ in sorted(score.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))][:n]
 
 

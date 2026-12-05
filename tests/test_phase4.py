@@ -590,3 +590,17 @@ def test_the_overlay_colours_only_the_cells_where_the_element_is():
     assert info_s["cells"].startswith("smoothed") and sm[100, 100, 2] != sm[100, 100, 0]   # blended between spots
     leg = overlay.legend(img, info, "gr", 3.0)
     assert leg.shape[0] > img.shape[0] and leg.shape[1] == img.shape[1]
+
+
+def test_a_trace_element_scattered_by_the_fit_is_not_chosen_for_colour():
+    # O1 at the XL (2026-12-04): Pb and Cr at ~0.2 % of the W crystals' counts came first by their change
+    from phenom_translator import overlay
+    rng = np.random.default_rng(3)
+    w = np.zeros((8, 8))
+    w[2:5, 2:5] = 20000.0
+    c = np.full((8, 8), 9000.0)
+    c[2:5, 2:5] = 500.0
+    o = c * 0.1
+    pb = np.where(rng.random((8, 8)) > 0.9, 190.0, 0.0)          # sparse, weak: a big change, few counts
+    assert overlay.choose({"W": w, "C": c, "O": o, "Pb": pb}) == ["W", "C", "O"]
+    assert overlay.choose({"W": w, "Pb": pb}, given=["Pb"]) == ["Pb"]       # asked for: drawn

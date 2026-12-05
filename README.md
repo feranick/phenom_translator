@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.21 | 7 | O1: the overlay at the XL (W crystals); trace elements not coloured; one colour per element throughout |
 | 2026.12.04.20 | 7 | Element maps in colour over the grid's image (blend, dominant, per element) |
 | 2026.12.04.19 | 7 (plan) | Plan for element overlays in 2D and 3D |
 | 2026.12.04.18 | 5 | A warning when there is nothing to focus on (flat or featureless surface); a saturated focus check gets the automatic contrast |
