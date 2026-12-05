@@ -492,6 +492,77 @@ with captions), long runs (standby timer, health between studies, resume of a st
 resume (M2). 3. Focus per stub (M3). 4. Contact sheets, image numbers, scale bars (M4). 5. Long runs: standby, health
 between studies, faults, resume (M5). 6. `plan_summary` and the plan folder (M6). 7. A whole holder, end to end (M7).
 
+## Phase 7: element overlays in 2D and 3D (planned 2026-12-04, Nicola's request)
+
+**Goal.** An SEM image (BSD, SED or Mix) with the EDS element maps over it in colour: a picture (PNG) and the 3D page
+draped with it, one field first, then a montage. Asked after the topo dial and the 3D relief: "take a BSD/SED map and
+an EDS map and produce colorized 3D overlays".
+
+### What phnt has already
+
+- `eds_grid`: an image of the field, then spot spectra on a grid (the XL has no EdsMap license: a spot at a time,
+  ~0.66-0.70 s a point at 0.5 s live, L2/L4); one map per element found in the sum (fitted counts per point), saved as
+  `<name>_maps.npy` / `.json` (with the spots' x, y in fractions of the field width) and a grey panel per element
+  (`eds.map_panel`). The maps are already on the image's own frame: same request, same field, no stage move between.
+- `montage` with `relief`: `relief.from_brightness` or `from_slopes` (the BSD's NorthSouth and EastWest images,
+  Frankot-Chellappa); `relief.shaded` and `relief.page` (one offline HTML page, WebGL 1, 256x256 heights, the texture a
+  grey PNG; the shader reads only `.r`).
+- Detectors: All, single segments, NorthSouth/EastWest, Mix, `setup.topo`; the SED under the SEM in high vacuum only
+  (`NotAllowed` in NavCam or at >~2 Pa).
+
+### Design (draft)
+
+1. **The overlay (2D).** Up to 4 elements (default: the strongest by net counts in the sum; `overlay.elements` to
+   choose), each a colour from a fixed colour-blind-safe set (Okabe-Ito: blue, orange, bluish green, vermillion;
+   `overlay.colors` to change). Each map scaled to its own 2-98 % range (or `overlay.scale: "common"`: counts on one
+   scale, to compare elements). Composite: the grey SEM image, and over it each element's colour with an opacity
+   proportional to its map (`overlay.opacity`, default 0.6), clamped. A second mode, `dominant`: each cell the colour of
+   its strongest element (a phase-map look). The maps drawn as their cells (blocks, honest about the grid), or
+   `overlay.smooth: true` (bilinear, labelled "interpolated"). A legend: swatches, element names, each range in counts,
+   the grid (n x m points, cell size in µm), the scale bar. Files: `<name>_overlay.png`, one `<name>_overlay_<El>.png`
+   each, `<name>_overlay.json` (palette, ranges, settings). Computed at the end of `eds_grid`, without the beam.
+2. **The 3D page with elements.** `relief.page` with an RGB-capable texture: the SEM image in one texture, the element
+   maps packed into a second one (one element per channel, 8 bit, the grid's own size), their colours and ranges as
+   uniforms. The shader composes them, so the page has a checkbox per element and an opacity slider (live, nothing
+   recomputed), besides the present SEM / Copper / Height buttons. Heights for one field: `brightness` (the image
+   smoothed: a picture, not a measurement) or `topography` (three images at the field: All, NorthSouth, EastWest; with
+   BSD C and D weak on this XL, relief in one direction only: said on the page, as for montages).
+3. **The request.** A block on `eds_grid`: `overlay: {elements, colors, opacity, scale, mode, smooth, relief}`
+   (`relief: none | brightness | topography`, default brightness): no new kind. study_format grows by a few lines
+   (it must stay under 13 kB: docs trimmed elsewhere if needed). `validate` adds the topography's images to the
+   estimate.
+4. **Again from the saved data.** `phnt overlay <request>/<name> [--elements Fe,Ti] [--mode dominant] ...` and an MCP
+   tool `overlay` (read only, no instrument): another choice of elements or colours without a new grid. ls6t's
+   `reanalyse` is the model.
+5. **A montage (later).** A grid per tile, run in the montage's loop (the beam parked on each tile's own image), the
+   maps placed where the tiles were stitched; the montage's relief page draped with them. Time: tiles x points (3x3
+   tiles of 16x16 = 2,304 points, ~27 min). Not chosen: one grid over the montage by stage moves (a move and settle per
+   point: ~1 s more each, and the stage error, ~3-7 µm, larger than a cell).
+
+### Limits to say in the outputs
+
+- The maps are fitted counts in each element's peaks at each point: no quantification; overlapping peaks are flagged as
+  the spectra are (eds.analyse).
+- Coarse: a 32x32 grid ~12 min, 64x64 ~45 min (the study cap is 60 min). The cell is field/n: on a 100 µm field and 32
+  points, ~3 µm, larger than the beam's interaction volume at 15 kV is wide.
+- BSD brightness mixes composition and slope; `brightness` heights are a picture; `topography` heights are relative,
+  uncalibrated, and one-directional on this XL until Thermo looks at segments C and D.
+
+### Tests and order
+
+Fake XL: the fake's EDS gives Cu on its grid's bars and Fe or Ni on its particles (phase 4): each colour sits on those
+cells and nowhere else; `dominant` picks it; the legend's ranges; the page carries both textures and the element names, and
+stays one file. Then at the XL: O1 an overlay of stub j's crystals (2D), O2 its 3D page, O3 `topography` at one field,
+O4 the re-render tool, O5 a 2x2 montage with grids.
+
+1. The 2D overlay on `eds_grid` (O1). 2. The 3D page with element layers, brightness heights (O2). 3. Topography at one
+field (O3). 4. `phnt overlay` and the MCP tool (O4). 5. Montage grids (O5).
+
+### To decide with Nicola
+
+The first sample and elements (stub j?); the palette (Okabe-Ito by default); blocks or smoothed by default; whether
+the SED (more topographic) should be offered as the overlay's base.
+
 ## Architecture
 
 ```
