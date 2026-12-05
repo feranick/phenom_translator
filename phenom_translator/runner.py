@@ -591,7 +591,10 @@ class Run:
             e, g = s.get("eds") or {}, s.get("eds_grid") or {}
             nx, ny = g.get("grid", [8, 8])
             what = (f"an SEM image, then a {nx} x {ny} grid of EDS spot spectra over the field "
-                    f"({e.get('live_s', 2):g} s live each: element maps)")
+                    f"({e.get('live_s', 2):g} s live each: element maps)"
+                    # the two images more said too (2026-12-04, O3: the question left them out)
+                    + (", then the BSD's EastWest and NorthSouth images (its 3D relief)"
+                       if g.get("relief") == "topography" else ""))
         else:
             pts = s.get("points") or []
             what = (f"{len(pts)} SEM image(s) at stage points up to "

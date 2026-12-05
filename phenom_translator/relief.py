@@ -25,6 +25,7 @@ import math
 import numpy as np
 
 from . import render
+from .overlay import DOMINANT_MIN
 
 GRID = 256            # height points a side in the page (256 x 256: 16-bit indices, WebGL 1 everywhere)
 SHADE_GRID = 512      # for the shaded PNG
@@ -199,7 +200,11 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "", layers:
         panel = ('<div class="els"><label>Elements (net counts per point)</label>' + rows
                  + '<label>Opacity <output id="opo"></output></label>'
                  '<input type="range" id="op" min="0" max="100" value="'
-                 + str(int(round(100 * cfg["layers"]["opacity"]))) + '"></div>')
+                 + str(int(round(100 * cfg["layers"]["opacity"]))) + '">'
+                 '<div class="row"><button id="lmix" aria-pressed="false" title="Off: each cell in its strongest '
+                 'element\'s colour. On: colours mixed by each element\'s share">Mix colours</button>'
+                 '<button id="lsm" aria-pressed="' + ("false" if cfg["layers"]["nearest"] else "true")
+                 + '" title="Off: one block per grid point">Smooth cells</button></div></div>')
     what = ("Height from the BSD's NorthSouth and EastWest images (relative, not calibrated)."
             if source == "topography" else
             "Height from the image's brightness, smoothed: a shaded-relief picture, not a measurement.")
@@ -207,7 +212,7 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "", layers:
     return (_PAGE.replace("__TITLE__", esc(title)).replace("__WHAT__", esc(what + (" " + note if note else "")))
             .replace("__SIZE__", f"{extent_um[0] / 1000:.2f} x {extent_um[1] / 1000:.2f} mm")
             .replace("__CFG__", json.dumps(cfg)).replace("__TEX__", png).replace("__H__", hb)
-            .replace("__LB__", lb).replace("__LAYERS__", panel))
+            .replace("__LB__", lb).replace("__LAYERS__", panel).replace("__DMIN__", f"{DOMINANT_MIN:.3f}"))
 
 
 _PAGE = r"""<!DOCTYPE html>
@@ -259,12 +264,13 @@ const pr=gl.createProgram();
 gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec3 n;attribute vec2 u;attribute float h;uniform mat4 m;varying vec3 vn;varying vec2 vu;varying float vh;
 void main(){vn=n;vu=u;vh=h;gl_Position=m*vec4(p,1.0);}`));
 gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 vn;varying vec2 vu;varying float vh;uniform sampler2D t;uniform vec3 L;uniform int mode;
-uniform sampler2D e;uniform int has;uniform vec4 rect;uniform vec4 on;uniform float op;uniform vec3 c0;uniform vec3 c1;uniform vec3 c2;uniform vec3 c3;
+uniform sampler2D e;uniform int has;uniform vec4 rect;uniform vec4 on;uniform float op;uniform int mixc;uniform vec3 c0;uniform vec3 c1;uniform vec3 c2;uniform vec3 c3;
 vec3 ramp(float x){vec3 a=vec3(.07,.05,.2),b=vec3(.35,.1,.45),c=vec3(.8,.25,.3),d=vec3(.98,.6,.2),e=vec3(.99,.95,.6);
 x=clamp(x,0.,1.)*4.;if(x<1.)return mix(a,b,x);if(x<2.)return mix(b,c,x-1.);if(x<3.)return mix(c,d,x-2.);return mix(d,e,x-3.);}
 void main(){float g=texture2D(t,vu).r;vec3 base=mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g));
-if(has==1){vec2 q=(vu-rect.xy)/(rect.zw-rect.xy);if(q.x>=0.&&q.x<=1.&&q.y>=0.&&q.y<=1.){vec4 w=texture2D(e,q)*on*op;
-float tot=w.r+w.g+w.b+w.a;if(tot>.001){vec3 mx=(w.r*c0+w.g*c1+w.b*c2+w.a*c3)/tot;base=mix(base,mx,min(op,tot));}}}
+if(has==1){vec2 q=(vu-rect.xy)/(rect.zw-rect.xy);if(q.x>=0.&&q.x<=1.&&q.y>=0.&&q.y<=1.){vec4 w=texture2D(e,q)*on;
+if(mixc==1){float tot=w.r+w.g+w.b+w.a;if(tot>.001){vec3 mx=(w.r*c0+w.g*c1+w.b*c2+w.a*c3)/tot;base=mix(base,mx,min(op,tot));}}
+else{float a=w.r;vec3 cc=c0;if(w.g>a){a=w.g;cc=c1;}if(w.b>a){a=w.b;cc=c2;}if(w.a>a){a=w.a;cc=c3;}if(a>=__DMIN__)base=mix(base,cc,op);}}}
 float l=.35+.8*max(dot(normalize(vn),normalize(L)),0.);gl_FragColor=vec4(base*l,1.0);}`));
 gl.linkProgram(pr);gl.useProgram(pr);
 function buf(data,name,size){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
@@ -279,14 +285,18 @@ const U={m:gl.getUniformLocation(pr,'m'),L:gl.getUniformLocation(pr,'L'),mode:gl
 const G=n=>gl.getUniformLocation(pr,n);gl.uniform1i(G('t'),0);gl.uniform1i(G('e'),1);gl.uniform1i(G('has'),0);
 const LY=C.layers;
 function layers(){if(!LY)return;const on=[0,0,0,0];document.querySelectorAll('[data-l]').forEach(b=>{on[+b.dataset.l]=b.checked?1:0});
-gl.uniform4f(G('on'),on[0],on[1],on[2],on[3]);const o=+$('op').value/100;$('opo').textContent=Math.round(o*100)+' %';gl.uniform1f(G('op'),o)}
+gl.uniform4f(G('on'),on[0],on[1],on[2],on[3]);const o=+$('op').value/100;$('opo').textContent=Math.round(o*100)+' %';gl.uniform1f(G('op'),o);
+gl.uniform1i(G('mixc'),$('lmix').getAttribute('aria-pressed')==='true'?1:0);
+const fl=$('lsm').getAttribute('aria-pressed')==='true'?gl.LINEAR:gl.NEAREST;gl.activeTexture(gl.TEXTURE1);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,fl);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,fl);gl.activeTexture(gl.TEXTURE0)}
 if(LY){const lr=Uint8Array.from(atob(LB),c=>c.charCodeAt(0)),te=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,te);
 gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,LY.nx,LY.ny,0,gl.RGBA,gl.UNSIGNED_BYTE,lr);
 const fl=LY.nearest?gl.NEAREST:gl.LINEAR;
 for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,fl],[gl.TEXTURE_MAG_FILTER,fl]])gl.texParameteri(gl.TEXTURE_2D,k,v);
 gl.activeTexture(gl.TEXTURE0);gl.uniform1i(G('has'),1);gl.uniform4f(G('rect'),...LY.rect);
 ['c0','c1','c2','c3'].forEach((n,k)=>gl.uniform3f(G(n),LY.colors[k][0]/255,LY.colors[k][1]/255,LY.colors[k][2]/255));
-document.querySelectorAll('[data-l]').forEach(b=>b.onchange=layers);$('op').oninput=layers;layers()}
+document.querySelectorAll('[data-l]').forEach(b=>b.onchange=layers);$('op').oninput=layers;
+['lmix','lsm'].forEach(i=>$(i).onclick=()=>{const b=$(i);b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')==='true'?'false':'true');layers()});layers()}
 gl.enable(gl.DEPTH_TEST);
 let dark=C.dark_high,mode=0;
 function blur(a,r){if(r<1)return Float32Array.from(a);let x=Float32Array.from(a),y=new Float32Array(NV);

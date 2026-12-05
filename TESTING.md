@@ -373,10 +373,21 @@ one: both fixed in .21. To see again with .21 (or the re-render tool, step 4): W
 **O2 The 3D page with elements** (2026.12.04.22). The same `eds_grid` (or any after .22): open `<name>_3d.html` on
 the PC or the Mac. Pass: the field in 3D, the elements' colours on it where the overlay has them, a checkbox each that
 turns its colour off and on, the opacity slider, the page working offline.
+Result 2026-12-04 at the XL with .22 (run_20261204_232119_288755, stub j, 16 x 16, WD 6.87 mm, 5.6 min; C, W, O):
+**fail as first seen, fixed in .23.** The page worked offline, the field in 3D, the checkboxes and the slider worked;
+but the colours, mixed by weight, came out olive and teal where W and O overlap (most crystals), colours not in the
+legend, and in blocks ("pixelated colours that don't match the elements", Nicola). The placement was right (the W map's
+best fit to the bright crystals within 1-2.5 µm of where it is drawn). Since .23 each cell takes its strongest
+element's colour; Mix colours and Smooth cells are buttons. Checked in a browser with this run's data. To see again
+on a new eds_grid with .23 (or the re-render tool, step 4). Seen in the maps: a band of points with almost no counts
+for any element beside the tallest crystals, likely the crystals shading the EDS detector.
 
 **O3 Topography at one field** (2026.12.04.22). An `eds_grid` with `"eds_grid": {"relief": "topography"}`. Pass: two
 images more (`_eastwest.png`, `_northsouth.png`), the page's heights from the slopes; on this XL NorthSouth likely left
 out (segments C and D), the page saying "heights from the EastWest slope only".
+Result 2026-12-04 at the XL with .22 (the same run as O2): **pass.** Both images taken after the grid; NorthSouth
+came out as the plain image (likeness 0.936) and was left out, EastWest used, the page saying so. Found: the question
+did not name the two images (fixed in .23).
 
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the

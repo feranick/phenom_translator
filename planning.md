@@ -577,6 +577,11 @@ the image's brightness, or with `eds_grid.relief: "topography"` from the BSD's E
 the field after the grid (2 images more, in the estimate), a dead segment pair left out as for montages. Checked in
 a browser (WebGL, SwiftShader) on the fake XL: the layers sit on the particles and the copper grid, and turn off.
 
+**O2/O3 at the XL (2026.12.04.23):** O3 passes. O2: the colours mixed by weight came out olive and teal where W and O
+overlap, not the legend's; the page now colours each cell in its strongest element's colour (as the 2D dominant
+picture), with Mix colours and Smooth cells as buttons, and the mixed opacity as in 2D. Placement checked (within
+1-2.5 µm). Next: step 4 (`phnt overlay`, re-rendering a run's pages with these choices), step 5 (montage grids).
+
 ## Architecture
 
 ```

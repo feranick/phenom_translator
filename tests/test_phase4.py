@@ -622,6 +622,11 @@ def test_an_eds_grid_writes_a_3d_page_with_its_elements_as_layers():
     assert len(base64.b64decode(lb)) == 12 * 12 * 4
     assert html.count('data-l="') == len(lay["names"]) and 'id="op"' in html and "no quantification" in html
     assert "http://" not in html and "https://" not in html            # one file, nothing from the network
+    # O2 (2026-12-04): opens with each cell in its strongest element's colour, as in the legend; mixing and
+    # smoothing are buttons; the mixed opacity is the 2D picture's min(opacity, sum), not opacity squared
+    assert 'id="lmix" aria-pressed="false"' in html and 'id="lsm" aria-pressed="false"' in html
+    assert "__DMIN__" not in html and "if(a>=0.150)base=mix(base,cc,op)" in html
+    assert "texture2D(e,q)*on;" in html and "*on*op" not in html
 
 
 def test_a_relief_page_without_layers_is_as_before():
@@ -643,3 +648,17 @@ def test_an_eds_grid_with_topography_takes_its_heights_from_the_bsd_slopes():
     s = {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [8, 8], "relief": "topography"}}
     from phenom_translator import profile
     assert "relief" in plan.estimate("eds_grid", s, profile.load())["parts_s"]
+
+
+def test_the_question_says_the_topography_images(monkeypatch):
+    # O3 at the XL (2026-12-04): the question left out the two images taken after the grid
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    f, t, r = _run({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5},
+                           "eds_grid": {"grid": [4, 4], "relief": "topography"}}})
+    end = time.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    assert "then the BSD's EastWest and NorthSouth images (its 3D relief)" in q
+    api.confirm(f.name, "no")
+    t.join(10)

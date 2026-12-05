@@ -211,6 +211,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.04.23 | 7 | O2/O3 at the XL: the 3D page in each cell's strongest element's colour (mix and smooth as buttons); the question names the topography images |
 | 2026.12.04.22 | 7 | The 3D page with element layers; eds_grid relief: topography |
 | 2026.12.04.21 | 7 | O1: the overlay at the XL (W crystals); trace elements not coloured; one colour per element throughout |
 | 2026.12.04.20 | 7 | Element maps in colour over the grid's image (blend, dominant, per element) |
