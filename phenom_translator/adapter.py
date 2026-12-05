@@ -37,6 +37,7 @@ PPI_ALLOWED = {
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,
+    "GetSemImageShift": 0, "GetSemImageShiftRange": 0,
     "GetSemHighTension": 0, "GetSemHighTensionRange": 0, "GetSemSpotSize": 0, "GetSemSpotSizeRange": 0,
     "SemGetEmissionCurrent": 0, "GetSemWD": 0, "GetSemWDRange": 0, "SemHasSed": 0, "SemGetSedState": 0,
     "SemGetVacuumChargeReductionState": 0, "SemGetAllowedVacuumChargeReduction": 0,
@@ -217,6 +218,9 @@ class Adapter:
     def stage(self) -> dict: raise NotImplementedError
     def stroke(self) -> dict: raise NotImplementedError
     def hfw(self) -> dict: raise NotImplementedError
+    def image_shift(self) -> dict:
+        """The SEM's image (beam) shift and its range: {xy_m, range_m} (read only)."""
+        raise NotImplementedError
     def high_tension(self) -> dict: raise NotImplementedError
     def spot(self) -> dict: raise NotImplementedError
     def emission(self) -> dict: raise NotImplementedError
@@ -235,7 +239,7 @@ class Adapter:
 
     # composed reads --------------------------------------------------------------------------------------------
     READS = ("versions", "instrument_mode", "operational_mode", "sem_mode", "door", "holder", "stage", "stroke",
-             "hfw", "high_tension", "spot", "emission", "wd", "sed", "charge_reduction", "exclusive",
+             "hfw", "image_shift", "high_tension", "spot", "emission", "wd", "sed", "charge_reduction", "exclusive",
              "viewing_mode", "beam_blank", "spectrometer", "health", "licenses", "features", "mix_factors",
              "contrast_brightness")
 
@@ -282,8 +286,11 @@ class Adapter:
     def save(self, acq: dict, path) -> str: raise NotImplementedError
 
     # ---- tier 2 and focus (phase 2b) ---------------------------------------------------------------------------
-    def move_to(self, x_m: float, y_m: float) -> dict:
-        """Absolute stage position (metres), always backlash-corrected; blocks until the stage is at rest and
+    MOVE_MODES = ("backlash", "auto", "raw")
+
+    def move_to(self, x_m: float, y_m: float, mode: str = "backlash") -> dict:
+        """Absolute stage position (metres), backlash-corrected (mode "backlash", phnt's always but for a move study
+        that asks for "auto" or "raw": the Phenom's choice, single moves); blocks until the stage is at rest and
         returns the position read back."""
         raise NotImplementedError
     def stage_stop(self): raise NotImplementedError
@@ -514,6 +521,12 @@ class PhenomAdapter(Adapter):
         r = self._p.GetHFWRange()
         return {"hfw_m": self._p.GetHFW(), "range_m": [r.begin, r.end]}
 
+    def image_shift(self):
+        def v(o):
+            return [float(o.x), float(o.y)] if hasattr(o, "x") else float(o)
+        r = self._p.GetSemImageShiftRange()
+        return {"xy_m": v(self._p.GetSemImageShift()), "range_m": [v(r.begin), v(r.end)]}
+
     def high_tension(self):
         r = self._p.GetSemHighTensionRange()
         lo, hi = sorted((kv(r.begin), kv(r.end)))
@@ -647,9 +660,12 @@ class PhenomAdapter(Adapter):
         return str(path)
 
     # ---- tier 2 and focus (phase 2b) -------------------------------------------------------------------------------
-    def move_to(self, x_m, y_m):
-        # always BacklashOnly: its accuracy holds only when the moves before it used it too (PyPhenom's docstring)
-        self._p.MoveTo(float(x_m), float(y_m), self.ppi.NavigationAlgorithm.BacklashOnly)
+    def move_to(self, x_m, y_m, mode="backlash"):
+        # BacklashOnly but where a move study asks: its accuracy holds only when the moves before it used it too
+        # (PyPhenom's docstring); on the XL it lands on a 10 µm grid (O7, 2026-12-05), whether Auto or Raw do: O9
+        alg = {"backlash": self.ppi.NavigationAlgorithm.BacklashOnly, "auto": self.ppi.NavigationAlgorithm.Auto,
+               "raw": self.ppi.NavigationAlgorithm.Raw}[mode]
+        self._p.MoveTo(float(x_m), float(y_m), alg)
         # whether MoveTo returns before the stage is at rest is not documented: wait for Rest either way (J0)
         return self._until(lambda: self.stage(), lambda st: st["mode"] == "Rest", 120.0, "the stage to stop")
 

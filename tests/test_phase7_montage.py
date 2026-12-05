@@ -140,3 +140,22 @@ def test_a_montages_steps_are_whole_multiples_of_the_stages_grid():
                             "montage": {"tiles": [3, 3]}}})
     assert any("10 µm grid" in e and "hfw_um 18.8 or more" in e for e in v["a"]["errors"])
     assert v["b"]["ok"] and not v["b"]["warnings"]
+
+
+def test_a_move_in_another_mode_and_the_image_shift_read(monkeypatch):
+    # O9 (2026-12-05): whether the XL's stage lands off its 10 µm grid in the Phenom's other move modes
+    res, f = _done({"1_mv": {"kind": "move", "move": {"x_um": 3, "y_um": 0, "mode": "raw"}},
+                    "2_img": {**IMG, "kind": "image"}})
+    mv = res["studies"]["1_mv"]
+    assert mv["ok"] and mv["mode"] == "raw" and mv["target_um"] == [3.0, 0.0]
+    assert "xy_m" in api.instrument()["image_shift"]
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    g, t = _run({"1_mv": {"kind": "move", "move": {"x_um": 3, "mode": "auto"}}})
+    import time
+    end = time.time() + 10
+    while store.read_json(g / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:
+        time.sleep(0.02)
+    assert "(auto: not backlash-corrected, so less accurate" in store.read_json(g / "state.json")["question"]
+    api.confirm(g.name, "no")
+    t.join(20)
+    assert not api.validate({"m": {"kind": "move", "move": {"x_um": 3, "mode": "jog"}}})["m"]["ok"]

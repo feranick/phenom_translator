@@ -94,6 +94,12 @@ class Phenom:
     def GetHFWRange(self):
         return _r(2.4714285714285713e-06, 0.000877216182013485)
 
+    def GetSemImageShift(self):
+        return _O(x=0.0, y=0.0)
+
+    def GetSemImageShiftRange(self):                 # its shape on the XL not known yet (O9): a Position range assumed
+        return _r(_O(x=-5e-05, y=-5e-05), _O(x=5e-05, y=5e-05))
+
     def GetSemHighTension(self):
         return -15000.0
 

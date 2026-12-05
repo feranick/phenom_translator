@@ -469,6 +469,15 @@ is at most 7.07 µm, half the grid's diagonal. Taken out in .8; the steps made w
 **O8 Montage steps on the stage's grid** (2026.12.05.8). The same 3 x 3 at 100 µm: steps 80 x 50 µm (`step_um`,
 `overlap_um` [20, 12.5]); each tile's `error_um` the same for all tiles (home's own offset from the grid) and the
 read-backs exactly 80 and 50 µm apart; more of the 12 overlaps measured than O7's 6, the residual small.
+Result 2026-12-05 with .8 (run_20261205_153107_9adc52, 35 s): **pass.** Steps 80 x 50 µm, overlap_um [20, 12.5];
+every tile 4.9 µm from its target, the same (-4.21, -2.51 µm: home's offset from the grid), the read-backs exactly 80
+and 50 µm apart; 11 of 12 overlaps measured (O7: 6), residual 1.1 px, none rejected.
+
+**O9 Finer stage moves** (2026.12.05.9). (a) `instrument status`: `image_shift` and its range (how far the beam can
+shift the field). (b) One request at 50 µm fields, no stage on the grid assumed: an image where the stage is; `move` to
+(3, 0) µm `raw`, an image; (7, 0) `raw`, an image; (13, 0) `auto`, an image; (3, 0) backlash, an image; home. Pass, or
+the answer: whether the raw and auto read-backs lie off the 10 µm grid (3, 7, 13 µm) and the images moved by as much
+(measured on the previews), and how accurate they are. Then whether fine montage steps are worth a mode of their own.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

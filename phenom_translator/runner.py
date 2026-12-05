@@ -548,6 +548,9 @@ class Run:
                     if m.get("image") else
                     f"the stage to ({m.get('x_um', 0)}, {m.get('y_um', 0)}) µm from the start"
                     + (", which becomes the new start" if m.get("stay") else ""))
+            if m.get("mode") in ("auto", "raw"):
+                what += (f" ({m['mode']}: not backlash-corrected, so less accurate, and the next backlash-corrected "
+                         "move too)")
         elif k == "focus":
             what = focus or "no focus change"
         elif k == "montage":
@@ -1326,7 +1329,7 @@ class Run:
                 self.a.exclusive_get(f"phnt: {self.id}")
                 self._exclusive = True
 
-    def goto(self, x_um: float, y_um: float) -> dict:
+    def goto(self, x_um: float, y_um: float, mode: str = "backlash") -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
         read back. Returns {target_um, at_um, error_um}. The XL's stage lands on a 10 µm grid (O7, 2026-12-05:
         error_um up to 7.07 µm, half the grid's diagonal; a second move aimed past the target lands on the grid
@@ -1351,7 +1354,7 @@ class Run:
         self.changed.add("stage")
         self._moving = True
         try:
-            st = self.a.move_to(x, y)
+            st = self.a.move_to(x, y, mode) if mode != "backlash" else self.a.move_to(x, y)
         except Exception:
             self.check()                          # stopped by the watchdog: a Stop, not a failure
             raise
@@ -1765,8 +1768,10 @@ class Run:
             x, y = round((X * 1e-3 - self.home[0]) * 1e6, 2), round((Y * 1e-3 - self.home[1]) * 1e6, 2)
             picked = {"image": m["image"], "at": list(m["at"]), "stage_mm": [round(X, 4), round(Y, 4)]}
         t0 = time.time()
-        pos = self.goto(x, y)
+        mode = m.get("mode", "backlash")
+        pos = self.goto(x, y, mode)
         out = {"ok": True, "kind": "move", **pos, "seconds": round(time.time() - t0, 2),
+               **({"mode": mode} if mode != "backlash" else {}),
                **({"from_image": picked} if picked else {})}
         if m.get("stay") and not m.get("to_home"):
             st = self.a.stage()

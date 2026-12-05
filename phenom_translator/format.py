@@ -156,10 +156,11 @@ BLOCKS = {
     },
     "points": {},  # a list of [x_um, y_um] stage offsets (checked in _check_points)
     "move": {
-        "x_um": F("number", "stage offset from home, +x right", unit="µm", default=0.0),
-        "y_um": F("number", "stage offset from home, +y up (stage axes)", unit="µm", default=0.0),
+        "x_um": F("number", "+x right", unit="µm", default=0.0),
+        "y_um": F("number", "+y up (stage axes)", unit="µm", default=0.0),
         "to_home": F("bool", "go back to the home spot", default=False),
         "stay": F("bool", "the new position becomes home", default=False),
+        "mode": F("choice", "auto, raw: uncorrected", choices=("backlash", "auto", "raw")),
         "image": F("str", "or a point of an image \"<request>/<name>\" (overview: navcam_offset first)"),
         "at": F("pair", "with image: [x, y], fractions of width, height from top-left",
                 lo=0.0, hi=1.0),
@@ -228,7 +229,7 @@ KINDS = {
               "blocks": ("sample", "setup", "acquire", "focus", "points"), "phase": 2},
     "navcam": {"doc": "a NavCam (optical) image, or the Phenom's overview; no beam", "blocks": ("sample", "navcam"),
                "phase": 2},
-    "move": {"doc": "move the stage (backlash-corrected) to an offset from home, or home", "blocks": ("move",),
+    "move": {"doc": "move the stage to an offset from home, or home", "blocks": ("move",),
              "phase": 2},
     "focus": {"doc": "focus now (Phenom's autofocus or a WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
     "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage", "eds"), "phase": 3},

@@ -320,7 +320,10 @@ class FakeAdapter(Adapter):
             raise AdapterError(f"OM_CONTEXT: {what} with the door open")
         return s
 
-    def move_to(self, x_m, y_m):
+    def image_shift(self):
+        return {"xy_m": [0.0, 0.0], "range_m": [-5e-5, 5e-5]}
+
+    def move_to(self, x_m, y_m, mode="backlash"):
         s = self._ready("a stage move")
         if s.get("fail_move"):
             raise AdapterError(s["fail_move"])

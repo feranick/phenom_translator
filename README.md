@@ -215,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.9 | 2 | `move.mode` auto or raw (to test finer stage moves); the image shift and its range in the status |
 | 2026.12.05.8 | 3 | The XL's stage lands on a 10 µm grid (O7): montage steps are whole multiples of it; the correcting move taken out |
 | 2026.12.05.7 | 3 | A montage tile far from its place gets a correcting move; small overlaps warned (O5's stitch) |
 | 2026.12.05.6 | 7 | O6 at the XL: blocked points judged against points of the same main element; trace elements (under 3 %) out of the automatic pictures |
