@@ -1003,7 +1003,12 @@ class Run:
         if "stage" in self.changed and self.home:
             try:
                 st = self.a.move_to(*self.home)
+                # home with its image shift (the Phenom UI's last few µm): before 2026.12.05.10 the stage went back
+                # to its grid and the view was off by up to 7 µm
+                st, sh = self._fine(*self.home, st)
                 done["stage_m"] = [st["x_m"], st["y_m"]]
+                if sh is not None:
+                    done["image_shift_um"] = sh
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
         if "device" in self.changed and f.get("device"):
@@ -1331,9 +1336,9 @@ class Run:
 
     def goto(self, x_um: float, y_um: float, mode: str = "backlash") -> dict:
         """The stage to an offset (µm) from home: checked against limits.max_move_mm and the stroke, backlash-corrected,
-        read back. Returns {target_um, at_um, error_um}. The XL's stage lands on a 10 µm grid (O7, 2026-12-05:
-        error_um up to 7.07 µm, half the grid's diagonal; a second move aimed past the target lands on the grid
-        again): a montage's steps are whole multiples of ranges.stage_step_um (plan.montage_step)."""
+        read back, the last few µm by image shift (_fine). Returns {target_um, at_um, error_um, image_shift_um?}.
+        The XL's stage lands on a 10 µm grid (O7, 2026-12-05: error_um up to 7.07 µm, half the grid's diagonal) and
+        the Phenom UI places the rest by image shift (2026-12-05: the shift read (4.21, 2.51) µm, O8's offset)."""
         if self.home is None:
             raise RuntimeError("no start position yet (the sample is under the NavCam): moves are made under the SEM")
         lim = self.prof["limits"]["max_move_mm"] * 1000.0
@@ -1361,9 +1366,51 @@ class Run:
         finally:
             self._moving = False
         self.check()
+        shift = None
+        if mode == "backlash":
+            st, shift = self._fine(x, y, st)
         at = [(st["x_m"] - self.home[0]) * 1e6, (st["y_m"] - self.home[1]) * 1e6]
         return {"target_um": [x_um, y_um], "at_um": [round(at[0], 2), round(at[1], 2)],
-                "error_um": round(math.hypot(at[0] - x_um, at[1] - y_um), 2)}
+                "error_um": round(math.hypot(at[0] - x_um, at[1] - y_um), 2),
+                **({"image_shift_um": shift} if shift is not None else {})}
+
+    IMAGE_SHIFT_MAX_UM = 10.0      # the most of a position made by image shift (the XL's grid: 7.07 at most)
+    IMAGE_SHIFT_MIN_UM = 0.1
+
+    def _fine(self, x_m: float, y_m: float, st: dict):
+        """After a stage move to (x_m, y_m) that landed at st (the stage's grid): the rest by image shift, as the
+        Phenom UI does, if within IMAGE_SHIFT_MAX_UM and the shift's range; kept only if the read-back comes closer
+        (it includes the shift). Returns (the stage read now, the shift set in µm or a "not: ..." reason, or None
+        when nothing was left). ranges.fine_by_image_shift false: the stage's grid alone."""
+        if not self.prof["ranges"].get("fine_by_image_shift", True):
+            return st, None
+        rx, ry = x_m - st["x_m"], y_m - st["y_m"]
+        off = math.hypot(rx, ry) * 1e6
+        if off < self.IMAGE_SHIFT_MIN_UM:
+            return st, None
+        if off > self.IMAGE_SHIFT_MAX_UM:
+            return st, f"not: {off:.1f} µm off, more than {self.IMAGE_SHIFT_MAX_UM:g} µm for an image shift"
+        try:
+            sh = self.a.image_shift()
+            cur = sh["xy_m"]
+            new = [cur[0] + rx, cur[1] + ry]
+            lo, hi = sh.get("range_m") or [-5e-5, 5e-5]
+            lo, hi = (lo if not isinstance(lo, list) else min(lo)), (hi if not isinstance(hi, list) else max(hi))
+            if not all(lo <= v <= hi for v in new):
+                return st, f"not: the shift ({new[0] * 1e6:.1f}, {new[1] * 1e6:.1f}) µm is outside its range"
+            self.changed.add("stage")
+            self.a.set_image_shift(*new)
+            st2 = self.a.stage()
+        except Exception as e:  # noqa: BLE001 - the stage's grid position stands
+            self.check()
+            return st, f"not: {type(e).__name__}: {e}"
+        if math.hypot(x_m - st2["x_m"], y_m - st2["y_m"]) * 1e6 > off - 0.05:
+            try:
+                self.a.set_image_shift(*cur)            # no closer: as it was
+            except Exception:  # noqa: BLE001
+                pass
+            return st, "not: the read-back did not come closer"
+        return st2, [round(new[0] * 1e6, 2), round(new[1] * 1e6, 2)]
 
     MIX_SED = 0.5     # the Phenom software's Mix (BSD + SED) button: the four segments 0.125 each, the SED 0.5
 

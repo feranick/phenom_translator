@@ -124,22 +124,40 @@ def test_a_montages_grids_drawn_again_and_its_counts(monkeypatch):
     assert "no topography" in api.overlay(f"{f.name}/mt", relief="topography")["error"]
 
 
-def test_a_montages_steps_are_whole_multiples_of_the_stages_grid():
-    # O7 at the XL (2026-12-05): every read-back on a 10 µm grid; asked for 85 µm the stage went to 80 or 90, a second
-    # move aimed past the target landed on the grid again: steps of 80 and 50 µm land where planned
-    p = profile.load()
-    assert plan.montage_step(100, 62.5, 0.15, p) == (80.0, 50.0) and plan.montage_step(200, 200, 0.15, p) == (170.0, 170.0)
-    res, f = _done({"mt": {**IMG, "kind": "montage", "acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 100},
+def test_on_a_stage_grid_the_rest_is_made_by_image_shift_and_put_back_at_the_end():
+    # O7/O8 at the XL (2026-12-05): the stage lands on a 10 µm grid; the Phenom UI makes the rest by image shift (the
+    # shift read (4.21, 2.51) µm, O8's offset); the stage position read back includes it
+    fake.set_state(stage_grid_m=10e-6, stage={"mode": "Rest", "x_m": 1e-3 + 4.21e-6, "y_m": 2.51e-6},
+                   image_shift_m=[4.21e-6, 2.51e-6])
+    res, f = _done({"mv": {"kind": "move", "move": {"x_um": 85, "y_um": 53.125}},
+                    "mt": {**IMG, "kind": "montage", "acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 100},
                            "montage": {"tiles": [2, 2], "overlap": 0.15}}})
+    mv = res["studies"]["mv"]
+    assert mv["ok"] and mv["error_um"] < 0.05 and mv["image_shift_um"] is not None, mv
     m = res["studies"]["mt"]
-    assert m["ok"] and m["step_um"] == [80.0, 50.0] and m["overlap_um"] == [20.0, 12.5], m.get("step_um")
-    assert not any("first_error_um" in t for t in m["points"])                   # one move a tile
+    assert m["ok"] and m["step_um"] == [85.0, 53.125]                       # any step: no snapping
+    assert all(p["error_um"] < 0.05 for p in m["points"]), [p["error_um"] for p in m["points"]]
+    # home again with its own shift: the view where it was left
+    st = api.instrument()
+    assert st["stage"]["x_m"] == pytest.approx(1e-3 + 4.21e-6, abs=2e-8)
+    assert st["image_shift"]["xy_m"] == pytest.approx([4.21e-6, 2.51e-6], abs=2e-8)
+    assert res["restored"]["image_shift_um"] == pytest.approx([4.21, 2.51], abs=0.02)
+
+
+def test_without_image_shift_a_montages_steps_are_whole_multiples_of_the_grid(monkeypatch):
+    # 2026.12.05.8's way, kept for ranges.fine_by_image_shift false
+    p = profile.load()
+    p["ranges"]["fine_by_image_shift"] = False
+    assert plan.montage_step(100, 62.5, 0.15, p) == (80.0, 50.0)
+    assert plan.montage_step(100, 62.5, 0.15, profile.load()) == (85.0, 53.125)
+    monkeypatch.setattr(profile, "load", lambda *a, **k: p)
     v = api.validate({"a": {"kind": "montage", "acquire": {"hfw_um": 12, "size_px": [1920, 1200]},
-                            "montage": {"tiles": [2, 2]}},
-                      "b": {"kind": "montage", "acquire": {"hfw_um": 100, "size_px": [1920, 1200]},
-                            "montage": {"tiles": [3, 3]}}})
+                            "montage": {"tiles": [2, 2]}}})
     assert any("10 µm grid" in e and "hfw_um 18.8 or more" in e for e in v["a"]["errors"])
-    assert v["b"]["ok"] and not v["b"]["warnings"]
+    fake.set_state(stage_grid_m=10e-6)
+    res, f = _done({"mv": {"kind": "move", "move": {"x_um": 85, "y_um": 0}}})
+    assert 4.0 < res["studies"]["mv"]["error_um"] < 6.0                 # the stage's grid alone
+    assert "image_shift_um" not in res["studies"]["mv"]
 
 
 def test_a_move_in_another_mode_and_the_image_shift_read(monkeypatch):

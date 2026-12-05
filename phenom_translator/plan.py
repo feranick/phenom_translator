@@ -66,6 +66,8 @@ def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[floa
     stage's grid: the tiles then land exactly where planned from each other, the overlap a little larger); 0 where
     the field less the overlap is under one pitch (validation refuses that)."""
     q = float(prof["ranges"].get("stage_step_um") or 0)
+    if prof["ranges"].get("fine_by_image_shift", True):
+        q = 0.0                     # the last few µm by image shift: any step (2026.12.05.10)
     sx, sy = fw * (1 - overlap), fh * (1 - overlap)
     if q > 0:
         sx, sy = q * math.floor(sx / q + 1e-6), q * math.floor(sy / q + 1e-6)

@@ -38,7 +38,10 @@ DEFAULT = {
         # the stage lands on a grid of this pitch (the XL's backlash-corrected moves: every read-back a multiple of
         # 10 µm from the last, O7 2026-12-05; the images agree to ~1 µm): a montage's steps are whole multiples of
         # it, so its tiles land exactly where planned from each other; 0: anywhere
-        "stage_step_um": 10.0},
+        "stage_step_um": 10.0,
+        # the last few µm of each position by image shift, as the Phenom UI does (the stage position read back
+        # includes it): moves within ~1 µm, montage steps as asked; false: the stage's grid alone, steps snapped
+        "fine_by_image_shift": True},
     "limits": {  # set by a person
         "kv_max": 15.0, "kv_max_sensitive": 10.0,
         "spot_max": 5.1, "spot_max_sensitive": 3.3,
@@ -429,7 +432,9 @@ def holder_remove(htype, code: str) -> dict:
 
 def summary(p: dict) -> dict:
     """What study_format shows: the choices and limits, not the bookkeeping."""
-    return {"reviewed": p.get("reviewed", False), "instrument": p["instrument"], "ranges": p["ranges"],
+    # the stage's grid and how its last µm are made: phnt's own business, not a study's choice
+    rng = {k: v for k, v in p["ranges"].items() if k not in ("stage_step_um", "fine_by_image_shift")}
+    return {"reviewed": p.get("reviewed", False), "instrument": p["instrument"], "ranges": rng,
             "limits": p["limits"], "presets": p["presets"], "edx": {k: v for k, v in p["edx"].items()
                                                                      if k != "energy_correction_ev"},
             "licenses": p["licenses"]}

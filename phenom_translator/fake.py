@@ -321,7 +321,18 @@ class FakeAdapter(Adapter):
         return s
 
     def image_shift(self):
-        return {"xy_m": [0.0, 0.0], "range_m": [-5e-5, 5e-5]}
+        return {"xy_m": list(self.s.get("image_shift_m", [0.0, 0.0])), "range_m": [-5e-5, 5e-5]}
+
+    def set_image_shift(self, x_m, y_m):
+        # as the XL: the reported stage position includes the shift (2026-12-05: 13.86212 mm = the stage on its grid,
+        # 13.85791, + 4.21 µm of shift), and the images move with it
+        s = self._ready("an image shift")
+        if max(abs(x_m), abs(y_m)) > 5e-5:
+            raise AdapterError("image shift out of range")
+        ox, oy = s.get("image_shift_m", [0.0, 0.0])
+        st = s["stage"]
+        set_state(stage={"mode": st["mode"], "x_m": st["x_m"] + x_m - ox, "y_m": st["y_m"] + y_m - oy},
+                  image_shift_m=[float(x_m), float(y_m)])
 
     def move_to(self, x_m, y_m, mode="backlash"):
         s = self._ready("a stage move")
@@ -347,7 +358,11 @@ class FakeAdapter(Adapter):
         n = int(s.get("moves", 0)) + 1
         e = float(s.get("stage_error_m", 5e-7))
         ex, ey = e * (2 * float(_rand(n, 1, 7)) - 1), e * (2 * float(_rand(n, 2, 7)) - 1)
-        set_state(stage={"mode": "Rest", "x_m": x_m + ex, "y_m": y_m + ey}, moves=n)
+        q = float(s.get("stage_grid_m", 0) or 0)            # the XL lands on a 10 µm grid (O7); 0: anywhere
+        if q:
+            x_m, y_m, ex, ey = q * round(x_m / q), q * round(y_m / q), 0.0, 0.0
+        # a stage move clears the image shift (O8: every tile on the grid, the home's shift gone)
+        set_state(stage={"mode": "Rest", "x_m": x_m + ex, "y_m": y_m + ey}, moves=n, image_shift_m=[0.0, 0.0])
         return self.stage()
 
     def stage_stop(self):

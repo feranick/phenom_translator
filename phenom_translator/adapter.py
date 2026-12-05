@@ -37,7 +37,7 @@ PPI_ALLOWED = {
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,
-    "GetSemImageShift": 0, "GetSemImageShiftRange": 0,
+    "GetSemImageShift": 0, "GetSemImageShiftRange": 0, "SetSemImageShift": 1,
     "GetSemHighTension": 0, "GetSemHighTensionRange": 0, "GetSemSpotSize": 0, "GetSemSpotSizeRange": 0,
     "SemGetEmissionCurrent": 0, "GetSemWD": 0, "GetSemWDRange": 0, "SemHasSed": 0, "SemGetSedState": 0,
     "SemGetVacuumChargeReductionState": 0, "SemGetAllowedVacuumChargeReduction": 0,
@@ -220,6 +220,11 @@ class Adapter:
     def hfw(self) -> dict: raise NotImplementedError
     def image_shift(self) -> dict:
         """The SEM's image (beam) shift and its range: {xy_m, range_m} (read only)."""
+        raise NotImplementedError
+
+    def set_image_shift(self, x_m: float, y_m: float) -> None:
+        """The image (beam) shift (tier 1, put back at a request's end): the last few µm of a position, as the Phenom
+        UI places it (the stage on its 10 µm grid, the rest shifted; the stage position read back includes it)."""
         raise NotImplementedError
     def high_tension(self) -> dict: raise NotImplementedError
     def spot(self) -> dict: raise NotImplementedError
@@ -520,6 +525,9 @@ class PhenomAdapter(Adapter):
     def hfw(self):
         r = self._p.GetHFWRange()
         return {"hfw_m": self._p.GetHFW(), "range_m": [r.begin, r.end]}
+
+    def set_image_shift(self, x_m, y_m):
+        self._p.SetSemImageShift(self.ppi.Position(float(x_m), float(y_m)))
 
     def image_shift(self):
         def v(o):

@@ -478,6 +478,13 @@ shift the field). (b) One request at 50 µm fields, no stage on the grid assumed
 (3, 0) µm `raw`, an image; (7, 0) `raw`, an image; (13, 0) `auto`, an image; (3, 0) backlash, an image; home. Pass, or
 the answer: whether the raw and auto read-backs lie off the 10 µm grid (3, 7, 13 µm) and the images moved by as much
 (measured on the previews), and how accurate they are. Then whether fine montage steps are worth a mode of their own.
+Result 2026-12-05 with .9: (a) **answered**: image_shift (4.21, 2.51) µm, range ±52 µm: O8's offset; the Phenom UI
+makes the last few µm by image shift and the stage read-back includes it. (b) not run: not needed. Written in .10.
+
+**O10 Fine moves by image shift** (2026.12.05.10). Before: note the view in the Phenom UI. (a) A 3 x 3 montage at 100
+µm, overlap 0.15: steps 85 x 53.125 µm (not snapped), each tile's `error_um` under ~0.5 µm with `image_shift_um`;
+overlaps measured, the stitched positions agreeing with the read-backs to ~1 µm. (b) After it: the view in the
+Phenom UI exactly as before (home with its image shift: `restored.image_shift_um` ≈ the shift read at the start).
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
