@@ -2902,18 +2902,7 @@ class Run:
         """Each point's net counts per element, fitted with the elements found in the sum, its background the sum's
         (bg_sum) scaled to the point's counts (a point's own has too few). {element: {key: net}}."""
         from . import eds
-        out = {el: {} for el in names}
-        n = max(len(cube), 1)
-        for key, c in cube.items():
-            sp = dict(total, counts=c, live_s=total["live_s"] / n, real_s=total["real_s"] / n)
-            scale = c.sum() / max(total["counts"].sum(), 1.0)
-            fr = eds.fit(sp, names, bg=bg_sum * scale, corr=corr)
-            best = {}
-            for fa in fr["families"]:
-                best[fa["element"]] = max(best.get(fa["element"], 0.0), fa["net"])
-            for el in names:
-                out[el][key] = best.get(el, 0.0)
-        return out
+        return eds.fit_batch(cube, total, names, bg_sum, corr=corr)
 
     POINT_TIMES = "point_times.json"
     POINT_TIMES_KEEP = 5

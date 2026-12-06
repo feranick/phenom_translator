@@ -21,6 +21,7 @@ A spectrum is {"counts": array, "offset_ev": float, "ev_per_ch": float, "live_s"
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 import time
 from pathlib import Path
@@ -99,6 +100,7 @@ def _interp_ratio(z, pts):
     return float(np.interp(z, zs, rs))
 
 
+@lru_cache(maxsize=None)
 def lines_for(el: str) -> dict:
     """{family: {"lines": [(name, energy_eV, weight)], "edge_ev": ionisation energy}} for K, L, M."""
     z, ka, kb, la, lb, ma = _T[el]
@@ -178,12 +180,12 @@ def background(y, e, mn_fwhm_ev: float = 130.0, width: float = 1.5) -> np.ndarra
     m = np.maximum(1, np.round(width * fwhm(e, mn_fwhm_ev) / disp)).astype(int)
     n = len(v)
     for p in range(1, int(m.max()) + 1):
-        idx = np.arange(p, n - p)
-        sel = idx[m[idx] >= p]
-        if sel.size == 0:
+        mid = v[p:n - p]
+        mask = m[p:n - p] >= p
+        if not mask.any():
             continue
-        avg = 0.5 * (v[sel - p] + v[sel + p])
-        v[sel] = np.minimum(v[sel], avg)
+        avg = 0.5 * (v[:n - 2 * p] + v[2 * p:])
+        v[p:n - p] = np.where(mask, np.minimum(mid, avg), mid)
     bg = np.maximum((np.exp(np.exp(v) - 1.0) - 1.0) ** 2 - 1.0, 0.0)
     # SNIP clips to the noise's valleys: lifted by the running median of what is left (over +-2 FWHM, where peaks
     # take less than half the window)
@@ -391,6 +393,50 @@ def _families(elements, kv, e_lo, e_hi):
     return out
 
 
+def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr, e_min: float):
+    """Precompute (families, channel_mask, basis_matrix) for Gaussian family least squares."""
+    e_hi = min(float(e[-1]), kv * 1000.0)
+    sel = (e >= e_min) & (e <= e_hi)
+    fams = _families(elements, kv, float(_correct(e_min, corr)), float(_correct(e_hi, corr)))
+    cols = []
+    inv_sqrt2pi = 1.0 / math.sqrt(2.0 * math.pi)
+    for el, fam, ls in fams:
+        g = np.zeros_like(e)
+        tot = sum(w for _, _, w in ls)
+        for _, le, w in ls:
+            ea = _uncorrect(le, corr)
+            s = float(fwhm(le, mn)) / 2.3548
+            g += (w / tot) * np.exp(-0.5 * ((e - ea) / s) ** 2) * (ev_per_ch * inv_sqrt2pi / s)
+        cols.append(g)
+    cols_T = np.column_stack(cols) if cols else None
+    return fams, sel, cols_T
+
+
+def _nnls_active(G: np.ndarray, t: np.ndarray, wts: np.ndarray, *, need_cov: bool = True):
+    """Weighted non-negative linear least squares by dropping negative families and refitting."""
+    ncols = G.shape[1]
+    active = list(range(ncols))
+    coef = np.zeros(ncols)
+    cov = None
+    tw = t * wts
+    for _ in range(ncols):
+        A = G[:, active] * wts[:, None]
+        c, *_ = np.linalg.lstsq(A, tw, rcond=None)
+        if (c >= 0).all():
+            coef[:] = 0.0
+            coef[active] = c
+            if need_cov:
+                try:
+                    cov = np.linalg.inv(A.T @ A)
+                except np.linalg.LinAlgError:
+                    cov = None
+            break
+        active = [a for a, ci in zip(active, c) if ci > 0] or []
+        if not active:
+            break
+    return coef, active, cov
+
+
 def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0) -> dict:
     """Net counts per element family (the area of its lines together) by least squares on the spectrum less its
     background, weighted by 1/counts, with each family's lines Gaussian at their energies (the axis read through the
@@ -402,43 +448,16 @@ def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0) -> dict:
     kv = float(spec.get("kv") or 15.0)
     if bg is None:
         bg = background(y, e, mn)
-    e_hi = min(float(e[-1]), kv * 1000.0)
-    sel = (e >= e_min) & (e <= e_hi)
-    fams = _families(elements, kv, float(_correct(e_min, corr)), float(_correct(e_hi, corr)))
-    cols = []
-    for el, fam, ls in fams:
-        g = np.zeros_like(e)
-        tot = sum(w for _, _, w in ls)
-        for _, le, w in ls:
-            ea = _uncorrect(le, corr)
-            s = float(fwhm(le, mn)) / 2.3548
-            g += (w / tot) * np.exp(-0.5 * ((e - ea) / s) ** 2) * spec["ev_per_ch"] / (s * math.sqrt(2 * math.pi))
-        cols.append(g)
+    fams, sel, cols_T = _basis(e, float(spec["ev_per_ch"]), kv, mn, elements, corr, e_min)
     live = float(spec.get("live_s") or 1.0)
     res = {"families": [], "model": bg.copy(), "chi2_per_ch": None}
-    if not cols:
+    if cols_T is None:
         return res
-    G = np.array(cols).T[sel]
+    G = cols_T[sel]
     t = (y - bg)[sel]
     wts = 1.0 / np.sqrt(np.maximum(y[sel], 1.0))
-    active = list(range(len(cols)))
-    coef = np.zeros(len(cols))
-    cov = None
-    for _ in range(len(cols)):
-        A = G[:, active] * wts[:, None]
-        c, *_ = np.linalg.lstsq(A, t * wts, rcond=None)
-        if (c >= 0).all():
-            coef[:] = 0.0
-            coef[active] = c
-            try:
-                cov = np.linalg.inv(A.T @ A)
-            except np.linalg.LinAlgError:
-                cov = None
-            break
-        active = [a for a, ci in zip(active, c) if ci > 0] or []
-        if not active:
-            break
-    model = bg + np.array(cols).T @ coef
+    coef, active, cov = _nnls_active(G, t, wts, need_cov=True)
+    model = bg + cols_T @ coef
     r = ((y - model)[sel] * wts) ** 2
     res["model"] = model
     res["chi2_per_ch"] = round(float(r.mean()), 3)
@@ -450,6 +469,42 @@ def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0) -> dict:
                                 "cps": round(net / live, 2),
                                 "detected": bool(sig is not None and net > 3.0 * sig)})
     return res
+
+
+def fit_batch(cube: dict, total: dict, elements, bg_sum, corr=None, e_min: float = 200.0) -> dict:
+    """Fit many grid/montage point spectra sharing the same energy axis, kV, and element list: builds the Gaussian
+    basis once and skips per-point covariance and model reconstruction. Returns {element: {key: max_family_net}}."""
+    names = list(elements)
+    out = {el: {} for el in names}
+    if not cube or not names:
+        return out
+    e = energies(total)
+    mn = float(total.get("mn_fwhm_ev") or 130.0)
+    kv = float(total.get("kv") or 15.0)
+    fams, sel, cols_T = _basis(e, float(total["ev_per_ch"]), kv, mn, names, corr, e_min)
+    if cols_T is None:
+        for key in cube:
+            for el in names:
+                out[el][key] = 0.0
+        return out
+    G = cols_T[sel]
+    bg_sel = np.asarray(bg_sum, dtype=float)[sel]
+    tot_counts = max(float(np.asarray(total["counts"], dtype=float).sum()), 1.0)
+    fam_els = [el for el, _, _ in fams]
+    for key, c in cube.items():
+        y = np.asarray(c, dtype=float)
+        y_sel = y[sel]
+        scale = float(y.sum()) / tot_counts
+        wts = 1.0 / np.sqrt(np.maximum(y_sel, 1.0))
+        coef, _, _ = _nnls_active(G, y_sel - bg_sel * scale, wts, need_cov=False)
+        best: dict[str, float] = {}
+        for el, val in zip(fam_els, coef):
+            v = round(float(val), 1)
+            if v > best.get(el, 0.0):
+                best[el] = v
+        for el in names:
+            out[el][key] = best.get(el, 0.0)
+    return out
 
 
 def axis_offset_seen(idn: dict, z_min: float = 20.0) -> float | None:
@@ -566,22 +621,37 @@ def element_counts(result: dict) -> dict:
 def _locate(y, e, ref, lines, mn, span: float = 50.0):
     """Where a family's peak sits on the axis: its lines (Gaussians of the detector's width, in their table spacing,
     by weight) over a straight background, fitted by least squares to the counts over +-1.5 FWHM, the shift scanned
-    over +-span eV in 0.5 eV steps and refined by a parabola. Returns the axis energy matching ref (the blend's
-    table centre)."""
+    over +-span eV (coarse 2.5 eV then fine 0.5 eV) and refined by a parabola. Returns the axis energy matching ref
+    (the blend's table centre)."""
     f = float(fwhm(ref, mn))
     sel = (e >= ref - 1.5 * f - span) & (e <= ref + 1.5 * f + span)
     ee, yy = e[sel], y[sel]
     wt = 1.0 / np.sqrt(np.maximum(yy, 1.0))
-    ls = [(x, w) for _, x, w in lines if abs(x - ref) <= 2.0 * f]
-    shifts = np.arange(-span, span + 0.25, 0.5)
-    chi = []
-    for d in shifts:
-        g = sum(w * np.exp(-0.5 * ((ee - (x + d)) / (float(fwhm(x, mn)) / 2.3548)) ** 2) for x, w in ls)
-        A = np.vstack([g, np.ones_like(ee), ee - ref]).T * wt[:, None]
-        coef, res, *_ = np.linalg.lstsq(A, yy * wt, rcond=None)
-        r = yy * wt - A @ coef
-        chi.append(float(r @ r))
-    chi = np.array(chi)
+    ywt = yy * wt
+    c1 = wt
+    c2 = (ee - ref) * wt
+    ls = [(x, w, float(fwhm(x, mn)) / 2.3548) for _, x, w in lines if abs(x - ref) <= 2.0 * f]
+
+    def _eval(shifts):
+        chi = np.empty(len(shifts), dtype=float)
+        A = np.empty((len(ee), 3), dtype=float)
+        A[:, 1] = c1
+        A[:, 2] = c2
+        for idx, d in enumerate(shifts):
+            g = np.zeros_like(ee)
+            for x, w, s in ls:
+                g += w * np.exp(-0.5 * ((ee - (x + d)) / s) ** 2)
+            A[:, 0] = g * wt
+            coef, *_ = np.linalg.lstsq(A, ywt, rcond=None)
+            r = ywt - A @ coef
+            chi[idx] = float(r @ r)
+        return chi
+
+    coarse = np.arange(-span, span + 0.25, 2.5)
+    c0 = float(coarse[int(np.argmin(_eval(coarse)))])
+    lo, hi = max(-span, c0 - 4.0), min(span, c0 + 4.0)
+    shifts = np.arange(lo, hi + 0.25, 0.5)
+    chi = _eval(shifts)
     k = int(np.argmin(chi))
     d = float(shifts[k])
     if 0 < k < len(chi) - 1:
