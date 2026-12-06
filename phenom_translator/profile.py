@@ -16,9 +16,19 @@ import copy
 import math
 import datetime as _dt
 import json
+import threading
 from pathlib import Path
 
 from . import config, store
+
+_PROFILE_LOCK = threading.Lock()
+_PROFILE_CACHE: dict[str, tuple[tuple[int, int, int], dict]] = {}
+
+
+def clear_cache() -> None:
+    """Drop cached profile merges (used by tests)."""
+    with _PROFILE_LOCK:
+        _PROFILE_CACHE.clear()
 
 DEFAULT = {
     "reviewed": False,
@@ -101,8 +111,26 @@ def _merge(base: dict, over: dict) -> dict:
 
 def load() -> dict:
     """The profile in use: the saved one on top of DEFAULT (new keys get their defaults), or DEFAULT."""
-    saved = store.read_json(config.profile_path())
-    return _merge(DEFAULT, saved) if saved else copy.deepcopy(DEFAULT)
+    p = config.profile_path()
+    key = str(p)
+    try:
+        st = p.stat()
+    except OSError:
+        with _PROFILE_LOCK:
+            _PROFILE_CACHE.pop(key, None)
+        return copy.deepcopy(DEFAULT)
+    sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    with _PROFILE_LOCK:
+        hit = _PROFILE_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            return copy.deepcopy(hit[1])
+    saved = store.read_json(p)
+    merged = _merge(DEFAULT, saved) if saved else copy.deepcopy(DEFAULT)
+    with _PROFILE_LOCK:
+        if len(_PROFILE_CACHE) >= 16:
+            _PROFILE_CACHE.clear()
+        _PROFILE_CACHE[key] = (sig, copy.deepcopy(merged))
+    return merged
 
 
 def save(p: dict) -> dict:
@@ -111,7 +139,11 @@ def save(p: dict) -> dict:
         from . import facility
         if facility.is_user():
             raise PermissionError(f"the machine profile is the facility's: {facility.ASK}")
-    return store.write_json(config.profile_path(), p)
+    path = config.profile_path()
+    out = store.write_json(path, p)
+    with _PROFILE_LOCK:
+        _PROFILE_CACHE.pop(str(path), None)
+    return out
 
 
 def proposed_path() -> Path:

@@ -36,10 +36,22 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 from . import config, store
+
+_POLICY_LOCK = threading.Lock()
+_POLICY_RAW_CACHE: dict[str, tuple[tuple[int, int, int], tuple]] = {}
+_POLICY_VAL_CACHE: dict[tuple, tuple] = {}
+
+
+def clear_policy_cache() -> None:
+    """Drop all cached policy reads and validations (used by tests)."""
+    with _POLICY_LOCK:
+        _POLICY_RAW_CACHE.clear()
+        _POLICY_VAL_CACHE.clear()
 
 ASK = "ask the instrument's admin"
 VERSION = 1
@@ -255,20 +267,61 @@ def check_policy(pol, prof: dict) -> list:
     return errs
 
 
+def _stat_sig(p: Path) -> tuple[int, int, int] | None:
+    try:
+        st = p.stat()
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _read_policy_cached(p: Path) -> tuple[dict | None, str | None, tuple[int, int, int] | None]:
+    key = str(p)
+    sig = _stat_sig(p)
+    if sig is None:
+        with _POLICY_LOCK:
+            _POLICY_RAW_CACHE.pop(key, None)
+        return None, f"no policy ({p})", None
+    with _POLICY_LOCK:
+        hit = _POLICY_RAW_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            pol_c, err_c = hit[1]
+            return copy.deepcopy(pol_c), err_c, sig
+    try:
+        pol = json.loads(p.read_text(encoding="utf-8"))
+        res = (pol, None)
+    except (OSError, ValueError) as e:
+        res = (None, f"the policy cannot be read ({type(e).__name__}: {e})")
+    with _POLICY_LOCK:
+        if len(_POLICY_RAW_CACHE) >= 16:
+            _POLICY_RAW_CACHE.clear()
+        _POLICY_RAW_CACHE[key] = (sig, (copy.deepcopy(res[0]), res[1]))
+    return res[0], res[1], sig
+
+
 def load_policy(prof: dict | None = None) -> tuple:
     """(policy, []) or (None, [why]): missing, unreadable or invalid."""
     if not config.facility_dir():
         return None, ["no facility folder"]
     p = policy_path()
-    if not p.exists():
-        return None, [f"no policy ({p})"]
-    try:
-        pol = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        return None, [f"the policy cannot be read ({type(e).__name__}: {e})"]
+    pol, read_err, pol_sig = _read_policy_cached(p)
+    if read_err is not None:
+        return None, [read_err]
     if prof is None:
+        prof_p = config.profile_path()
+        vkey = (str(p), pol_sig, str(prof_p), _stat_sig(prof_p))
+        with _POLICY_LOCK:
+            vhit = _POLICY_VAL_CACHE.get(vkey)
+            if vhit is not None:
+                return (copy.deepcopy(vhit[0]), list(vhit[1]))
         from . import profile
-        prof = profile.load()
+        errs = check_policy(pol, profile.load())
+        out = (None, errs) if errs else (pol, [])
+        with _POLICY_LOCK:
+            if len(_POLICY_VAL_CACHE) >= 16:
+                _POLICY_VAL_CACHE.clear()
+            _POLICY_VAL_CACHE[vkey] = (copy.deepcopy(out[0]), list(out[1]))
+        return out
     errs = check_policy(pol, prof)
     return (None, errs) if errs else (pol, [])
 
@@ -333,6 +386,7 @@ def save_policy(pol: dict, change: str) -> dict:
     if errs:
         raise ValueError("the policy is not valid: " + "; ".join(errs))
     store.write_json(policy_path(), pol)
+    clear_policy_cache()
     with open(policy_log_path(), "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"time": pol["updated"], "by": pol["updated_by"], "change": change}) + "\n")
     protect([policy_path(), policy_log_path()])
@@ -647,24 +701,33 @@ def read_usage(since: str | None = None, until: str | None = None, user: str | N
     d = usage_dir() if config.facility_dir() else None
     if not d or not d.exists():
         return rows
+    want_stem = _safe(user).lower() if user else None
+    want_user = norm(user) if user else None
     for f in d.glob("*.jsonl"):
+        if want_stem and f.stem.lower() != want_stem:
+            continue
         try:
-            lines = f.read_text(encoding="utf-8").splitlines()
+            fh = open(f, "r", encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for ln in lines:
-            try:
-                r = json.loads(ln)
-            except ValueError:
-                continue
-            if user and norm(r.get("user")) != norm(user):
-                continue
-            day = str(r.get("start") or "")[:10]
-            if since and day < since:
-                continue
-            if until and day > until:
-                continue
-            rows.append(r)
+        with fh:
+            for ln in fh:
+                if not ln.strip():
+                    continue
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(r, dict):
+                    continue
+                if want_user and norm(r.get("user")) != want_user:
+                    continue
+                day = str(r.get("start") or "")[:10]
+                if since and day < since:
+                    continue
+                if until and day > until:
+                    continue
+                rows.append(r)
     rows.sort(key=lambda r: str(r.get("start") or ""), reverse=True)
     return rows
 

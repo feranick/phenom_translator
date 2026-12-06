@@ -68,9 +68,16 @@ class Local:
         from . import profile
         prof = profile.load()
         pol, why = facility.load_policy(prof)
-        raw = store.read_json(facility.policy_path())
-        usage = facility.read_usage(since or None, until or None, user or None)
+        raw = pol if pol is not None else store.read_json(facility.policy_path())
         allu = facility.read_usage()
+        if since or until or user:
+            want_u = facility.norm(user) if user else None
+            usage = [r for r in allu
+                     if (not want_u or facility.norm(r.get("user")) == want_u)
+                     and (not since or str(r.get("start") or "")[:10] >= since)
+                     and (not until or str(r.get("start") or "")[:10] <= until)]
+        else:
+            usage = allu
         last, count = {}, {}
         for r in allu:
             k = facility.norm(r.get("user"))
@@ -90,12 +97,7 @@ class Local:
                           "effective": {x: eff.get(x) for x in ("allowed", "kinds", "unsupervised",
                                                                 "session_hours_max", "limits")},
                           "last_use": last.get(k), "requests": count.get(k, 0)})
-        changes = []
-        try:
-            changes = [json.loads(x) for x in facility.policy_log_path().read_text(encoding="utf-8").splitlines()
-                       if x.strip()][-100:][::-1]
-        except (OSError, ValueError):
-            pass
+        changes = list(reversed(store.tail_jsonl(facility.policy_log_path(), 100)))
         from . import sessions
         sess = sessions.current()                     # a session whose process is gone is cleared here
         return {"who": w, "version": __version__, "facility": str(config.facility_dir()),

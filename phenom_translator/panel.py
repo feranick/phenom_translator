@@ -149,15 +149,16 @@ def context() -> dict:
     if config.facility_active():
         from . import sessions
         sess = store.read_json(sessions.session_path())
-    return {"request": st, "holder": runner.lock_holder(), "session": sess, "facility": config.facility_active(),
-            "eds": store.read(runner.Run.CALIBRATION), "navcam": store.read(images.MAP),
-            "focus": store.read(runner.Run.MEMORY)}
+    req_meta = store.read_json(Path(st["folder"]) / "request.json") if st.get("folder") else {}
+    return {"request": st, "request_meta": req_meta, "holder": runner.lock_holder(), "session": sess,
+            "facility": config.facility_active(), "eds": store.read(runner.Run.CALIBRATION),
+            "navcam": store.read(images.MAP), "focus": store.read(runner.Run.MEMORY)}
 
 
-def groups(s: dict, ctx: dict | None = None, when: str = "") -> list:
+def groups(s: dict, ctx: dict | None = None, when: str = "", _rows: list | None = None) -> list:
     """[{title, rows: [(label, text, level)]}]: the boxes of the window (the web page draws the same)."""
     ctx = ctx or {}
-    r = {n: (t, lv) for n, t, lv in rows(s)}
+    r = {n: (t, lv) for n, t, lv in (_rows if _rows is not None else rows(s))}
     sm = s.get("summary") or {}
     om = s.get("operational_mode")
     g = []
@@ -196,7 +197,9 @@ def groups(s: dict, ctx: dict | None = None, when: str = "") -> list:
         held.append(("Studies done", f"{done} of {st['of']}" + (f", {st['studies_failed']} failed"
                                                                if st.get("studies_failed") else "")
                      if done is not None and st.get("of") else "–", BAD if st.get("studies_failed") else NONE))
-        sv = store.read_json(Path(st["folder"]) / "request.json").get("survey") if st.get("folder") else None
+        req_meta = ctx["request_meta"] if "request_meta" in ctx else (
+            store.read_json(Path(st["folder"]) / "request.json") if st.get("folder") else {})
+        sv = (req_meta or {}).get("survey")
         held.append(("Survey", str(sv) if sv else "–", NONE))
     else:
         held += [("Request", "none", NONE), ("State", "–", NONE), ("Study", "–", NONE), ("Running / estimate", "–", NONE),
@@ -359,7 +362,8 @@ def view(reader: "Reader") -> dict:
             else "reading…") + (f"   could not read: {reader.error}" if reader.error else "") \
         + (f"   read errors: {errs}" if errs else "")
     ctx = context()
-    return {"rows": rows(s), "groups": groups(s, ctx, when), "warnings": s.get("warnings") or [], "when": when,
+    r = rows(s)
+    return {"rows": r, "groups": groups(s, ctx, when, _rows=r), "warnings": s.get("warnings") or [], "when": when,
             "request": request_view(ctx["request"]), "latest": latest_image(ctx["request"]),
             "mode": config.mode(), "version": __version__, "instrument": profile.instrument_name()}
 
