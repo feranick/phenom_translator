@@ -1,0 +1,784 @@
+"""runner_imaging.py — SEM/NavCam imaging, move, montage, relief, series, calibration, and particle methods for Run."""
+from __future__ import annotations
+
+import math
+import sys
+import time
+
+import numpy as np
+
+from . import profile, store
+from .runner_lock import montage_offset
+
+
+def _runner_mod():
+    return sys.modules[__package__ + ".runner"]
+
+
+class _ImagingMixin:
+    """Acquisition and imaging study methods mixed into runner.Run."""
+
+    def _field(self, s: dict, set_: dict) -> dict:
+        acq = dict(s.get("acquire") or {})
+        acq.setdefault("size_px", [1024, 1024])
+        acq.setdefault("frames", 2)
+        acq["detector"] = (s.get("setup") or {}).get("detector", "All")
+        hfw_um = acq.get("hfw_um") or (acq["pixel_um"] * acq["size_px"][0] if "pixel_um" in acq else None)
+        if hfw_um:
+            got = self.a.set_hfw(hfw_um * 1e-6)
+            self.changed.add("hfw_m")
+            if abs(got * 1e6 - hfw_um) > 0.01 * hfw_um:
+                raise RuntimeError(f"HFW read back {got * 1e6:.2f} µm after setting {hfw_um} µm (the largest field "
+                                   "depends on the WD)")
+            set_["hfw_um"] = round(got * 1e6, 3)
+        return acq
+
+    def _acquire(self, acq: dict):
+        self.check()
+        self.a.keep_awake()
+        t0 = time.time()
+        try:
+            res = self.a.acquire_sem(acq)
+        except Exception:
+            self.check()                   # an abort from the watchdog: a Stop, not a failure
+            raise
+        self.check()
+        return res, round(time.time() - t0, 2)
+
+    def run_image(self, name: str, s: dict) -> dict:
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        pts = s.get("points") or []
+        if not pts:
+            focus = self.focus(f, s) if f else None
+            res, dt, redo = self._acquire_checked(acq, s)
+            geo = self._image_geometry(res, acq)
+            files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt, "focus": focus,
+                                           **({"geometry": geo} if geo else {}), **({"retaken": redo} if redo else {})})
+            out = {"ok": True, "kind": "image", "files": files, "setup": set_, "seconds": dt, "meta": res.get("meta"),
+                   **({"geometry": geo} if geo else {}), **({"retaken": redo} if redo else {})}
+            if focus:
+                out["focus"] = focus
+            return out
+        every = int((f or {}).get("every_n", 0))
+        shots = []
+        self._partial = {"name": name, "kind": "image", "setup": set_, "points": shots, "of": len(pts)}
+        for i, (x, y) in enumerate(pts):
+            pos = self.goto(float(x), float(y))
+            focus = self.focus(f, s) if f and (i == 0 or (every and i % every == 0)) else None
+            res, dt, redo = self._acquire_checked(acq, s)
+            pn = f"{name}_p{i + 1:02d}"
+            geo = self._image_geometry(res, acq)
+            files = self._save(pn, res, {"setup": set_, "acquire": acq, "seconds": dt, "point": pos, "focus": focus,
+                                         **({"geometry": geo} if geo else {})})
+            shots.append({"point": i + 1, **pos, "files": files, "seconds": dt,
+                          **({"focus": focus} if focus else {}), **({"retaken": redo} if redo else {})})
+            self.state(point=i + 1, points=len(pts))
+        return {"ok": True, "kind": "image", "points": shots, "setup": set_,
+                "files": {"png": [p["files"].get("png") for p in shots if p["files"].get("png")]}}
+
+    def run_navcam_offset(self, name: str, s: dict) -> dict:
+        """The NavCam overview -> stage mapping (2026.12.04.1): sockets' centres picked on an overview, their stage
+        positions from the holder map, an affine fit kept per holder type. Nothing on the instrument moves."""
+        from . import images
+        c = s.get("calibration") or {}
+        t = str(self.prof["instrument"].get("holder_type"))
+        sockets = (profile.holder(self.prof, t) or {}).get("sockets") or {}
+        pairs = [(float(v[0]), float(v[1]), float(sockets[k]["x_mm"]), float(sockets[k]["y_mm"]))
+                 for k, v in (c.get("sockets") or {}).items() if k in sockets]
+        fit = images.fit_affine(pairs)
+        rec = {**fit, "holder_type": t, "overview": c.get("overview"), "sockets": c.get("sockets"),
+               "when": time.strftime("%Y-%m-%d %H:%M:%S"), "request": self.id}
+        allm = store.read(images.MAP)
+        allm[t] = rec
+        store.write(images.MAP, allm)
+        out = {"ok": True, "kind": "calibration", "target": "navcam_offset", "holder_type": t, **fit,
+               "sockets_used": len(pairs)}
+        out["note"] = ("accurate to ~0.05 mm at the holder's face and on the stubs' tops (M9, 2026-12-04); an edge "
+                       "seen on the overview (a stub's rim, a chip's side) shows ~0.6 mm inside the real one: pick a "
+                       "feature's centre, or aim a little outward")
+        if fit["residual_mm"] > 0.5:
+            out["warning"] = (f"a socket is {fit['residual_mm']} mm off the fit: check the points picked on the "
+                              "overview (each socket's centre) and the holder map; a move from the overview may be "
+                              "that far off")
+        return out
+
+    def run_navcam(self, name: str, s: dict) -> dict:
+        nc = s.get("navcam") or {}
+        t0 = time.time()
+        if nc.get("overview"):
+            res = self.a.navcam_overview()
+        else:
+            self.need_device("NavCam")
+            self.a.keep_awake()
+            res = self.a.acquire_navcam(nc.get("size_px") or [912, 912], int(nc.get("frames", 1)))
+        self.check()
+        dt = round(time.time() - t0, 2)
+        files = self._save(name, res, {"navcam": nc, "seconds": dt})
+        return {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
+
+    def run_move(self, name: str, s: dict) -> dict:
+        self.need_device("Sem")              # moves are made under the SEM (the NavCam's stage reading is not the
+        m = s.get("move") or {}             # sample's position)
+        x, y = (0.0, 0.0) if m.get("to_home") else (float(m.get("x_um", 0.0)), float(m.get("y_um", 0.0)))
+        picked = None
+        if m.get("image"):
+            # a point picked on an image: its stage position from the image's geometry, as an offset from home
+            from . import images
+            req, img = str(m["image"]).split("/", 1)
+            g = images.geometry(req, img)
+            X, Y = images.point_mm(g, m["at"])
+            x, y = round((X * 1e-3 - self.home[0]) * 1e6, 2), round((Y * 1e-3 - self.home[1]) * 1e6, 2)
+            picked = {"image": m["image"], "at": list(m["at"]), "stage_mm": [round(X, 4), round(Y, 4)]}
+        t0 = time.time()
+        mode = m.get("mode", "backlash")
+        pos = self.goto(x, y, mode)
+        out = {"ok": True, "kind": "move", **pos, "seconds": round(time.time() - t0, 2),
+               **({"mode": mode} if mode != "backlash" else {}),
+               **({"from_image": picked} if picked else {})}
+        if m.get("stay") and not m.get("to_home"):
+            st = self.a.stage()
+            self.home = [st["x_m"], st["y_m"]]
+            self.results["home_m"] = list(self.home)
+            out["new_home_mm"] = [round(v * 1e3, 4) for v in self.home]
+        return out
+
+    # ---- phase 3: montage, series, calibration, particles --------------------------------------------------------
+    def _prepare(self, s: dict) -> tuple[dict, dict]:
+        """Under the SEM, the setup, the field, the SED and the contrast as for an image; (setup read back, acquire)."""
+        self.need_device("Sem")
+        set_ = self.setup(s)
+        acq = self._field(s, set_)
+        if acq["detector"] == "Mix":
+            set_["mix"] = self.mix_for(s)
+        self.sed_for(acq["detector"])
+        cb = self.cb_for(acq["detector"], s)
+        if cb:
+            set_["auto_contrast"] = cb
+        # K2 (2026-12-02): after a switch the WD (remembered, or searched over wide fields) is good to ~0.1 mm: a
+        # field narrower than COARSE_WD_UM came out soft. A study with no focus block of its own gets the Phenom's
+        # autofocus once there (the question says so)
+        if "focus" not in s and getattr(self, "_wd_coarse", False) and \
+                self.a.hfw()["hfw_m"] * 1e6 < self.COARSE_WD_UM:
+            set_["focus"] = {"why": f"field under {self.COARSE_WD_UM:.0f} µm after the switch",
+                             **self.focus({"mode": "auto"}, s)}
+        return set_, acq
+
+    COARSE_WD_UM = 200.0
+    PREPARED = ("image", "montage", "series", "calibration", "particles", "eds_point", "eds_grid")
+
+    def _image_geometry(self, res: dict, acq: dict) -> dict | None:
+        """Where an image lies on the stage (images.py): its centre from the image's own stage reading (or the
+        stage's), its field from the pixel size."""
+        try:
+            meta = res.get("meta") or {}
+            st = meta.get("stage_m")
+            if not st:
+                s_ = self.a.stage()
+                st = [s_["x_m"], s_["y_m"]]
+            w, h = acq["size_px"]
+            pm = (meta.get("pixel_m") or [None])[0]
+            fw = pm * 1e6 * w if pm else self._field_um(acq)[0]
+            fh = fw * h / w
+            return {"top_left_mm": [round(st[0] * 1e3 - fw / 2000.0, 5), round(st[1] * 1e3 + fh / 2000.0, 5)],
+                    "extent_um": [round(fw, 3), round(fh, 3)]}
+        except Exception:  # noqa: BLE001 - the image is the result; its geometry is a convenience
+            return None
+
+    def _field_um(self, acq: dict) -> tuple[float, float]:
+        fw = self.a.hfw()["hfw_m"] * 1e6
+        w, h = acq["size_px"]
+        return fw, fw * h / w
+
+    def run_montage(self, name: str, s: dict) -> dict:
+        from . import analysis, plan, render
+        set_, acq = self._prepare(s)
+        m = s.get("montage") or {}
+        nx, ny, _ = plan.montage_grid(s, self.prof)
+        fw, fh = self._field_um(acq)
+        ov = float(m.get("overlap", 0.15))
+        sx, sy = plan.montage_step(fw, fh, ov, self.prof)          # whole multiples of the stage's grid (O7)
+        w, h = acq["size_px"]
+        px = fw / w
+        f = s.get("focus") if "focus" in s else None
+        every = int((f or {}).get("every_n", 0))
+        order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
+        relief_src = m.get("relief", "brightness")
+        topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
+        grid = self._montage_grid_setup(s, acq, m, sx, sy, fw) if m.get("eds_grid") else None
+        tiles, at, shots = {}, {}, []
+        self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
+        spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
+        for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
+            x, y = montage_offset(i, j, nx, ny, sx, sy)
+            t = [time.time()]
+            pos = self.goto(x, y)
+            t.append(time.time())
+            focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
+            t.append(time.time())
+            # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
+            if n == 0:
+                res, dt, redo = self._acquire_checked(acq, s)
+                if redo:
+                    self._partial["retaken_first_tile"] = redo
+            else:
+                res, dt = self._acquire(acq)
+            t.append(time.time())
+            tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
+            files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
+                                         "focus": focus})
+            if res.get("array") is not None:
+                tiles[(i, j)] = analysis.gray(res["array"])
+            t.append(time.time())
+            if grid:
+                # the tile's own grid, the beam parked on its points while the tile is under it (phase 7 step 5)
+                gx, gy = len(grid["xs"]), len(grid["ys"])
+
+                def each(done, i_, j_, n_=n):
+                    self.state(point=n_ + 1, points=nx * ny, tile_spectra=[done, gx * gy])
+                cube, _, grid["total"], beam, done = self._count_grid(s, acq, grid["xs"], grid["ys"], grid["e"], each,
+                                                                      grid["total"])
+                grid["first_beam"] = grid["first_beam"] or beam
+                grid["points"] += done
+                for (i_, j_), c in cube.items():
+                    grid["cube"][(n, i_, j_)] = c
+            t.append(time.time())
+            secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent) if k != "eds" or grid}
+            for k in secs:
+                spent[k] += secs[k]
+            at[(i, j)] = pos["at_um"]
+            shots.append({"point": n + 1, "tile": [i, j], **pos, "files": files, "seconds": secs,
+                          **({"focus": focus} if focus else {})})
+            self.state(point=n + 1, points=nx * ny)
+        if topo is not None:
+            # the BSD's difference images in passes of their own after the normal tiles, each with its own contrast
+            # set once (2026-12-03, 2026.12.03.5: taken between the tiles with the normal image's contrast, EastWest
+            # came out black and the normal tiles' brightness wandered, gains 0.59-1.47)
+            spent["image"] += self._topo_passes(name, acq, order, nx, ny, sx, sy, topo, shots)
+        eds_out = self._montage_maps(name, grid, order, nx, ny, spent["eds"]) if grid else None
+        redo0 = self._partial.get("retaken_first_tile")
+        out = {"ok": True, "kind": "montage", **({"retaken_first_tile": redo0} if redo0 else {}),
+               "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
+               "step_um": [round(sx, 3), round(sy, 3)],
+               "overlap_um": [round(fw - sx, 2), round(fh - sy, 2)], "pixel_um": round(px, 5), "setup": set_,
+               "tile_files": [p["files"].get("tiff") for p in shots],
+               "seconds_in": {k: round(v, 1) for k, v in spent.items() if k != "eds" or grid}}
+        if eds_out:
+            out["eds"] = {k: v for k, v in eds_out.items() if not k.startswith("_")}
+            for wn in eds_out.get("_warnings", []):
+                out.setdefault("warnings", []).append(wn)
+        if len(tiles) != nx * ny:
+            out["warning"] = "some tiles' pixels were not readable: no mosaic (the tiles are saved)"
+            return out
+        # nominal positions (image px, rows down) from the stage positions read back
+        nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
+        t0 = time.time()
+        # a measured overlap may differ from the stage's read-back by at most 10 µm (the stage's own error: a few µm)
+        # and an overlap is judged false only beyond 3 µm (or 3 px) from what the others and the stage give
+        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=_runner_mod().MOSAIC_MAX_PX, max_shift_px=10.0 / px,
+                             tolerance_px=max(3.0, 3.0 / px))
+        mosaic = st.pop("mosaic")
+        scale = st.pop("mosaic_scale")
+        used, pos = st.pop("tiles"), st.pop("pos")
+        ref = next(iter(tiles.values()))
+        lo, hi = float(min(t.min() for t in tiles.values())), float(max(t.max() for t in tiles.values()))
+        m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if ref.max() <= 255 else \
+            np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535).astype(np.uint16)
+        render.tiff(self.folder / f"{name}.tiff", m8)
+        pv = render.preview(m8, 2048)
+        render.png(self.folder / f"{name}.png", render.scale_bar(pv, px * scale * m8.shape[1] / pv.shape[1]))
+        # the contact sheet: the tiles as laid out, numbered in reading order, each with its numbers, to choose
+        # regions from in one look (phase 5); each tile's stage offset to go back to it
+        choice, labels = [], {}
+        for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
+            n = j * nx + i + 1
+            mt = analysis.tile_metrics(t)
+            labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} N{mt['snr']:.0f} C{mt['contrast']:.2f} "
+                                 f"F{mt['coverage'] * 100:.0f}%")
+            choice.append({"n": n, "tile": [i, j], "offset_um": at[(i, j)], **mt})
+        try:
+            render.png(self.folder / f"{name}_sheet.png", render.contact_sheet(tiles, nx, ny, labels))
+            out["sheet"] = {"png": f"{name}_sheet.png", "tiles": choice,
+                            "legend": "S sharpness, noise discounted (0 noise or blur, ~0.3 some edges, ~1 dense "
+                                      "crisp detail), N signal to noise (under ~10: mostly noise: more frames or "
+                                      "focus), C contrast (0-1), F coverage (bright material, %); offset_um: the "
+                                      "tile's centre from home (a survey: from the stub's centre)"}
+            noisy = [c["n"] for c in choice if c["snr"] < 10 or c["sharpness"] < 0.05]
+            if len(noisy) > len(choice) // 2:
+                out.setdefault("warnings", []).append(
+                    f"tiles {noisy} are mostly noise or blur (N under 10 or S under 0.05): focus at a smaller field "
+                    "and more frames before choosing regions (2026-12-03, the paper at 5.3 kV)")
+        except Exception as e:  # noqa: BLE001 - the mosaic is the result
+            out.setdefault("warnings", []).append(f"no contact sheet: {type(e).__name__}: {e}")
+        files = {"tiff": f"{name}.tiff", "png": f"{name}.png", "json": f"{name}.json"}
+        # where the mosaic lies on the stage: its top-left corner from tile (0, 0)'s centre (read back) and the fitted
+        # positions; a point on any copy of it is gone to by its fractions (images.py)
+        xs, ys = [p_[0] for p_ in pos.values()], [p_[1] for p_ in pos.values()]
+        x0, y0 = math.floor(min(xs)), math.floor(min(ys))
+        full_wh = [int(math.ceil(max(xs) - x0)) + w, int(math.ceil(max(ys) - y0)) + h]
+        a0 = at[(0, 0)]
+        tl_um = (a0[0] + (x0 - w / 2) * px, a0[1] - (y0 - h / 2) * px)
+        geo = {"top_left_mm": [round(self.home[0] * 1e3 + tl_um[0] / 1000.0, 5),
+                               round(self.home[1] * 1e3 + tl_um[1] / 1000.0, 5)],
+               "extent_um": [round(full_wh[0] * px, 3), round(full_wh[1] * px, 3)]}
+        out["geometry"] = geo
+        # the mosaic at the tiles' own resolution, beside the one capped at 4096 px (2026-12-03: the 100-tile penny
+        # mosaic was 9000 px across at full resolution, its single image 3006 px)
+        if scale > 1 and m.get("full_res", True):
+            if max(full_wh) <= _runner_mod().FULL_MAX_PX:
+                try:
+                    t1 = time.time()
+                    full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type)
+                    render.tiff(self.folder / f"{name}_full.tiff", full)
+                    files["full_tiff"] = f"{name}_full.tiff"
+                    out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.time() - t1, 1)}
+                    del full
+                except MemoryError:
+                    out.setdefault("warnings", []).append("no full-resolution mosaic: not enough memory (the tiles "
+                                                          "are saved)")
+            else:
+                out.setdefault("warnings", []).append(
+                    f"no full-resolution mosaic: {full_wh[0]} x {full_wh[1]} px is over {_runner_mod().FULL_MAX_PX} px (the tiles "
+                    "are saved)")
+        layers = None
+        if eds_out:
+            files.update(eds_out["files"])
+        if eds_out and eds_out.get("_values"):
+            try:
+                from . import overlay
+                idx = overlay.montage_index(m8.shape, pos, order, (h, w), scale, grid["xs"], grid["ys"],
+                                            grid["aw"], grid["ah"])
+                gx, gy = len(grid["xs"]), len(grid["ys"])
+                ov_sum, layers = overlay.write_montage(
+                    self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_values"], idx,
+                    f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files,
+                    cell_um=fw * grid["aw"] / gx)
+                if ov_sum:
+                    out["overlay"] = ov_sum
+                overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_counts"], idx,
+                                     f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files)
+            except Exception as e:  # noqa: BLE001 - the maps stand without their picture
+                out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
+        if relief_src != "none":
+            try:
+                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src, layers)
+                files.update(rel.pop("files"))
+                for wn in rel.get("warnings", []):
+                    out.setdefault("warnings", []).append(f"relief: {wn}")
+                out["relief"] = rel
+            except Exception as e:  # noqa: BLE001 - the mosaic is the result
+                out.setdefault("warnings", []).append(f"no 3D relief: {type(e).__name__}: {e}")
+        side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
+                                           "mosaic_pixel_um": round(px * scale, 5)}, "tiles": shots}
+        store.write_json(self.folder / f"{name}.json", side)
+        out.update(files=files,
+                   mosaic_px=list(m8.shape[::-1]), mosaic_pixel_um=round(px * scale, 5),
+                   stitch={"measured_pairs": st["measured_pairs"], "all_pairs": st["all_pairs"],
+                           "rejected_pairs": st["rejected_pairs"], "residual_px": st["residual_px"],
+                           "flat_field": st["flat_field"], "tile_gains": st.get("gains"),
+                           "seconds": round(time.time() - t0, 1)},
+                   points=shots)
+        return out
+
+    def _montage_grid_setup(self, s, acq, m, sx, sy, fw) -> dict:
+        """A montage's grids (phase 7 step 5): each tile's grid covers its own share of the montage, one step of it
+        (aw = step / width; the height likewise, at most the live view's frame, where the spots are set): the grids
+        meet between tiles and no point is counted twice."""
+        self._eds_ready()
+        e = self._eds_settings(s)
+        gx, gy = (int(v) for v in m["eds_grid"])
+        frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
+        aw = sx / fw
+        want = sy / fw
+        ah = min(want, frame[1] / frame[0])
+        kv = self.a.high_tension()["kv"]
+        self._eds_view()
+        return {"e": e, "kv": kv, "corr": self.eds_corr(kv), "aw": aw, "ah": ah, "want_ah": want,
+                "xs": [(-aw / 2 + (i + 0.5) * aw / gx) for i in range(gx)],
+                "ys": [(-ah / 2 + (j + 0.5) * ah / gy) for j in range(gy)],
+                "cube": {}, "total": None, "points": 0, "first_beam": None, "field_um": [fw]}
+
+    def _montage_maps(self, name, grid, order, nx, ny, seconds) -> dict | None:
+        """The montage's element maps: the elements from the sum of every tile's points (or those given), each point
+        fitted with them; <name>_maps.npy (element, tile in snake order, row, column), <name>_maps.json, the sum's
+        spectrum. Returns the results' eds block, with _values {element: (points,)} for the overlays."""
+        from . import eds
+        if not grid["cube"] or grid["total"] is None:
+            return None
+        e, kv, corr = grid["e"], grid["kv"], grid["corr"]
+        gx, gy = len(grid["xs"]), len(grid["ys"])
+        self._learn_point_time(seconds, grid["points"], e)
+        total = dict(grid["total"], kv=grid["total"].get("kv") or kv)
+        r_sum = eds.analyse(total, elements=e["elements"], corr=corr)
+        names = sorted({fa["element"] for fa in r_sum["families"] if fa["detected"]} | set(e["elements"] or []))
+        fitted = self._fit_points(grid["cube"], total, names, corr, r_sum["_bg"])
+        n_pts = len(order) * gx * gy
+        values = {el: np.zeros(n_pts) for el in names}
+        counts = np.zeros(n_pts)
+        for (n, i, j), c in grid["cube"].items():
+            counts[n * gx * gy + j * gx + i] = float(c.sum())
+        for el, got in fitted.items():
+            for (n, i, j), v in got.items():
+                values[el][n * gx * gy + j * gx + i] = v
+        np.save(self.folder / f"{name}_maps.npy", np.stack([values[el].reshape(len(order), gy, gx) for el in names])
+                if names else np.zeros((0, len(order), gy, gx)))
+        store.write_json(self.folder / f"{name}_maps.json", {
+            "study": name, "elements": names, "tiles": [nx, ny], "tile_order": [list(k) for k in order],
+            "grid": [gx, gy], "spots_x": grid["xs"], "spots_y": grid["ys"],
+            "area": [round(grid["aw"], 4), round(grid["ah"], 4)],
+            "maps": {el: [round(float(v), 1) for v in values[el]] for el in names},
+            "counts": [int(v) for v in counts]})
+        o = self._spectrum_out(f"{name}_sum", total, kv, e,
+                               f"{name}: sum of {nx} x {ny} tiles x {gx} x {gy} points, {kv:g} kV")
+        o.pop("_result")
+        fw = grid["field_um"][0]
+        out = {"elements": names, "grid": [gx, gy], "points": grid["points"], "live_s": e["live_s"],
+               "area": [round(grid["aw"], 4), round(grid["ah"], 4)], "cell_um": round(fw * grid["aw"] / gx, 3),
+               "seconds": round(seconds, 1), "beam": grid["first_beam"],
+               "sum": {k: v for k, v in o.items() if k != "files"},
+               "range_per_point": {el: [round(float(values[el].min()), 1), round(float(values[el].max()), 1)]
+                                   for el in names},
+               "files": {"maps_npy": f"{name}_maps.npy", "maps_json": f"{name}_maps.json",
+                         "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"]},
+               "_values": values, "_counts": counts}
+        from . import overlay
+        out["counts_per_point"], cwarn = overlay.low_counts(counts, values)
+        out["_warnings"] = [cwarn] if cwarn else []
+        if grid["ah"] < grid["want_ah"] - 1e-6:
+            out["_warnings"] += [
+                f"each tile's grid covers {grid['ah'] / grid['want_ah']:.0%} of the tile's share in height (the spots "
+                "stay inside the live view's frame): a band between tile rows has no points; tiles of the live "
+                "view's shape (acquire.size_px [1920, 1200]) would cover it all"]
+        return out
+
+    def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots) -> float:
+        """Each difference mode over all the tiles, snake order: the live view on that mode and the Phenom's automatic
+        contrast once at the first tile, then held for every tile (one contrast for the whole mosaic). Returns the
+        seconds spent imaging."""
+        from . import analysis
+        t_img, k = 0.0, 0
+        for det in ("EastWest", "NorthSouth"):
+            got = topo[det]
+            for n, (i, j) in enumerate(order):
+                x, y = montage_offset(i, j, nx, ny, sx, sy)
+                self.goto(x, y)
+                if n == 0:
+                    cb = self.cb_for(det, {"setup": {"auto_contrast": True}})
+                    if cb:
+                        topo.setdefault("_contrast", {})[det] = cb
+                res, dt = self._acquire({**acq, "detector": det})
+                t_img += dt
+                tn = f"{name}_t{j + 1:02d}_{i + 1:02d}_{det.lower()}"
+                try:
+                    self.a.save(res, self.folder / f"{tn}.tiff")
+                except Exception as e:  # noqa: BLE001 - kept in memory for the relief
+                    self.log(f"{tn}: TIFF not saved ({type(e).__name__}: {e})")
+                if res.get("array") is not None:
+                    got[(i, j)] = analysis.gray(res["array"])
+                k += 1
+                self.state(point=len(order) + k, points=3 * len(order))
+        return t_img
+
+    def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source, layers=None) -> dict:
+        """The montage's 3D relief: heights from its brightness, or from the BSD's NorthSouth and EastWest mosaics
+        (placed where the tiles were stitched); <name>_relief.png (the mosaic lit by its heights, to look at) and
+        <name>_3d.html (to turn in a browser; nothing loaded from the network)."""
+        from . import analysis, relief, render
+        t0 = time.time()
+        h, w = tile_hw
+        files, extra = {}, {}
+        sc = extent_um[0] / 1536.0
+        if source == "topography":
+            dets = [d for d in ("NorthSouth", "EastWest") if d in topo]
+            if any(len(topo[d]) != len(pos) for d in dets):
+                raise RuntimeError("the NorthSouth or EastWest images of some tiles were not readable")
+            xs = [p_[0] for p_ in pos.values()]
+            ys = [p_[1] for p_ in pos.values()]
+            f = max(1, math.ceil(max(max(xs) - min(xs) + w, max(ys) - min(ys) + h) / 1024))
+            sp = {k: (v[0] / f, v[1] / f) for k, v in pos.items()}
+            mos = {}
+            for det in dets:
+                # each tile's own offset and tilt taken out (its contrast, and the detector's view across the
+                # field), so that the slopes join without steps
+                small = {k: relief.detrend(analysis.shrink(v, f)) for k, v in topo[det].items()}
+                mos[det] = analysis.blend(small, sp, next(iter(small.values())).shape)
+                render.png(self.folder / f"{name}_{det.lower()}.png",
+                           render.scale_bar(render.to_u8(render.preview(mos[det], 1536)), sc))
+                files[f"{det.lower()}_png"] = f"{name}_{det.lower()}.png"
+            # the BSD's own check: a difference image that is the normal image over again means a segment pair
+            # gives (almost) no signal (2026-12-03, the XL: C and D ~1/200 of A and B, NorthSouth = A + B)
+            normal = analysis.shrink(m8, max(1, round(m8.shape[0] / mos[dets[0]].shape[0])))
+            use = {}
+            for det in dets:
+                c = relief.likeness(mos[det], normal)
+                extra.setdefault("likeness_to_normal", {})[det] = round(c, 3)
+                if c > relief.DEAD_PAIR_LIKENESS:
+                    extra.setdefault("warnings", []).append(
+                        f"{det} is the normal image over again (likeness {c:.2f}): one pair of the BSD's segments "
+                        "gives little or no signal; it is left out of the heights. A detector matter for service "
+                        "(check the single segments A-D)")
+                else:
+                    use[det] = mos[det]
+            if not use:
+                raise RuntimeError("neither difference image follows the slopes: " + "; ".join(extra["warnings"]))
+            z = relief.from_slopes(use.get("NorthSouth"), use.get("EastWest"), n=relief.SHADE_GRID)
+            if len(use) == 1:
+                extra["one_direction"] = ("heights from the " + next(iter(use)) + " slope only: relief across it is "
+                                          "seen, relief along it is smoothed")
+        else:
+            z = relief.from_brightness(m8, n=relief.SHADE_GRID)
+        np.save(self.folder / f"{name}_heights.npy", z)                  # for phnt overlay (2026.12.05.5)
+        files["heights_npy"] = f"{name}_heights.npy"
+        render.png(self.folder / f"{name}_height.png", render.scale_bar(relief.height_image(z), extent_um[0] / z.shape[1]))
+        pv = relief.shaded(m8, z, extent_um)
+        render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
+        note = None
+        if layers:
+            note = ("Colours: EDS net counts per point (" + ", ".join(layers["names"]) + "), a grid on each tile, no "
+                    "quantification." + (" " + extra["one_direction"][0].upper() + extra["one_direction"][1:] + "."
+                                         if extra.get("one_direction") else ""))
+        html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source, note=note, layers=layers)
+        (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
+        files.update(relief_png=f"{name}_relief.png", height_png=f"{name}_height.png", html=f"{name}_3d.html")
+        return {"source": source, "files": files, **extra,
+                **({"contrast": topo["_contrast"]} if source == "topography" and topo.get("_contrast") else {}),
+                "html_mb": round(len(html) / 1e6, 2), "seconds": round(time.time() - t0, 1),
+                "note": ("heights from the BSD's difference images, relative (not calibrated)"
+                         if source == "topography" else
+                         "heights from the brightness: a shaded-relief picture, not a measurement")}
+
+    def _wait_until(self, t_end: float):
+        """Waits (checking STOP) until t_end; a long wait lets go of exclusive access so the UI is usable."""
+        long = t_end - time.time() > 10.0 and self._exclusive
+        if long:
+            self.a.exclusive_release()
+            self._exclusive = False
+        try:
+            while time.time() < t_end:
+                self.check()
+                time.sleep(min(0.25, max(0.0, t_end - time.time())))
+        finally:
+            if long:
+                self.a.exclusive_get(f"phnt: {self.id}")
+                self._exclusive = True
+        self.check()
+
+    def run_series(self, name: str, s: dict) -> dict:
+        from . import analysis
+        set_, acq = self._prepare(s)
+        sr = s.get("series") or {}
+        count, interval = int(sr.get("count", 1)), float(sr.get("interval_s", 0.0))
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        fw, _ = self._field_um(acq)
+        px = fw / acq["size_px"][0]
+        shots, first = [], None
+        self._partial = {"name": name, "kind": "series", "setup": set_, "points": shots, "of": count}
+        t0 = time.time()
+        for k in range(count):
+            if k and interval:
+                self._wait_until(t0 + k * interval)
+            if k == 0:                       # the first checked; the contrast then holds for the series
+                res, dt, redo = self._acquire_checked(acq, s)
+                if redo:
+                    self._partial["retaken_first"] = redo
+            else:
+                res, dt = self._acquire(acq)
+            sn = f"{name}_{k + 1:03d}"
+            arr = res.get("array")
+            rec = {"index": k + 1, "t_s": round(time.time() - t0, 2), "seconds": dt}
+            if arr is not None:
+                g = analysis.gray(arr)
+                rec["mean"] = round(float(g.mean()), 3)
+                # an image mostly at its top or bottom value: nothing to match (2026-12-04, M10a on stub h: the
+                # field charged under the live scan between the images, white from the 7th on, and the white images
+                # matched each other: "0 µm drift")
+                clip = float(max((g >= g.max()).mean(), (g <= g.min()).mean())) \
+                    if np.issubdtype(np.asarray(arr).dtype, np.integer) else 0.0
+                if clip > 0.25:
+                    rec["clipped"] = round(clip, 3)
+                elif first is None:
+                    first = g
+                    rec["drift_um"] = [0.0, 0.0]
+                else:
+                    # noisy, soft frames at high magnification: binned and low-passed (K2: phase_corr failed)
+                    pc = analysis.drift_shift(first, g)
+                    # the image content moved by (dx, dy) px: the sample drifted the other way in the view
+                    rec["drift_um"] = [round(-pc["dx"] * px, 4), round(pc["dy"] * px, 4)]
+                    rec["match"] = round(pc["strength"], 1)
+                    rec["spread_um"] = round(pc["spread_px"] * px, 4)
+            rec["files"] = self._save(sn, res, {"setup": set_, "acquire": acq, **rec})
+            shots.append(rec)
+            self.state(point=k + 1, points=count)
+        out = {"ok": True, "kind": "series", **({"retaken_first": self._partial["retaken_first"]}
+                                               if self._partial.get("retaken_first") else {}),
+               "count": count, "interval_s": interval, "setup": set_, "images": shots,
+               "files": {"png": [r["files"].get("png") for r in shots if r["files"].get("png")]}}
+        if focus:
+            out["focus"] = focus
+        measured = [r for r in shots if "drift_um" in r]
+        if len(measured) > 1:
+            last = measured[-1]
+            d = last["drift_um"]
+            mins = max(last["t_s"] / 60.0, 1e-9)
+            out["drift"] = {"total_um": [d[0], d[1]], "um": round(math.hypot(*d), 4),
+                            "um_per_min": round(math.hypot(*d) / mins, 4),
+                            **({"to_image": last["index"]} if last is not shots[-1] else {})}
+        if len(shots) > 1 and shots[0].get("mean"):
+            out["brightness_change"] = round(shots[-1]["mean"] / shots[0]["mean"] - 1, 4)
+        clipped = [r["index"] for r in shots if r.get("clipped")]
+        if clipped:
+            out["clipped_images"] = clipped
+            w = (f"series {name}: image(s) {', '.join(map(str, clipped))} of {len(shots)} mostly white or black "
+                 f"(the mean {shots[0].get('mean')} -> {shots[-1].get('mean')}): nothing to measure there; a "
+                 "brightening field charges under the live scan between the images: a wider field, a lower kV or "
+                 "spot, or charge reduction")
+            out["warnings"] = out.get("warnings", []) + [w]
+            self.results.setdefault("warnings", []).append(w)
+        return out
+
+    def run_calibration(self, name: str, s: dict) -> dict:
+        from . import analysis
+        c = s.get("calibration") or {}
+        t = c.get("target")
+        if t == "eds_energy":
+            return self.run_eds_energy(name, s)
+        if t == "navcam_offset":
+            return self.run_navcam_offset(name, s)
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        fw, fh = self._field_um(acq)
+        px = fw / acq["size_px"][0]
+
+        def shot(tag, x, y):
+            pos = self.goto(x, y)
+            res, dt = self._acquire(acq)
+            files = self._save(f"{name}_{tag}", res, {"setup": set_, "acquire": acq, "point": pos})
+            if res.get("array") is None:
+                raise RuntimeError("the calibration needs the images' pixels, which were not readable")
+            return analysis.gray(res["array"]), pos, files
+        out = {"ok": True, "kind": "calibration", "target": t, "setup": set_, "pixel_um_reported": round(px, 6)}
+        if focus:
+            out["focus"] = focus
+        if t == "grid":
+            pitch = float(c["pitch_um"])
+            g0, p0, f0 = shot("0", 0.0, 0.0)
+            gp = analysis.grid_period(g0, pitch / px)
+            if not gp["ok"]:
+                # what the lines that were found say the pitch is (K3: a 6.5 µm scale given as 5 µm)
+                seen = [p_ * px for p_, n_ in zip((gp["period_x_px"], gp["period_y_px"]), gp["lines_found"])
+                        if p_ and n_ >= 3]
+                looks = f"; the lines found are {', '.join(f'{v:.2f}' for v in seen)} µm apart" if seen else ""
+                why = (f"lines midway between them: the grid's pitch looks like {pitch / 2:g} µm"
+                       if gp.get("midway", 0) >= 0.5 else
+                       f"lines {gp['lines']} of {gp['lines_found']}, periods {gp['period_x_px']}/{gp['period_y_px']} px, "
+                       f"expected {pitch / px:.1f}{looks}")
+                raise RuntimeError(f"no {pitch} µm grid found in the image ({why}): check the pitch, the field "
+                                   "(several grid periods across) and the focus")
+            meas = pitch / gp["period_px"]
+            d = 0.25 * fw
+            gx, px_, fx = shot("x", d, 0.0)
+            gy, py_, fy = shot("y", 0.0, d)
+            ax = analysis.phase_corr(g0, gx)
+            ay = analysis.phase_corr(g0, gy)
+            # what the image saw, in stage axes: the content moved (dx, dy) px, so the stage moved (-dx, +dy) px
+            # (stage +y is up in the image); compared with the move the stage read back (its own error is not the
+            # image's): scale and the angle between them
+            def axis(pc, p):
+                seen = (-pc["dx"] * meas, pc["dy"] * meas)
+                mv = (p["at_um"][0] - p0["at_um"][0], p["at_um"][1] - p0["at_um"][1])
+                ang = math.degrees(math.atan2(mv[0] * seen[1] - mv[1] * seen[0], mv[0] * seen[0] + mv[1] * seen[1]))
+                return {"moved_um": round(math.hypot(*mv), 3), "seen_um": round(math.hypot(*seen), 3),
+                        "scale": round(math.hypot(*seen) / max(math.hypot(*mv), 1e-9), 5), "angle_deg": round(ang, 3),
+                        "match": round(pc["strength"], 1)}
+            out.update(grid={"pitch_um": pitch, **gp},
+                       pixel_um_measured=round(meas, 6), pixel_scale_error=round(px / meas - 1, 5),
+                       stage_x=axis(ax, px_), stage_y=axis(ay, py_),
+                       files={"png": [f0.get("png"), fx.get("png"), fy.get("png")]})
+            note = []
+            if abs(out["pixel_scale_error"]) > 0.02:
+                note.append(f"the reported pixel size is {out['pixel_scale_error'] * 100:+.1f} % off the grid's")
+            if abs(gp["angle_deg"]) > 1.0:
+                note.append(f"the grid is rotated {gp['angle_deg']:+.2f}° in the image")
+            if note:
+                out["notes"] = note
+        elif t == "stage_repeatability":
+            dist = float(c.get("distance_um", 1000.0))
+            reps = int(c.get("repeats", 5))
+            g0, p0, f0 = shot("home_00", 0.0, 0.0)
+            back = []
+            for r in range(reps):
+                self.goto(dist, 0.0)
+                gr, pr, fr = shot(f"home_{r + 1:02d}", 0.0, 0.0)
+                pc = analysis.phase_corr(g0, gr)
+                back.append({"repeat": r + 1, "offset_um": [round(-pc["dx"] * px, 4), round(pc["dy"] * px, 4)],
+                             "read_back_um": pr["at_um"], "match": round(pc["strength"], 1)})
+                self.state(point=r + 1, points=reps)
+            errs = [math.hypot(*b["offset_um"]) for b in back]
+            out.update(distance_um=dist, repeats=reps, returns=back,
+                       max_um=round(max(errs), 4), rms_um=round(math.sqrt(sum(e * e for e in errs) / len(errs)), 4),
+                       pixel_um=round(px, 5))
+        else:
+            raise RuntimeError(f"calibration target {t} is not run yet")
+        try:
+            cal = store.read("calibration.json")
+            cal[t] = {**{k: v for k, v in out.items() if k not in ("files", "returns", "setup")},
+                      "request": self.id, "time": time.time()}
+            store.write_json(store.path("calibration.json"), cal)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"calibration.json: {e}")
+        return out
+
+    def run_particles(self, name: str, s: dict) -> dict:
+        from . import analysis, render
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        p = s.get("particles") or {}
+        res, dt, _ = self._acquire_checked(acq, s)
+        files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
+        if res.get("array") is None:
+            raise RuntimeError("the particle analysis needs the image's pixels, which were not readable")
+        meta = res.get("meta") or {}
+        px = (meta.get("pixel_m") or [None])[0]
+        px_um = px * 1e6 if px else self._field_um(acq)[0] / acq["size_px"][0]
+        r = analysis.particles(res["array"], px_um, p.get("threshold", "auto"), float(p.get("min_diameter_um", 1.0)),
+                               bool(p.get("exclude_edge", True)), int(p.get("max_particles", 200)))
+        lab = r.pop("labels")
+        eds_summary = None
+        if s.get("eds") is not None and r["particles"]:
+            eds_summary = self.particles_eds(name, s, r["particles"], px_um * acq["size_px"][0], acq)
+        st = self.a.stage()
+        for q in r["particles"]:            # the stage position of each particle (image y down = stage -y)
+            q["stage_mm"] = [round(st["x_m"] * 1e3 + q["dx_um"] / 1000, 5), round(st["y_m"] * 1e3 - q["dy_um"] / 1000, 5)]
+            q["offset_um"] = [round((st["x_m"] - self.home[0]) * 1e6 + q["dx_um"], 3),
+                              round((st["y_m"] - self.home[1]) * 1e6 - q["dy_um"], 3)] if self.home else None
+        cols = ("n", "diameter_um", "major_um", "minor_um", "aspect", "angle_deg", "area_um2", "x_px", "y_px",
+                "stage_x_mm", "stage_y_mm") + (("elements",) if eds_summary else ())
+        lines = [",".join(cols)]
+        for n, q in enumerate(r["particles"], 1):
+            row = [n, q["diameter_um"], q["major_um"], q["minor_um"], q["aspect"], q["angle_deg"], q["area_um2"],
+                   q["x_px"], q["y_px"], q["stage_mm"][0], q["stage_mm"][1]]
+            if eds_summary:
+                row.append(" ".join((q.get("eds") or {}).get("elements") or []))
+            lines.append(",".join(str(v) for v in row))
+        (self.folder / f"{name}_particles.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        over = analysis.outline(res["array"], lab, {q["label"] for q in r["particles"]})
+        render.png(self.folder / f"{name}_outlines.png", render.preview(over, 1024))
+        for q in r["particles"]:
+            q.pop("label", None)
+        store.write_json(self.folder / f"{name}_particles.json", {"study": name, "pixel_um": px_um, **r})
+        out = {"ok": True, "kind": "particles", "setup": set_, "seconds": dt, "pixel_um": round(px_um, 5),
+               "stats": r["stats"], "threshold": r["threshold"], "dropped": {"edge": r["edge_dropped"],
+                                                                              "small": r["small_dropped"],
+                                                                              "over_max": r["more_than_max"]},
+               "largest": r["particles"][:10],
+               "files": {**files, "csv": f"{name}_particles.csv", "outlines": f"{name}_outlines.png",
+                         "particles": f"{name}_particles.json"}}
+        if eds_summary:
+            out["eds"] = eds_summary
+        if focus:
+            out["focus"] = focus
+        return out
+
