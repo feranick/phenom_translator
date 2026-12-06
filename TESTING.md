@@ -499,6 +499,8 @@ O1's trace), ranges per point W 0-20 163, C 10-13 792, O 0-1 664 counts (last ni
 3 x 3 montage: every tile 0.00 µm off by image shift, 12 of 12 overlaps, residual 0.55 px. Home and its image shift
 (4.23, -2.63 µm) put back as found. Seen, not new: the grid's cells cover a band across its square image (the spots
 kept to the live view's frame, now 1920 x 1080, so 56 % of the height; last night's 62.5 % at 1920 x 1200).
+Since 2026.12.06.1 the grid's image takes the live view's shape (1024 x 576 at 16:9) and the cells fill it: to see on
+the next eds_grid at the XL.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

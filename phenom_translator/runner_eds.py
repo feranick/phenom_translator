@@ -297,8 +297,15 @@ class _EdsMixin:
         e = self._eds_settings(s)
         g = s.get("eds_grid") or {}
         nx, ny = (int(v) for v in g.get("grid", [8, 8]))
+        live = self._spot_frame(s, acq) is None
         frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
         w, h = frame
+        if live and not (s.get("acquire") or {}).get("size_px"):
+            # the image in the live view's shape, at its usual width: the cells fill it (R1 at the XL, 2026-12-06:
+            # a square 1024 x 1024 image with the spots kept to the live view's 16:9 frame left the top and
+            # bottom fifths without points); heights in steps of 8 px
+            iw = int(acq["size_px"][0])
+            acq = dict(acq, size_px=[iw, max(64, 8 * int(round(iw * h / w / 8)))])
         aw, ah = g.get("area") or [1.0, h / w]
         ah = min(float(ah), h / w)                # the spots stay inside the scan frame (16:9 for the live one)
         xs = [(-aw / 2 + (i + 0.5) * aw / nx) for i in range(nx)]

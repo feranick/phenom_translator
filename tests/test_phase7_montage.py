@@ -177,3 +177,17 @@ def test_a_move_in_another_mode_and_the_image_shift_read(monkeypatch):
     api.confirm(g.name, "no")
     t.join(20)
     assert not api.validate({"m": {"kind": "move", "move": {"x_um": 3, "mode": "jog"}}})["m"]["ok"]
+
+
+def test_an_eds_grids_image_takes_the_live_views_shape():
+    # R1 at the XL (2026-12-06): a square image, the spots kept to the live view's 16:9 frame: a band of cells
+    fake.set_state(viewing_mode={**fake.state().get("viewing_mode", {}), "size_px": [1920, 1080]})
+    res, f = _done({"gr": {"kind": "eds_grid", "acquire": {"hfw_um": 100, "frames": 1}, "eds": {"live_s": 0.5},
+                           "eds_grid": {"grid": [4, 4]}},
+                    "gs": {"kind": "eds_grid", "acquire": {"hfw_um": 100, "frames": 1, "size_px": [512, 512]},
+                           "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}})
+    gr, gs = res["studies"]["gr"], res["studies"]["gs"]
+    assert gr["ok"] and gr["area"] == [1.0, 0.5625]
+    from phenom_translator import render
+    assert render.read_tiff((f / gr["files"]["tiff"]).read_bytes()).shape[:2] == (576, 1024)    # 16:9, fills
+    assert render.read_tiff((f / gs["files"]["tiff"]).read_bytes()).shape[:2] == (512, 512)     # as asked
