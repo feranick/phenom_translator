@@ -34,11 +34,11 @@ def phase_corr(a, b) -> dict:
     a, b = gray(a), gray(b)
     h, w = a.shape
     win = _window(h, w)
-    A = np.fft.fft2((a - a.mean()) * win)
-    B = np.fft.fft2((b - b.mean()) * win)
+    A = np.fft.rfft2((a - a.mean()) * win)
+    B = np.fft.rfft2((b - b.mean()) * win)
     R = B * np.conj(A)
     R /= np.abs(R) + 1e-12
-    r = np.real(np.fft.ifft2(R))
+    r = np.fft.irfft2(R, s=(h, w))
     iy, ix = np.unravel_index(int(np.argmax(r)), r.shape)
 
     def sub(c, m, p):           # parabolic refinement along one axis
@@ -62,19 +62,24 @@ def _bin(a, f):
     return a[:hh * f, :ww * f].reshape(hh, f, ww, f).mean(axis=(1, 3))
 
 
+def _cross_spectrum(a, b, p):
+    hh, ww = a.shape
+    win = _window(hh, ww)
+    A = np.fft.rfft2((a - a.mean()) * win)
+    B = np.fft.rfft2((b - b.mean()) * win)
+    R = B * np.conj(A)
+    R /= (np.abs(R) + 1e-12) ** p
+    fy = np.fft.fftfreq(hh)[:, None]
+    fx = np.fft.rfftfreq(ww)[None, :]
+    return R, fx ** 2 + fy ** 2
+
+
 def _corr_surface(a, b, p, sigma):
     """The cross-correlation of a and b with each frequency's magnitude raised to (1 - p) (p = 1: phase
     correlation, 0: plain correlation) and a Gaussian blur of sigma pixels."""
     hh, ww = a.shape
-    win = _window(hh, ww)
-    A = np.fft.fft2((a - a.mean()) * win)
-    B = np.fft.fft2((b - b.mean()) * win)
-    R = B * np.conj(A)
-    R /= (np.abs(R) + 1e-12) ** p
-    fy = np.fft.fftfreq(hh)[:, None]
-    fx = np.fft.fftfreq(ww)[None, :]
-    R *= np.exp(-2 * (math.pi * sigma) ** 2 * (fx ** 2 + fy ** 2))
-    return np.real(np.fft.ifft2(R))
+    R, f2 = _cross_spectrum(a, b, p)
+    return np.fft.irfft2(R * np.exp(-2 * (math.pi * sigma) ** 2 * f2), s=(hh, ww))
 
 
 def _peak(r, iy, ix, half=2):
@@ -106,7 +111,8 @@ def drift_shift(a, b, max_px: int = 256) -> dict:
     f = max(1, int(math.ceil(max(a.shape) / max_px)))
     a, b = _bin(a, f), _bin(b, f)
     hh, ww = a.shape
-    r = _corr_surface(a, b, 0.5, 4.0)
+    R, f2 = _cross_spectrum(a, b, 0.5)
+    r = np.fft.irfft2(R * np.exp(-2 * (math.pi * 4.0) ** 2 * f2), s=(hh, ww))
     iy, ix = np.unravel_index(int(np.argmax(r)), r.shape)
     yy, xx = np.mgrid[:hh, :ww]
     ddy = np.minimum(np.abs(yy - iy), hh - np.abs(yy - iy))
@@ -114,7 +120,7 @@ def drift_shift(a, b, max_px: int = 256) -> dict:
     away = r[(ddy ** 2 + ddx ** 2) > 16 ** 2]
     strength = float((r[iy, ix] - away.mean()) / (away.std() + 1e-12))
     dy, dx, _, _ = _peak(r, iy, ix)
-    rf = _corr_surface(a, b, 0.5, 1.5)
+    rf = np.fft.irfft2(R * np.exp(-2 * (math.pi * 1.5) ** 2 * f2), s=(hh, ww))
     near = (ddy <= 3) & (ddx <= 3)
     jy, jx = np.unravel_index(int(np.argmax(np.where(near, rf, -np.inf))), rf.shape)
     fy_, fx_, cy, cx = _peak(rf, jy, jx)
@@ -187,27 +193,28 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
     # back to the stage's offset and the fit made again (K0, 2026-12-02: one such pair left 14.6 px)
     n = len(keys)
 
-    def solve(skip=None):
-        rows, rhs_x, rhs_y = [], [], []
-        for n_, p in enumerate(pairs):
-            if n_ == skip:
-                continue
-            r = np.zeros(n)
-            r[idx[tuple(p["b"])]] = 1.0
-            r[idx[tuple(p["a"])]] = -1.0
-            wt = 1.0 if p["measured"] else 0.2
-            rows.append(r * wt)
-            rhs_x.append(p["used"][0] * wt)
-            rhs_y.append(p["used"][1] * wt)
-        r = np.zeros(n)
-        r[0] = 10.0
-        rows.append(r)
-        rhs_x.append(nominal[keys[0]][0] * 10.0)
-        rhs_y.append(nominal[keys[0]][1] * 10.0)
-        M = np.array(rows)
-        px_ = np.linalg.lstsq(M, np.array(rhs_x), rcond=None)[0]
-        py_ = np.linalg.lstsq(M, np.array(rhs_y), rcond=None)[0]
-        return {k: (float(px_[idx[k]]), float(py_[idx[k]])) for k in keys}
+    pair_ij = [(idx[tuple(p["a"])], idx[tuple(p["b"])]) for p in pairs]
+
+    def solve_system():
+        G = np.zeros((n, n), dtype=float)
+        B = np.zeros((n, 2), dtype=float)
+        for (ia, ib), p in zip(pair_ij, pairs):
+            w2 = 1.0 if p["measured"] else 0.04
+            G[ia, ia] += w2
+            G[ib, ib] += w2
+            G[ia, ib] -= w2
+            G[ib, ia] -= w2
+            ux, uy = p["used"]
+            B[ib, 0] += w2 * ux
+            B[ia, 0] -= w2 * ux
+            B[ib, 1] += w2 * uy
+            B[ia, 1] -= w2 * uy
+        G[0, 0] += 100.0
+        B[0, 0] += 100.0 * nominal[keys[0]][0]
+        B[0, 1] += 100.0 * nominal[keys[0]][1]
+        Ginv = np.linalg.inv(G)
+        P = Ginv @ B
+        return P, Ginv
 
     def off(pos_, p):
         a_, b_ = pos_[tuple(p["a"])], pos_[tuple(p["b"])]
@@ -217,7 +224,7 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
     # pull the fit towards itself and hide, nor make a good neighbour look wrong
     def linked(skip):
         # whether the two tiles of pairs[skip] stay joined through the other measured overlaps
-        root = {k: k for k in keys}
+        root = list(range(n))
         def find(k):
             while root[k] != k:
                 root[k] = root[root[k]]
@@ -225,13 +232,25 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
             return k
         for i, p in enumerate(pairs):
             if p["measured"] and i != skip:
-                root[find(tuple(p["a"]))] = find(tuple(p["b"]))
-        return find(tuple(pairs[skip]["a"])) == find(tuple(pairs[skip]["b"]))
+                ia, ib = pair_ij[i]
+                root[find(ia)] = find(ib)
+        ia, ib = pair_ij[skip]
+        return find(ia) == find(ib)
 
+    P, Ginv = solve_system()
     for _ in range(len(pairs)):
         # only an overlap the others can check: one that is a tile's last measured link is checked against the
-        # stage alone, by max_shift_px when measured
-        devs = [(off(solve(skip=i), p), i) for i, p in enumerate(pairs) if p["measured"] and linked(i)]
+        # stage alone, by max_shift_px when measured. Exact leave-one-out residual via leverage h_ii = m_i^T G^-1 m_i:
+        # r_(-i) = r_i / (1 - h_ii) (Sherman-Morrison), O(n^3 + P) per iteration instead of O(P^2 n^3).
+        devs = []
+        for i, p in enumerate(pairs):
+            if not p["measured"] or not linked(i):
+                continue
+            ia, ib = pair_ij[i]
+            h_ii = float(Ginv[ia, ia] + Ginv[ib, ib] - 2.0 * Ginv[ia, ib])
+            dx_ = float(P[ib, 0] - P[ia, 0] - p["used"][0])
+            dy_ = float(P[ib, 1] - P[ia, 1] - p["used"][1])
+            devs.append((math.hypot(dx_, dy_) / max(1.0 - h_ii, 1e-12), i))
         if not devs:
             break
         worst = max(devs)[0]
@@ -244,7 +263,8 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
         wi = max(near, key=lambda i: math.dist(pairs[i]["used"], pairs[i]["nominal"]))
         p = pairs[wi]
         p["used"], p["measured"], p["rejected"] = list(p["nominal"]), False, round(dict((i, d) for d, i in devs)[wi], 2)
-    pos = solve()
+        P, Ginv = solve_system()
+    pos = {k: (float(P[idx[k], 0]), float(P[idx[k], 1])) for k in keys}
     res = [off(pos, p) for p in pairs]
     # the mosaic at most blend_max_px on its long side: the tiles shrunk by a whole factor (block means)
     xs = [p[0] for p in pos.values()]
@@ -399,25 +419,30 @@ def flatten(tiles: dict) -> dict:
     shape = next(iter(g.values())).shape
     if any(v.shape != shape for v in g.values()):
         return tiles
-    norm = [v / max(float(v.mean()), 1e-9) for v in g.values()]
-    m = np.median(np.stack(norm), axis=0) if len(norm) <= 64 else np.mean(np.stack(norm), axis=0)
-    # a smooth surface through the median map: a cubic polynomial in x and y (detector shading is smooth;
-    # a filter would flatten it at the edges, where it is strongest)
+    # Shrink before stacking/median: the cubic fit runs on a ~64 x 64 grid, so stacking full-res float64 tiles
+    # would allocate hundreds of MB only to average them down immediately.
     f = max(1, min(shape) // 64)
-    small = shrink(m, f)
+    small_norm = []
+    for v in g.values():
+        sv = shrink(v, f) if f > 1 else v
+        small_norm.append(sv / max(float(sv.mean()), 1e-9))
+    small = np.median(np.stack(small_norm), axis=0) if len(small_norm) <= 64 else np.mean(np.stack(small_norm), axis=0)
     hs, ws = small.shape
     yy, xx = np.mgrid[:hs, :ws]
     u, v = (xx / max(ws - 1, 1)) * 2 - 1, (yy / max(hs - 1, 1)) * 2 - 1
-    terms = [u ** i * v ** j for i in range(4) for j in range(4 - i)]
-    M = np.stack([t.ravel() for t in terms], axis=1)
+    exps = [(i, j) for i in range(4) for j in range(4 - i)]
+    M = np.stack([(u ** i * v ** j).ravel() for i, j in exps], axis=1)
     coef, *_ = np.linalg.lstsq(M, small.ravel(), rcond=None)
-    Y, X = np.mgrid[:shape[0], :shape[1]]
-    U, V = (X / max(shape[1] - 1, 1)) * 2 - 1, (Y / max(shape[0] - 1, 1)) * 2 - 1
-    shade = sum(c * (U ** i * V ** j) for c, (i, j) in zip(coef, [(i, j) for i in range(4) for j in range(4 - i)]))
+    U = (np.arange(shape[1]) / max(shape[1] - 1, 1)) * 2 - 1
+    V = (np.arange(shape[0]) / max(shape[0] - 1, 1)) * 2 - 1
+    shade = np.zeros(shape, dtype=float)
+    for c, (i, j) in zip(coef, exps):
+        shade += c * (V ** j)[:, None] * (U ** i)[None, :]
     shade /= float(shade.mean())
     if float(shade.max() - shade.min()) < 0.02:
         return tiles
-    return {k: v / np.clip(shade, 0.2, None) for k, v in g.items()}
+    inv = 1.0 / np.clip(shade, 0.2, None)
+    return {k: v * inv for k, v in g.items()}
 
 
 def shrink(a, f: int) -> np.ndarray:
@@ -438,10 +463,12 @@ def blend(tiles: dict, pos: dict, tile_hw: tuple) -> np.ndarray:
     acc = np.zeros((H, W), dtype=np.float32)
     wsum = np.zeros((H, W), dtype=np.float32)
     ramp = np.outer(np.minimum(np.arange(h) + 1, np.arange(h)[::-1] + 1),
-                    np.minimum(np.arange(w) + 1, np.arange(w)[::-1] + 1)).astype(float)
+                    np.minimum(np.arange(w) + 1, np.arange(w)[::-1] + 1)).astype(np.float32)
     for k, img in tiles.items():
         x, y = int(round(pos[k][0] - x0)), int(round(pos[k][1] - y0))
-        acc[y:y + h, x:x + w] += gray(img) * ramp
+        g = np.asarray(img, dtype=np.float32)
+        g = g.mean(axis=-1) if g.ndim == 3 else g
+        acc[y:y + h, x:x + w] += g * ramp
         wsum[y:y + h, x:x + w] += ramp
     out = acc / np.maximum(wsum, 1e-9)
     return out
@@ -522,35 +549,6 @@ def label(mask) -> tuple[np.ndarray, int]:
     idx = np.repeat(starts - np.concatenate([[0], np.cumsum(lens)[:-1]]), lens) + np.arange(int(lens.sum()))
     flat[idx] = np.repeat(num + 1, lens)
     return flat.reshape(h, w), int(len(uniq))
-
-
-def _label_slow(mask) -> tuple[np.ndarray, int]:
-    """The label spreading used before 2026.12.02.24 (kept for the tests that compare the two)."""
-    mask = np.asarray(mask, dtype=bool)
-    h, w = mask.shape
-    big = h * w + 1
-    lab = np.where(mask, np.arange(1, h * w + 1).reshape(h, w), 0)
-    for _ in range(10000):
-        m = np.where(mask, lab, big)
-        n = m.copy()
-        n[1:, :] = np.minimum(n[1:, :], m[:-1, :])
-        n[:-1, :] = np.minimum(n[:-1, :], m[1:, :])
-        n[:, 1:] = np.minimum(n[:, 1:], m[:, :-1])
-        n[:, :-1] = np.minimum(n[:, :-1], m[:, 1:])
-        n = np.where(mask, n, 0)
-        flat = n.ravel()
-        sel = flat > 0
-        for _j in range(4):
-            flat[sel] = flat[flat[sel] - 1]
-        n = flat.reshape(h, w)
-        if np.array_equal(n, lab):
-            break
-        lab = n
-    uniq, inv = np.unique(lab, return_inverse=True)
-    out = inv.reshape(h, w)
-    if uniq[0] != 0:
-        out = out + 1
-    return out, int(len(uniq) - (1 if uniq[0] == 0 else 0))
 
 
 def regions(lab: np.ndarray, n: int) -> list[dict]:

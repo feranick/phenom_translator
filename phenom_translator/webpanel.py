@@ -13,7 +13,6 @@ computer as localhost or 127.0.0.1 (no DNS rebinding). Needs nothing but the sta
 """
 from __future__ import annotations
 
-import hmac
 import json
 import secrets
 import threading

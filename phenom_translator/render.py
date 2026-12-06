@@ -20,7 +20,7 @@ def to_u8(a) -> np.ndarray:
     if a.dtype == np.uint8:
         return a
     a = a.astype(np.float64)
-    lo, hi = np.nanpercentile(a, 0.5), np.nanpercentile(a, 99.5)
+    lo, hi = np.nanpercentile(a, [0.5, 99.5])
     if hi <= lo:
         hi = lo + 1.0
     return np.clip((a - lo) / (hi - lo) * 255.0 + 0.5, 0, 255).astype(np.uint8)
@@ -48,7 +48,10 @@ def png_bytes(a) -> bytes:
     color = 2 if a.ndim == 3 else 0
     h, w = a.shape[:2]
     rows = a.reshape(h, -1)
-    raw = b"".join(b"\x00" + rows[i].tobytes() for i in range(h))
+    buf = np.empty((h, 1 + rows.shape[1]), dtype=np.uint8)
+    buf[:, 0] = 0
+    buf[:, 1:] = rows
+    raw = buf.tobytes()
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, color, 0, 0, 0))
             + _chunk(b"IDAT", zlib.compress(raw, 6)) + _chunk(b"IEND", b""))
 
@@ -108,7 +111,7 @@ def read_png(data: bytes) -> np.ndarray:
     anything else (phnt reads back only its own PNGs: the panel's latest image)."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
-    pos, idat, w = 8, b"", 0
+    pos, idats, w = 8, [], 0
     while pos < len(data):
         n, kind = struct.unpack(">I4s", data[pos:pos + 8])
         body = data[pos + 8:pos + 8 + n]
@@ -118,11 +121,11 @@ def read_png(data: bytes) -> np.ndarray:
                 raise ValueError(f"PNG depth {depth}, colour type {color}, interlace {interlace}: not phnt's")
             ch = 3 if color == 2 else 1
         elif kind == b"IDAT":
-            idat += body
+            idats.append(body)
         pos += 12 + n
     if not w:
         raise ValueError("PNG without IHDR")
-    raw = np.frombuffer(zlib.decompress(idat), dtype=np.uint8).reshape(h, 1 + w * ch)
+    raw = np.frombuffer(zlib.decompress(b"".join(idats)), dtype=np.uint8).reshape(h, 1 + w * ch)
     filt, px = raw[:, 0], raw[:, 1:].copy()
     for i in range(h):
         if filt[i] == 2 and i:

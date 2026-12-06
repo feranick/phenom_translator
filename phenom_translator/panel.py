@@ -123,6 +123,7 @@ def elapsed(st: dict) -> float | None:
 
 
 _EST: dict = {}
+_EST_MAX = 256
 
 
 def _estimate_s(folder) -> float | None:
@@ -131,8 +132,10 @@ def _estimate_s(folder) -> float | None:
         return None
     key = str(folder)
     if key not in _EST:
+        if len(_EST) >= _EST_MAX:
+            _EST.pop(next(iter(_EST)))
         try:
-            from . import format as fmt, profile
+            from . import format as fmt
             studies = store.read_json(Path(folder) / "request.json").get("studies") or {}
             v = fmt.validate(studies, profile.load())
             _EST[key] = sum((r.get("estimate") or {}).get("seconds", 0) for r in v.values())
@@ -241,11 +244,16 @@ def groups(s: dict, ctx: dict | None = None, when: str = "", _rows: list | None 
     return g
 
 
-def latest_image(st: dict | None, cache: dict = {}) -> dict | None:  # noqa: B006 - a cache on purpose
+_LATEST_IMAGE_CACHE: dict = {}
+
+
+def latest_image(st: dict | None, cache: dict | None = None) -> dict | None:
     """The newest PNG of the latest request (an image, a mosaic, a sheet or a plot): {key, label, png (a small copy,
     base64)}, or None."""
     import base64
     from . import render
+    if cache is None:
+        cache = _LATEST_IMAGE_CACHE
     folder = (st or {}).get("folder")
     if not folder:
         return None

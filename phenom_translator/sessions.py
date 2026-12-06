@@ -180,7 +180,6 @@ class Session:
         if not acc["facility"]:
             raise Refused("this PC has no facility folder: an admin makes it with `phnt admin init`")
         self.user, self.mode = acc["user"], acc["mode"]
-        from . import profile
         prof = profile.load()
         pol, why = facility.load_policy(prof)
         if pol is None:

@@ -299,7 +299,6 @@ def study_order(studies: dict) -> list:
 
 def sharpness(a) -> float:
     """Gradient energy of an image after a 3x3 box smoothing: high when in focus, little moved by pixel noise."""
-    import numpy as np
     a = np.asarray(a, dtype=float)
     k = (a[:-2, :-2] + a[:-2, 1:-1] + a[:-2, 2:] + a[1:-1, :-2] + a[1:-1, 1:-1] + a[1:-1, 2:]
          + a[2:, :-2] + a[2:, 1:-1] + a[2:, 2:]) / 9.0
@@ -314,7 +313,6 @@ def trend_peak(wds, scores, deg: int = 2) -> tuple[int, float]:
     toward short WD (5.9 at 1 mm, 0.7-0.8 at 3-5 mm: the BSD collects more there) and the focus, at 6.6 mm (1.24), was
     only a local peak; the raw maximum took the WD search to 2.7 mm. Only the sweep's interior local maxima are
     candidates; none: (the raw maximum, 0)."""
-    import numpy as np
     w = np.asarray(wds, dtype=float)
     y = np.log(np.maximum(np.asarray(scores, dtype=float), 1e-12))
     if len(w) < deg + 4:
@@ -781,7 +779,6 @@ class Run:
         if errors:
             act["restore_errors"] = errors
         try:
-            from pathlib import Path
             try:
                 act["report"] = survey.write_report(act)          # the report material (2026-12-04)
             except Exception as e:  # noqa: BLE001
@@ -1187,7 +1184,6 @@ class Run:
     def _detail(self, hfw_um: float = 500.0):
         """One small frame over a wide field: the correlation of neighbouring pixels, or None. It tells signal from
         noise, not focus: blur raises it (2026-12-03: 0.86 on salt crystals ~11 mm out of focus)."""
-        import numpy as np
         hfw0 = self.a.hfw()["hfw_m"]
         self.changed.add("hfw_m")
         self.hfw_safe(hfw_um * 1e-6)
@@ -1212,7 +1208,6 @@ class Run:
         0.1 mm steps, then 300 µm ±0.15 mm in 0.025 mm steps. The first two picked over their trend (`trend_peak`:
         the BSD's signal rises toward short WD). No clear peak in the first: the WD left as it was, with a warning.
         The field put back after."""
-        import numpy as np
         t0 = time.time()
         lo, hi = self.prof["ranges"]["wd_mm"]
         hfw0 = self.a.hfw()["hfw_m"]
@@ -1278,7 +1273,6 @@ class Run:
         """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
         neighbouring pixels correlate in an image of something, not in noise. A saturated frame gets the automatic
         contrast once. The field is put back after. No detail within timeout_s: a warning, and the study goes on."""
-        import numpy as np
         t0, checks, corr, cb_done, beam = time.time(), 0, None, False, None
         hfw0 = self.a.hfw()["hfw_m"]
         lo, hi = self.a.hfw().get("range_m") or (0, hfw_um * 1e-6)
@@ -1290,7 +1284,6 @@ class Run:
             self.hfw_safe(hfw0)
 
     def _wait_signal(self, t0, timeout_s) -> dict:
-        import numpy as np
         checks, corr, cb_done, beam = 0, None, False, None
         while True:
             self.check()
@@ -1660,7 +1653,6 @@ class Run:
         """phnt's own focus: small fast images over a WD range around the current WD, each scored by its sharpness
         (gradient energy after a 3x3 smoothing, so that the noise does not count as detail); the WD of the best score,
         refined by a parabola through its neighbours."""
-        import numpy as np
         wd0 = self.a.wd()["wd_m"]
         r, n = float(f.get("range_mm", 0.3)) * 1e-3, int(f.get("steps", 21))
         lo, hi = (v * 1e-3 for v in self.prof["ranges"]["wd_mm"])
@@ -1764,7 +1756,7 @@ class Run:
     def run_navcam_offset(self, name: str, s: dict) -> dict:
         """The NavCam overview -> stage mapping (2026.12.04.1): sockets' centres picked on an overview, their stage
         positions from the holder map, an affine fit kept per holder type. Nothing on the instrument moves."""
-        from . import images, profile
+        from . import images
         c = s.get("calibration") or {}
         t = str(self.prof["instrument"].get("holder_type"))
         sockets = (profile.holder(self.prof, t) or {}).get("sockets") or {}
@@ -2914,7 +2906,7 @@ class Run:
         if points < 16 or seconds <= 0:
             return
         try:
-            from . import plan, profile
+            from . import plan
             spec = plan.spectrum_s(e, profile.load())          # the live time, its real time and overhead
             extra = round(max(seconds / points - spec, 0.0), 3)
             d = store.read(self.POINT_TIMES)

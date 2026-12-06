@@ -512,6 +512,35 @@ def test_a_spectrum_that_ended_short_is_not_read_for_long():
     assert sp.get("short") and sp.get("read_again", 0) <= 6 and time.time() - t0 < 20, sp
 
 
+def _label_slow(mask) -> tuple[np.ndarray, int]:
+    """The label spreading used before 2026.12.02.24 (kept in tests to verify analysis.label)."""
+    mask = np.asarray(mask, dtype=bool)
+    h, w = mask.shape
+    big = h * w + 1
+    lab = np.where(mask, np.arange(1, h * w + 1).reshape(h, w), 0)
+    for _ in range(10000):
+        m = np.where(mask, lab, big)
+        n = m.copy()
+        n[1:, :] = np.minimum(n[1:, :], m[:-1, :])
+        n[:-1, :] = np.minimum(n[:-1, :], m[1:, :])
+        n[:, 1:] = np.minimum(n[:, 1:], m[:, :-1])
+        n[:, :-1] = np.minimum(n[:, :-1], m[:, 1:])
+        n = np.where(mask, n, 0)
+        flat = n.ravel()
+        sel = flat > 0
+        for _j in range(4):
+            flat[sel] = flat[flat[sel] - 1]
+        n = flat.reshape(h, w)
+        if np.array_equal(n, lab):
+            break
+        lab = n
+    uniq, inv = np.unique(lab, return_inverse=True)
+    out = inv.reshape(h, w)
+    if uniq[0] != 0:
+        out = out + 1
+    return out, int(len(uniq) - (1 if uniq[0] == 0 else 0))
+
+
 def test_label_is_fast_and_gives_the_same_labels():
     # L5 at the XL (2026-12-02): the old label spreading took many minutes on a dense powder's 2048 px image
     from phenom_translator import analysis as A
@@ -519,7 +548,7 @@ def test_label_is_fast_and_gives_the_same_labels():
     for k in range(30):
         m = rng.random((rng.integers(1, 50), rng.integers(1, 50))) < rng.uniform(0.1, 0.9)
         a, na = A.label(m)
-        b, nb = A._label_slow(m)
+        b, nb = _label_slow(m)
         assert na == nb and np.array_equal(a, b), k
     n = 2048
     yy, xx = np.mgrid[0:n, 0:n]

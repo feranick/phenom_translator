@@ -24,7 +24,7 @@ import math
 
 import numpy as np
 
-from . import render
+from . import analysis, render
 from .overlay import DOMINANT_MIN
 
 GRID = 256            # height points a side in the page (256 x 256: 16-bit indices, WebGL 1 everywhere)
@@ -37,10 +37,7 @@ SHADE_GRID = 512      # for the shaded PNG
 SIGN_NS = 1.0
 SIGN_EW = -1.0
 
-
-def _gray(a) -> np.ndarray:
-    a = np.asarray(a, dtype=float)
-    return a.mean(axis=-1) if a.ndim == 3 else a
+_gray = analysis.gray
 
 
 def _fit(a, n: int) -> np.ndarray:
@@ -64,7 +61,7 @@ def smooth(a, r: int) -> np.ndarray:
 
 
 def _unit(z) -> np.ndarray:
-    lo, hi = np.percentile(z, 0.5), np.percentile(z, 99.5)
+    lo, hi = np.percentile(z, [0.5, 99.5])
     return np.clip((z - lo) / max(hi - lo, 1e-12), 0.0, 1.0)
 
 
@@ -80,13 +77,18 @@ def integrate(gx, gy) -> np.ndarray:
     GX = np.block([[gx, -gx[:, ::-1]], [gx[::-1, :], -gx[::-1, ::-1]]])
     GY = np.block([[gy, gy[:, ::-1]], [-gy[::-1, :], -gy[::-1, ::-1]]])
     H, W = GX.shape
-    wx = 2 * np.pi * np.fft.fftfreq(W)[None, :]
+    wx = 2 * np.pi * np.fft.rfftfreq(W)[None, :]
     wy = 2 * np.pi * np.fft.fftfreq(H)[:, None]
     d = wx ** 2 + wy ** 2
     d[0, 0] = 1.0
-    Z = (-1j * wx * np.fft.fft2(GX) - 1j * wy * np.fft.fft2(GY)) / d
+    # Zero the anti-Hermitian Nyquist derivative bins so irfft2 matches real(ifft2) to machine precision.
+    wx_num = wx.copy()
+    wx_num[0, -1] = 0.0
+    wy_num = wy.copy()
+    wy_num[H // 2, 0] = 0.0
+    Z = (-1j * wx_num * np.fft.rfft2(GX) - 1j * wy_num * np.fft.rfft2(GY)) / d
     Z[0, 0] = 0.0
-    return np.real(np.fft.ifft2(Z))[:h, :w]
+    return np.fft.irfft2(Z, s=(H, W))[:h, :w]
 
 
 DEAD_PAIR_LIKENESS = 0.7   # a difference image this like the normal one (correlation of their detail) follows no slope
@@ -111,10 +113,13 @@ def detrend(a) -> np.ndarray:
     """An image less its best-fitting plane (a tile's own offset and tilt)."""
     a = _gray(a)
     h, w = a.shape
-    yy, xx = np.mgrid[:h, :w]
-    M = np.stack([np.ones(h * w), xx.ravel() / w, yy.ravel() / h], axis=1)
-    c, *_ = np.linalg.lstsq(M, a.ravel(), rcond=None)
-    return a - (M @ c).reshape(h, w)
+    # Centered grid coordinates u, v are mutually orthogonal: exact closed-form least-squares plane without SVD.
+    u = np.arange(w, dtype=float) - 0.5 * (w - 1)
+    v = np.arange(h, dtype=float) - 0.5 * (h - 1)
+    c0 = float(a.mean())
+    cx = float(np.dot(u, a.mean(axis=0)) / np.dot(u, u)) if w > 1 else 0.0
+    cy = float(np.dot(v, a.mean(axis=1)) / np.dot(v, v)) if h > 1 else 0.0
+    return a - (c0 + cx * u[None, :] + cy * v[:, None])
 
 
 def likeness(a, b) -> float:
@@ -143,8 +148,14 @@ def _resample(z, shape) -> np.ndarray:
     h, w = z.shape
     yi = np.linspace(0, h - 1, shape[0])
     xi = np.linspace(0, w - 1, shape[1])
-    t = np.array([np.interp(xi, np.arange(w), row) for row in z])
-    return np.array([np.interp(yi, np.arange(h), col) for col in t.T]).T
+    x0 = np.clip(np.floor(xi).astype(int), 0, w - 1)
+    y0 = np.clip(np.floor(yi).astype(int), 0, h - 1)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    tx = (xi - x0)[None, :]
+    ty = (yi - y0)[:, None]
+    return ((z[y0][:, x0] * (1.0 - tx) + z[y0][:, x1] * tx) * (1.0 - ty)
+            + (z[y1][:, x0] * (1.0 - tx) + z[y1][:, x1] * tx) * ty)
 
 
 def hillshade(z, extent_um, exaggeration: float = 0.08, az_deg: float = 315.0, alt_deg: float = 40.0) -> np.ndarray:

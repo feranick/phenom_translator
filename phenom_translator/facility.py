@@ -193,8 +193,7 @@ def default_policy(prof: dict) -> dict:
             "admins": []}
 
 
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+from .format import _num
 
 
 def _check_limits(where: str, lim, maxima: dict) -> list:

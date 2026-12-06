@@ -55,8 +55,7 @@ def active() -> dict:
     return store.read_json(active_path()) if active_path().exists() else {}
 
 
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+from .format import _num
 
 
 def _setup_errors(code: str, setup: dict, sensitive: bool, prof: dict) -> list:
