@@ -490,6 +490,15 @@ error_um 0.00 (read-backs -85, 0, 85 and 53.12, 0, -53.12 µm), image shifts of 
 or -0.62 µm down (the stage on its grid, the rest shifted); 12 of 12 overlaps measured (O8 11, O7 6), residual 1.2 px,
 none rejected. (b) home put back at 13.86212058, 0.68969574 mm with its shift (4.21, 2.51) µm, as found; the view in
 the Phenom UI: Nicola went on ("go ahead") without seeing it moved: **pass**.
+
+**R1 After the audit** (2026.12.05.12-.17: EDS batch fit, two-stage peak search, stitching, overlays and relief rewritten,
+tested offline only). Result 2026-12-06 with .17 (run_20261206_002051_a31efd, stub j near 13.65, 0.62 mm, 7.0 min):
+**pass.** The 16 x 16 grid as before: C, O, W (and Pb at ~0.2 % of W's counts in the sum, left out of the pictures, as
+O1's trace), ranges per point W 0-20 163, C 10-13 792, O 0-1 664 counts (last night W 0-20 935, C 3-14 007, O 0-1 705),
+1.13 s a point, W blue on the crystals, C yellow on the tape; the blocked-points warning by main element (26 %). The
+3 x 3 montage: every tile 0.00 µm off by image shift, 12 of 12 overlaps, residual 0.55 px. Home and its image shift
+(4.23, -2.63 µm) put back as found. Seen, not new: the grid's cells cover a band across its square image (the spots
+kept to the live view's frame, now 1920 x 1080, so 56 % of the height; last night's 62.5 % at 1920 x 1200).
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
