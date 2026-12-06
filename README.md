@@ -215,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.11 | 7 | study_format's budget 15 kB; the move descriptions in full |
 | 2026.12.05.10 | 2 | The last few µm of each move by image shift, as the Phenom UI does; home put back with its image shift |
 | 2026.12.05.9 | 2 | `move.mode` auto or raw (to test finer stage moves); the image shift and its range in the status |
 | 2026.12.05.8 | 3 | The XL's stage lands on a 10 µm grid (O7): montage steps are whole multiples of it; the correcting move taken out |

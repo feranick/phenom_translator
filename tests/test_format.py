@@ -121,7 +121,9 @@ def test_study_format_stays_compact(tmp_path):
     # the status carries this run's folders; pytest's are longer than the PC's (C:\ProgramData\phnt...) and grow
     # with the test's name and pytest's run counter: measured with the PC's instead
     text = json.dumps(api.study_format()).replace(json.dumps(str(tmp_path))[1:-1], r"C:\\ProgramData\\phnt")
-    assert len(text) < 13000      # the template's 10-12 kB
+    # the template's 10-12 kB at the start; 15 kB since 2026.12.05.11 (Nicola: phnt does much more now, and the
+    # trims had begun to cost clarity): the budget is for the model's context, no limit of MCP's or Claude's
+    assert len(text) < 15000
 
 
 def test_eds_grid_estimate_matches_the_measurement():

@@ -41,7 +41,7 @@ Typical requests:
   the instrument PC, one request at a time, so no llmt-runtime, no SLURM, no router, no `run` key, no
   `translators.json` entry, and Part 2 of the template does not apply.
 - **The contract is kept** so the model and the tools treat it like the others: `study_format()` compact (11.9 kB,
-  a test keeps it under 13 kB) with `status`; `validate` -> `{name: {ok, errors, warnings, estimate}}` with every
+  a test kept it under 13 kB; 15 kB since 2026.12.05.11, Nicola's choice: phnt does much more now) with `status`; `validate` -> `{name: {ok, errors, warnings, estimate}}` with every
   error saying the fix (`estimate` has minutes; `procs` / `mem_mb` mean nothing here and are left out);
   `tool_status()` with `translator`, the backend key `pyphenom` (found: `{version, path}`, missing: `{error}`) and
   `executor: {kind: local}`; `phnt status` prints JSON; `<key>-mcp`; `initialize` answered at once.
