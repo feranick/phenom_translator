@@ -485,6 +485,11 @@ makes the last few µm by image shift and the stage read-back includes it. (b) n
 µm, overlap 0.15: steps 85 x 53.125 µm (not snapped), each tile's `error_um` under ~0.5 µm with `image_shift_um`;
 overlaps measured, the stitched positions agreeing with the read-backs to ~1 µm. (b) After it: the view in the
 Phenom UI exactly as before (home with its image shift: `restored.image_shift_um` ≈ the shift read at the start).
+Result 2026-12-05 with .10 (run_20261205_190025_c2b03e, 36 s): **(a) pass**: steps 85 x 53.125 µm, every tile's
+error_um 0.00 (read-backs -85, 0, 85 and 53.12, 0, -53.12 µm), image shifts of -0.79 or 4.21 µm across and -4.37, 2.51
+or -0.62 µm down (the stage on its grid, the rest shifted); 12 of 12 overlaps measured (O8 11, O7 6), residual 1.2 px,
+none rejected. (b) home put back at 13.86212058, 0.68969574 mm with its shift (4.21, 2.51) µm, as found; the view in
+the Phenom UI: Nicola went on ("go ahead") without seeing it moved: **pass**.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
