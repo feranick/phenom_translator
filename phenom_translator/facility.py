@@ -290,7 +290,9 @@ def _read_policy_cached(p: Path) -> tuple[dict | None, str | None, tuple[int, in
         pol = json.loads(p.read_text(encoding="utf-8"))
         res = (pol, None)
     except (OSError, ValueError) as e:
-        res = (None, f"the policy cannot be read ({type(e).__name__}: {e})")
+        # not cached: one failed read (Windows holding the file while it is replaced, an antivirus scan) would
+        # refuse every facility user until policy.json changed (the bug found in ls6t's store cache, 2026-12-05)
+        return None, f"the policy cannot be read ({type(e).__name__}: {e})", sig
     with _POLICY_LOCK:
         if len(_POLICY_RAW_CACHE) >= 16:
             _POLICY_RAW_CACHE.clear()
@@ -314,12 +316,14 @@ def load_policy(prof: dict | None = None) -> tuple:
             if vhit is not None:
                 return (copy.deepcopy(vhit[0]), list(vhit[1]))
         from . import profile
-        errs = check_policy(pol, profile.load())
+        prof_now, prof_read = profile.load_checked()
+        errs = check_policy(pol, prof_now)
         out = (None, errs) if errs else (pol, [])
-        with _POLICY_LOCK:
-            if len(_POLICY_VAL_CACHE) >= 16:
-                _POLICY_VAL_CACHE.clear()
-            _POLICY_VAL_CACHE[vkey] = (copy.deepcopy(out[0]), list(out[1]))
+        if prof_read:                            # a check against a profile not read well is not kept
+            with _POLICY_LOCK:
+                if len(_POLICY_VAL_CACHE) >= 16:
+                    _POLICY_VAL_CACHE.clear()
+                _POLICY_VAL_CACHE[vkey] = (copy.deepcopy(out[0]), list(out[1]))
         return out
     errs = check_policy(pol, prof)
     return (None, errs) if errs else (pol, [])

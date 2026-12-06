@@ -40,7 +40,16 @@ def read(name: str) -> dict:
 
 
 def read_json(p: Path) -> dict:
-    """Read a JSON dict, cached by (ino, mtime_ns, size) and returned as a deep copy."""
+    """Read a JSON dict, cached by (ino, mtime_ns, size) and returned as a deep copy; {} when missing or
+    unreadable (never cached: only a good read is)."""
+    return read_json_checked(p)[0]
+
+
+def read_json_checked(p: Path) -> tuple[dict, bool]:
+    """(the JSON dict, read): read False when the file is there but could not be read or parsed (Windows holding
+    it while it is replaced, an antivirus scan): then {} and nothing cached, so the next read tries again. A
+    missing file is (={}, True). Only a good read is cached: the same bug in ls6t (2026-12-05) left a learned store
+    empty until its file changed, after one failed read."""
     p = Path(p)
     key = str(p)
     try:
@@ -48,22 +57,22 @@ def read_json(p: Path) -> dict:
     except OSError:
         with _CACHE_LOCK:
             _CACHE.pop(key, None)
-        return {}
+        return {}, True
     sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
         if hit is not None and hit[0] == sig:
-            return copy.deepcopy(hit[1])
+            return copy.deepcopy(hit[1]), True
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
         out = d if isinstance(d, dict) else {}
     except (OSError, ValueError):
-        return {}
+        return {}, False                         # not cached: the next read tries again
     with _CACHE_LOCK:
         if len(_CACHE) >= _CACHE_MAX:
             _CACHE.clear()
         _CACHE[key] = (sig, copy.deepcopy(out))
-    return out
+    return out, True
 
 
 def write(name: str, data: dict) -> dict:

@@ -233,3 +233,67 @@ def test_adminpanel_state_reads_usage_once_and_tails_policy_log(tmp_path, monkey
     assert len(st["changes"]) == 100
     assert st["changes"][0]["change"] == "change 119"
     assert st["changes"][-1]["change"] == "change 20"
+
+
+def _fail_once(monkeypatch, target):
+    """Path.read_text fails once for target, as when Windows holds a file while it is replaced or an antivirus
+    scan has it open; then reads as usual."""
+    orig = Path.read_text
+    left = {"n": 1}
+
+    def flaky(self, *args, **kwargs):
+        if Path(self) == Path(target) and left["n"]:
+            left["n"] -= 1
+            raise PermissionError(13, "The process cannot access the file because it is being used")
+        return orig(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", flaky)
+
+
+def test_one_failed_read_does_not_empty_a_learned_store(tmp_path, monkeypatch):
+    # the bug found in ls6t (2026-12-05): a failed read's {} cached against the file's real size and date
+    store.clear_cache()
+    p = tmp_path / "xcal.json"
+    store.write_json(p, {"zero_ev": 16.56})
+    store.clear_cache()
+    _fail_once(monkeypatch, p)
+    assert store.read_json_checked(p) == ({}, False)
+    assert store.read_json(p) == {"zero_ev": 16.56}            # the unchanged file, read again
+    assert store.read_json_checked(tmp_path / "none.json") == ({}, True)
+
+
+def test_one_failed_read_does_not_put_the_default_profile_in_use(monkeypatch):
+    profile.clear_cache()
+    p = profile.load()
+    p["limits"]["kv_max"] = 12.5
+    profile.save(p)
+    assert profile.load()["limits"]["kv_max"] == 12.5          # cached
+    # replaced (a new date), and the first read of it fails: the last good profile, not DEFAULT, and not kept
+    p["instrument"]["name"] = "Phenom XL (renamed)"
+    store.write_json(config.profile_path(), p)
+    store.clear_cache()
+    _fail_once(monkeypatch, config.profile_path())
+    got, read = profile.load_checked()
+    assert not read and got["limits"]["kv_max"] == 12.5 and got["instrument"]["name"] != "Phenom XL (renamed)"
+    got, read = profile.load_checked()
+    assert read and got["instrument"]["name"] == "Phenom XL (renamed)"
+    # with nothing read well before (neither cache): DEFAULT for that one call, then the file
+    profile.clear_cache()
+    store.clear_cache()
+    _fail_once(monkeypatch, config.profile_path())
+    assert profile.load()["limits"]["kv_max"] == profile.DEFAULT["limits"]["kv_max"]
+    assert profile.load()["limits"]["kv_max"] == 12.5
+
+
+def test_one_failed_read_does_not_refuse_every_facility_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHNT_FACILITY", str(tmp_path / "fac"))
+    (tmp_path / "fac").mkdir()
+    facility.clear_policy_cache()
+    pol = {"version": 1, "users": {}, "default": {"allowed": False}}
+    pp = facility.policy_path()
+    store.write_json(pp, pol)
+    facility.clear_policy_cache()
+    _fail_once(monkeypatch, pp)
+    got, err = facility.load_policy()
+    assert got is None and "cannot be read" in err[0]
+    got2, err2 = facility.load_policy()
+    assert "cannot be read" not in " ".join(err2)              # read again, not the cached failure

@@ -111,6 +111,14 @@ def _merge(base: dict, over: dict) -> dict:
 
 def load() -> dict:
     """The profile in use: the saved one on top of DEFAULT (new keys get their defaults), or DEFAULT."""
+    return load_checked()[0]
+
+
+def load_checked() -> tuple[dict, bool]:
+    """(the profile, read): read False when profile.json is there but could not be read (Windows holding it while
+    it is replaced, an antivirus scan): then the last profile read well (else DEFAULT), and nothing cached. Before
+    2026.12.05.17 one failed read cached DEFAULT against the file's size and date: the reviewed limits, timings and
+    EDX settings gone until profile.json changed (the bug found in ls6t's store cache)."""
     p = config.profile_path()
     key = str(p)
     try:
@@ -118,19 +126,23 @@ def load() -> dict:
     except OSError:
         with _PROFILE_LOCK:
             _PROFILE_CACHE.pop(key, None)
-        return copy.deepcopy(DEFAULT)
+        return copy.deepcopy(DEFAULT), True
     sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     with _PROFILE_LOCK:
         hit = _PROFILE_CACHE.get(key)
         if hit is not None and hit[0] == sig:
-            return copy.deepcopy(hit[1])
-    saved = store.read_json(p)
+            return copy.deepcopy(hit[1]), True
+    saved, ok = store.read_json_checked(p)
+    if not ok:
+        with _PROFILE_LOCK:
+            hit = _PROFILE_CACHE.get(key)        # the last profile read well, whatever its date
+        return (copy.deepcopy(hit[1]) if hit is not None else copy.deepcopy(DEFAULT)), False
     merged = _merge(DEFAULT, saved) if saved else copy.deepcopy(DEFAULT)
     with _PROFILE_LOCK:
         if len(_PROFILE_CACHE) >= 16:
             _PROFILE_CACHE.clear()
         _PROFILE_CACHE[key] = (sig, copy.deepcopy(merged))
-    return merged
+    return merged, True
 
 
 def save(p: dict) -> dict:

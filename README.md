@@ -215,6 +215,11 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.05.17 | 7 | Caches keep only good reads: one failed read no longer puts the default profile in use or refuses every facility user (the bug found in ls6t) |
+| 2026.12.05.16 | 7 | Audit phase 5: `runner.py` split into runner_lock, runner_focus, runner_imaging, runner_eds (see docs/AUDIT_2026-12-05_SUMMARY.md) |
+| 2026.12.05.15 | 7 | Audit phases 3-4: image, montage, relief, overlay and render hot paths; static hygiene |
+| 2026.12.05.13 | 7 | Audit phase 2: EDS and spectral hot paths (`fit_batch`, SNIP slicing, cached lines, two-stage locate) |
+| 2026.12.05.12 | 7 | Audit phase 1: stat-keyed caching, panel deduplication, bounded JSONL tailing |
 | 2026.12.05.11 | 7 | study_format's budget 15 kB; the move descriptions in full |
 | 2026.12.05.10 | 2 | The last few µm of each move by image shift, as the Phenom UI does; home put back with its image shift |
 | 2026.12.05.9 | 2 | `move.mode` auto or raw (to test finer stage moves); the image shift and its range in the status |
