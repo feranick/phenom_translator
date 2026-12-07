@@ -21,7 +21,7 @@ from . import format as fmt
 PHASE = "5"
 PHASE_NOTE = "5: surveys of a holder's stubs"
 RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
-            "eds_grid")
+            "eds_grid", "select", "wake")
 
 
 def tool_status() -> dict:
@@ -313,7 +313,7 @@ def runnable(name: str, s: dict) -> list:
     if kind not in RUNNABLE:
         ph = fmt.KINDS.get(kind, {}).get("phase")
         return [f"{name}: {kind} runs from phase {ph} (this is 5: image, navcam, move, focus, montage, series, "
-                "calibration, particles, eds_point, eds_grid)"]
+                "calibration, particles, eds_point, eds_grid, select, wake)"]
     errs = []
     if kind == "calibration":
         t = (s.get("calibration") or {}).get("target")

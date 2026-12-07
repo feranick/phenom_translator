@@ -80,7 +80,7 @@ LIMIT_LABELS = {
 }
 INT_LIMITS = ("frames_max", "eds_points_max", "montage_tiles_max", "series_count_max")
 KINDS = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
-         "eds_grid", "survey")
+         "eds_grid", "survey", "select", "wake")
 DEFAULTS = {"allowed": False, "kinds": ["navcam", "image", "move", "focus"], "unsupervised": False,
             "session_hours_max": 4.0}
 USER_KEYS = ("allowed", "kinds", "unsupervised", "request_hours_max", "session_hours_max", "limits", "email",
@@ -575,6 +575,8 @@ def for_request(studies: dict, prof: dict) -> dict:
     kinds = eff.get("kinds") or []
     for name, s in (studies or {}).items():
         k = (s or {}).get("kind") if isinstance(s, dict) else None
+        if k == "select" and k not in kinds and {"image", "navcam"} & set(kinds):
+            continue   # the switch an image or navcam study makes itself (2026.12.07.1); wake: only when listed
         if k and k not in kinds:
             out["study_errors"].setdefault(name, []).append(
                 f"facility policy: kind '{k}' is not allowed for {user} (allowed: {', '.join(sorted(kinds)) or 'none'})"

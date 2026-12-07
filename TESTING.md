@@ -501,6 +501,16 @@ O1's trace), ranges per point W 0-20 163, C 10-13 792, O 0-1 664 counts (last ni
 kept to the live view's frame, now 1920 x 1080, so 56 % of the height; last night's 62.5 % at 1920 x 1200).
 Since 2026.12.06.1 the grid's image takes the live view's shape (1024 x 576 at 16:9) and the cells fill it: to see on
 the next eds_grid at the XL.
+
+**W1 Wake and select** (2026.12.07.1). (a) With the XL under the NavCam, `instrument status` from a new chat: the
+warning says any SEM study moves the sample under the SEM itself (not "in the Phenom UI"). (b) A request
+`{"sel": {"kind": "select", "select": {"device": "Sem"}}}`: the question says the sample goes under the SEM and stays
+there; after the Yes, the live SEM image in the Phenom UI, and the request ends under the SEM. (c) Put the XL in
+Standby (Settings > Status), then ask a new chat to wake it and take an image: the request is `1_wake` then the image;
+the question says "a few minutes"; answer Yes once from the chat and once (another time) from the panel. Pass: the
+instrument Operational, the image taken, the wake's seconds in its result (Q4: Standby -> Operational, the XL's own
+TransitionTime reads 30 s; the estimate assumes 2 min). (d) A No leaves it in Standby; an image request in Standby
+without a wake is refused, naming the wake study.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

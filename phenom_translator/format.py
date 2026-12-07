@@ -165,6 +165,9 @@ BLOCKS = {
         "at": F("pair", "with image: [x, y], fractions of width, height from top-left",
                 lo=0.0, hi=1.0),
     },
+    "select": {
+        "device": F("choice", "the sample under the Sem or the NavCam", choices=("Sem", "NavCam")),
+    },
     "navcam": {
         "overview": F("bool", "the Phenom's overview, not a new image", default=False),
         "size_px": F("pair_int", "NavCam image size (912 native)", unit="px", default=[912, 912], lo=16, hi=2048),
@@ -231,6 +234,9 @@ KINDS = {
                "phase": 2},
     "move": {"doc": "move the stage (backlash-corrected) to an offset from home, or home", "blocks": ("move",),
              "phase": 2},
+    "select": {"doc": "the sample under the SEM or the NavCam, left there; no image", "blocks": ("select",),
+               "phase": 2},
+    "wake": {"doc": "Standby -> Operational (a few minutes); first study only", "blocks": (), "phase": 2},
     "focus": {"doc": "focus now (Phenom's autofocus or a WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
     "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage", "eds"), "phase": 3},
     "series": {"doc": "repeated images at one spot (beam damage, drift, in-situ)",
@@ -250,6 +256,8 @@ CONVENTIONS = [
     "centre), +x right, +y up; back home at the end.",
     "scan_center and eds.spots: fractions of the field WIDTH, image axes (+y down = stage −y); |x| <= 0.5, "
     "|y| <= 0.5 x height/width, minus half a sub-field.",
+    "Any SEM study puts the sample under the SEM itself (said in the question); no need for the Phenom UI. In "
+    "Standby: a wake study first.",
     "kV is positive; presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
     "EDS: a spectrum can't stop early (short eds.live_s). Counts, no quantification; energy axis from the last "
     "eds_energy calibration at that kV.",
@@ -286,6 +294,12 @@ def available(kind: str, prof: dict) -> tuple[bool, str | None]:
 
 # validation -----------------------------------------------------------------------------------------------------
 
+def _first(studies: dict) -> str:
+    """The study that runs first: name order, numbers as numbers (runner_lock.study_order)."""
+    import re
+    return min(studies, key=lambda n: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(n))])
+
+
 def validate(studies, prof: dict, max_minutes_env: float | None = None) -> dict:
     """{name: result} (the llm-translators contract). Each study is capped at limits.study_minutes_max (or
     PHNT_MAX_MINUTES, the lower); a request longer than limits.request_minutes_max in all gets a warning on each."""
@@ -303,6 +317,12 @@ def validate(studies, prof: dict, max_minutes_env: float | None = None) -> dict:
                                + ": make it smaller or split it")
             r["ok"] = False
         out[n] = r
+    first = _first(studies)
+    for n, s in studies.items():
+        if isinstance(s, dict) and s.get("kind") == "wake" and n != first:
+            # it runs before the request reads the instrument (nothing reads in Standby): first, by name order
+            out[n]["errors"].append(f"a wake study runs first: name it so it comes first in name order (now {first!r})")
+            out[n]["ok"] = False
     total = round(sum(r.get("estimate", {}).get("minutes", 0) for r in out.values()), 2)
     if total > lim["request_minutes_max"]:
         for r in out.values():
@@ -523,6 +543,8 @@ def _cross_checks(kind, s, prof, errors, warnings):
                 need = q / (1 - ovl) * (w_px / h_px if ny > 1 else 1.0)
                 errors.append(f"montage: the stage moves on a {q:g} µm grid (ranges.stage_step_um): the field less "
                               f"its overlap is under one step; hfw_um {need:.3g} or more")
+    if kind == "select" and "device" not in (s.get("select") or {}):
+        errors.append("select.device is required (Sem or NavCam)")
     if kind == "series" and "count" not in (s.get("series") or {}):
         errors.append("series.count is required")
     if kind == "calibration":

@@ -127,10 +127,10 @@ def test_adapter_uses_only_allowed_pyphenom_names():
 
 
 def test_phase2b_adapter_moves_but_never_loads_or_opens():
-    # 2b: reads, imaging, and the stage and NavCam <-> SEM (tier 2); tier 3 (load, door, standby) never; every move
-    # backlash-corrected
+    # 2b: reads, imaging, and the stage and NavCam <-> SEM (tier 2); tier 3 (load, door, standby) never, but for
+    # Activate, the wake study (2026.12.07.1); every move backlash-corrected
     tiers = {n: adapter.PPI_ALLOWED[n] for n in _pyphenom_names()}
-    assert all(t <= 2 for t in tiers.values()), {n: t for n, t in tiers.items() if t > 2}
+    assert {n for n, t in tiers.items() if t > 2} == {"Activate"}, {n: t for n, t in tiers.items() if t > 2}
     assert {"SemAcquireImage", "GetExclusiveAccess", "AbortAcquisition", "MoveTo", "SelectImagingDevice",
             "SemAutoFocus"} <= set(tiers)
     assert "MoveBy" not in tiers and "NavigationAlgorithm.BacklashOnly" in SRC.split("def move_to", 2)[2]
@@ -162,7 +162,7 @@ def test_sed_not_allowed_in_navcam_is_not_blamed_on_the_vacuum():
     s = {"instrument_mode": "Operational", "operational_mode": "LiveNavCam",
          "charge_reduction": {"stable": True, "pressure_pa": 0.1}, "sed": {"present": True, "state": "NotAllowed"}}
     _, warnings = adapter.summarise(s)
-    assert not any("SED" in w for w in warnings) and any("not under the SEM" in w for w in warnings)
+    assert not any("SED" in w for w in warnings) and any("under the NavCam; any SEM study" in w for w in warnings)
 
 
 def test_standby_is_a_warning_and_cannot_image():

@@ -215,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.07.1 | 7 | `wake` (Standby -> Operational, asked first) and `select` (the sample under the SEM or the NavCam) study kinds; the status stops sending the switch and the wake to the Phenom UI |
 | 2026.12.06.1 | 7 | An eds_grid's image in the live view's shape: the cells fill it (R1) |
 | 2026.12.05.17 | 7 | Caches keep only good reads: one failed read no longer puts the default profile in use or refuses every facility user (the bug found in ls6t) |
 | 2026.12.05.16 | 7 | Audit phase 5: `runner.py` split into runner_lock, runner_focus, runner_imaging, runner_eds (see docs/AUDIT_2026-12-05_SUMMARY.md) |

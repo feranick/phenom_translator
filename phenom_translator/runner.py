@@ -93,6 +93,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self.a = None
         self.found = None
         self.changed = set()
+        self._waking = False
+        self.leave_device = None    # a select study's device: where the sample stays at the end (2026.12.07.1)
         self.results = {"request": self.id, "version": __version__, "mode": config.mode(), "studies": {}}
         self.started = time.time()
         self._watch_thread = None
@@ -250,6 +252,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             return "Sem"
         if s["kind"] == "navcam" and not (s.get("navcam") or {}).get("overview"):
             return "NavCam"
+        if s["kind"] == "select":
+            return (s.get("select") or {}).get("device")
         return None
 
     def _describe(self, n: str, s: dict) -> str:
@@ -257,7 +261,13 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         f = s.get("focus") or {}
         focus = {"auto": "autofocus", "fine": "fine autofocus", "fixed_wd": f"WD {f.get('wd_mm')} mm",
                  "curve": f"a focus curve over ±{f.get('range_mm', 0.3)} mm of WD", "none": None}.get(f.get("mode", "auto"))
-        if k == "navcam":
+        if k == "wake":
+            what = ("wake the Phenom from Standby (Activate): a few minutes, the chamber pumping down, before it can "
+                    "image")
+        elif k == "select":
+            d = (s.get("select") or {}).get("device")
+            what = f"the sample under the {'SEM' if d == 'Sem' else 'NavCam'}, left there at the end (no image)"
+        elif k == "navcam":
             what = "the Phenom's NavCam overview" if (s.get("navcam") or {}).get("overview") else "a NavCam image"
         elif k == "move":
             m = s.get("move") or {}
@@ -351,7 +361,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             tail.append("The stage does not move")
         if need:
             names_ = " and ".join("the SEM" if d == "Sem" else "the NavCam" for d in need)
-            tail.append(f"the sample is moved under {names_}" + (" and back at the end" if here else ""))
+            left = [(self.studies[n].get("select") or {}).get("device") for n in names
+                    if self.studies[n].get("kind") == "select"]
+            tail.append(f"the sample is moved under {names_}"
+                        + (f" and left under the {'SEM' if left[-1] == 'Sem' else 'NavCam'} at the end" if left else
+                           " and back at the end" if here else ""))
             if "Sem" in need:
                 known = (store.read(self.MEMORY).get(self._holder_id()) or {}).get("wd_m")
                 tail.append(f"under the SEM the WD is set to {known * 1e3:.2f} mm (last in focus on this holder)"
@@ -728,10 +742,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     done["image_shift_um"] = sh
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
-        if "device" in self.changed and f.get("device"):
+        back = self.leave_device or f.get("device")      # a select study's device, else the one found
+        if "device" in self.changed and back:
             try:
-                done["device"] = self.switch(f["device"]) if not self.stop.is_set() else \
-                    self._switch_stopped(f["device"])
+                done["device"] = self.switch(back) if not self.stop.is_set() else self._switch_stopped(back)
             except Exception as e:  # noqa: BLE001
                 errors["device"] = f"{type(e).__name__}: {e}"
         if "sed" in self.changed and f.get("sed") in ("Disabled", "Disabling"):
@@ -803,12 +817,47 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return files
 
 
+    # ---- wake and select (2026.12.07.1) ---------------------------------------------------------------------------
+    def run_wake(self, name: str, s: dict) -> dict:
+        """Standby -> Operational with PyPhenom's Activate (tier 3), after the operator's Yes; run before the
+        request reads anything. Already Operational: nothing done."""
+        before = self.a.quick().get("instrument_mode")
+        if before == "Operational":
+            return {"ok": True, "kind": "wake", "already": True, "instrument_mode": "Operational"}
+        self.state(message="waking the Phenom (Standby -> Operational): a few minutes")
+        try:
+            mode = self.a.activate()
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "kind": "wake", "from": before, "error": f"{type(e).__name__}: {e}"}
+        return {"ok": mode == "Operational", "kind": "wake", "from": before, "instrument_mode": mode,
+                **({} if mode == "Operational" else {"error": f"the instrument is in {mode}"})}
+
+    def run_select(self, name: str, s: dict) -> dict:
+        """The sample under the SEM or the NavCam (the switch an SEM or NavCam study makes itself), left there."""
+        device = (s.get("select") or {})["device"]
+        self.need_device(device)
+        self.changed.discard("device")          # not put back: the request ends under this device
+        self.leave_device = device
+        return {"ok": True, "kind": "select", "device": device, "operational_mode": self.a.operational_mode()}
+
     # ---- the request -------------------------------------------------------------------------------------------
     def precheck(self):
         st = self.a.quick()
         problems = []
-        if st.get("instrument_mode") != "Operational":
-            problems.append(f"the instrument is in {st.get('instrument_mode')}: wake it in the Phenom UI"
+        order = study_order(self.studies)
+        wakes = [n for n in order if self.studies[n].get("kind") == "wake"]
+        if wakes and wakes != order[:1]:
+            problems.append(f"{wakes[0]}: a wake study runs first: name it so it comes first in name order")
+        # a request that starts with a wake runs from Standby (2026.12.07.1); EDS is checked once it is awake
+        self._waking = bool(wakes) and wakes == order[:1] and st.get("instrument_mode") == "Standby"
+        if wakes and st.get("instrument_mode") not in ("Operational", "Standby"):
+            problems.append(f"the instrument is in {st.get('instrument_mode')}: a wake study wakes it from Standby "
+                            "only; the operator, in the Phenom UI")
+        elif self._waking:
+            pass
+        elif st.get("instrument_mode") != "Operational":
+            problems.append(f"the instrument is in {st.get('instrument_mode')}: a wake study first wakes it (asked, a "
+                            "few minutes), or the operator in the Phenom UI"
                             + ("; the survey stays active (the Phenom's own standby timer ran out between its "
                                "requests)" if self.survey_id and st.get("instrument_mode") == "Standby" else ""))
         if st.get("door") == "Open":
@@ -828,7 +877,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 # then refused by run_move: refused before the question instead
                 problems.append(f"{n}: the stage would go {far / 1000:.2f} mm from where it is, beyond the profile's "
                                 f"limits.max_move_mm ({lim:g} mm): a point nearer, or a person raises the limit")
-        if any(_uses_eds(s) for s in self.studies.values()):
+        if any(_uses_eds(s) for s in self.studies.values()) and not self._waking:
             # before the question, not after (L7 at the XL, 2026-12-02: asked, then refused on the Yes)
             try:
                 self._eds_ready()
@@ -930,6 +979,25 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": f"survey {self.survey_id}"}]
             elif policy == "request":
                 self.confirm(names)
+            woke = names[0] if self.studies[names[0]].get("kind") == "wake" else None
+            if woke:
+                # before anything is read: in Standby the settings do not read (GetHFWRange fails)
+                # always asked (tier 3), with PHNT_CONFIRM=never too, when there is something to wake
+                if (policy == "study" or (policy == "never" and self._waking)) and not self.survey_id:
+                    self.confirm([woke])
+                self.state(state="running", study=woke, index=1, of=len(names), question=None)
+                self.log(f"study 1/{len(names)} {woke} (wake)")
+                t0 = time.time()
+                r = self.run_wake(woke, self.studies[woke])
+                r.setdefault("seconds", round(time.time() - t0, 2))
+                self.results["studies"][woke] = r
+                if not r.get("ok"):
+                    raise Stop(f"the wake {woke} failed ({r.get('error')}): nothing else was run")
+                if self._waking and any(_uses_eds(s) for s in self.studies.values()):
+                    try:
+                        self._eds_ready()
+                    except RuntimeError as e:
+                        raise Refused(f"awake, but {e}") from e
             self.settle()
             if exclusive_wanted():
                 self.a.exclusive_get(f"phnt: {self.id}")
@@ -953,6 +1021,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.log(f"stroke not read: {e}")
             self.watch_start()
             for i, name in enumerate(names, 1):
+                if name == woke:
+                    continue
                 self.check()
                 if i > 1:
                     self.between_studies(name)
@@ -967,6 +1037,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     if self.survey_id and s.get("stub") and s["stub"] != self._stub:
                         self.results.setdefault("arrivals", {})[s["stub"]] = self.arrive(s["stub"], s)
                     r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
+                         "select": self.run_select,
                          "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
                          "calibration": self.run_calibration, "particles": self.run_particles,
                          "eds_point": self.run_eds_point, "eds_grid": self.run_eds_grid}[s["kind"]](name, s)

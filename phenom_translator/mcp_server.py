@@ -127,7 +127,7 @@ def instrument(action: str = "status") -> dict:
 
 @server.tool()
 def run_studies(studies: dict, survey: str = "") -> dict:
-    """Run {name: study} (phase 4: image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid): validated, then a request folder and a runner in the background.
+    """Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake): validated, then a request folder and a runner in the background.
     Returns at once with the request id; follow it with study_status. The runner asks the operator first
     (study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub
     ("stub": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs

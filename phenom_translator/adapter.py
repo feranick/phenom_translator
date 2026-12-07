@@ -64,7 +64,8 @@ PPI_ALLOWED = {
     # Stop(): undocumented in PyPhenom's help; taken to stop a stage move (the watchdog calls it only while one runs;
     # to confirm at the XL: TESTING J4)
     "Stop": 2,
-    # tier 3: operator only, never inside a study
+    # tier 3: operator only, never inside a study; the one exception is Activate, as the wake study (2026.12.07.1),
+    # asked like any other study and run before the request reads anything
     "Load": 3, "UnloadSample": 3, "OpenDoor": 3, "CloseDoor": 3, "Activate": 3, "Standby": 3,
 }
 
@@ -299,6 +300,11 @@ class Adapter:
         returns the position read back."""
         raise NotImplementedError
     def stage_stop(self): raise NotImplementedError
+    def activate(self, timeout_s: float = 900.0) -> str:
+        """Standby -> Operational (tier 3; only the wake study calls it, after the operator's Yes): returns the
+        instrument mode once Operational."""
+        raise NotImplementedError
+
     def select_device(self, device: str) -> str:
         """'Sem' or 'NavCam': moves the sample under it (blocks); returns the operational mode read back."""
         raise NotImplementedError
@@ -409,8 +415,15 @@ def summarise(s: dict) -> tuple[dict, list]:
     imode, omode = s.get("instrument_mode"), s.get("operational_mode")
     live_sem = omode in ("LiveSem", "AcquireSemImage")
     if imode and imode != "Operational":
-        warnings.append(f"the instrument is in {imode}: it must be Operational to image (the operator wakes it in "
-                        "the Phenom UI or with the button on the microscope; the chamber pumps down again first)")
+        warnings.append(f"the instrument is in {imode}: it must be Operational to image"
+                        + (" (a wake study wakes it, asked first, a few minutes; or the operator, in the Phenom UI or "
+                           "with the button on the microscope)" if imode == "Standby" else
+                           " (the operator, in the Phenom UI)"))
+    elif omode in ("LiveNavCam", "AcquireNavCamImage"):
+        # 2026-12-07: "select the SEM in the Phenom UI" sent a new chat to the UI, though any SEM study moves the
+        # sample under the SEM itself (named in the question)
+        warnings.append(f"operational mode {omode}: the sample is under the NavCam; any SEM study moves it under the "
+                        "SEM itself (named in the question), or a select study")
     elif omode and not live_sem:
         warnings.append(f"operational mode {omode}: the sample is not under the SEM (load it and select the SEM in "
                         "the Phenom UI)")
@@ -690,6 +703,13 @@ class PhenomAdapter(Adapter):
 
     def stage_stop(self):
         self._p.Stop()
+
+    def activate(self, timeout_s=900.0):
+        # PyPhenom's Activate (tier 3): Standby -> Operational; the XL's TransitionTime.StandbyToOperational reads
+        # 30 s, the chamber pumps down meanwhile (planning, 2026-11-23). Whether the call returns at once or once
+        # awake is not known: wait for Operational either way (to confirm at the XL: TESTING Q4)
+        self._p.Activate()
+        return self._until(self.instrument_mode, lambda m: m == "Operational", timeout_s, "the Phenom awake")
 
     def select_device(self, device):
         self._p.SelectImagingDevice(getattr(self.ppi.ImagingDevice, device))

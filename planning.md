@@ -656,7 +656,9 @@ operator panel (always-on-top window on the PC): STOP, Yes/No questions, who hol
   `max_move_mm` from home; `SelectImagingDevice` (NavCam <-> SEM) after the operator's Yes the first time in a
   request.
 - **3, operator only**, never in a study, each after the operator's Yes in the panel: `Load`, `UnloadSample`,
-  `OpenDoor / CloseDoor`, `Activate` (Standby -> Operational, ~5 min), `Standby`.
+  `OpenDoor / CloseDoor`, `Activate` (Standby -> Operational, ~5 min), `Standby`. The exception, since 2026.12.07.1:
+  `Activate` as the `wake` study, only as a request's first study, always asked (the chat or the panel), before the
+  request reads anything.
 - **Never**: calibration setters (`Set*Calibration*`, `SetVFWCalibrationRatio`), `SetSemSourceTilt`,
   `SemAutoSourceTilt` / `Application.AutoSourceTilt`, persistent stigmator, `PowerOff`, `Reboot`, `Hibernate`,
   `SetInstrumentMode`, users and passwords, `ActivateFeature`, licenses, `ConfirmBakeout`, `OverruleSafeStartupTime`,
@@ -672,6 +674,8 @@ A request is `{name: study}`; each study has a `kind`. All positions are offsets
 |---|---|
 | `image` | One SEM image at the current spot, or one per entry of `points` |
 | `navcam` | A NavCam image, or the overview (no beam) |
+| `select` | The sample under the SEM or the NavCam, left there (no image); any SEM or NavCam study switches by itself anyway (2026.12.07.1) |
+| `wake` | Standby -> Operational (`Activate`), first study only, always asked; the rest runs once Operational (2026.12.07.1) |
 | `move` | The stage to an offset, or onto a point picked in a snapshot or the overview; `stay` makes it home |
 | `focus` | Autofocus (Phenom's), or a focus curve (`RoughFocus` with a criterion) with the best WD; the focus serves the rest of the request |
 | `montage` | Tiles over an area with overlap, snake order, backlash-corrected moves, focus every N tiles or a focus map; stitched by phnt's own registration (phase correlation on the overlaps, then a global least-squares placement; the Stitch module only if Stitching is ever licensed) |

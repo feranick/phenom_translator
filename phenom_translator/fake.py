@@ -368,6 +368,19 @@ class FakeAdapter(Adapter):
     def stage_stop(self):
         self._stage_stop.set()
 
+    def activate(self, timeout_s=900.0):
+        # as the XL from Standby (planning, 2026-11-23): the operational mode Unavailable until awake, then back
+        # under the device it was at (`wake_to`, default the NavCam); `wake_s` simulated seconds
+        s = self.s
+        if s["instrument_mode"] == "Operational":
+            return "Operational"
+        if s["instrument_mode"] != "Standby":
+            raise AdapterError(f"OM_CONTEXT: Activate from {s['instrument_mode']}")
+        set_state(instrument_mode="Activating", activations=int(s.get("activations", 0)) + 1)
+        time.sleep(float(s.get("wake_s", 0.05)))
+        set_state(instrument_mode="Operational", operational_mode=s.get("wake_to", "LiveNavCam"))
+        return self.instrument_mode()
+
     def select_device(self, device):
         self._ready("selecting the " + device)
         if device not in ("Sem", "NavCam"):

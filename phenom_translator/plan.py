@@ -108,6 +108,11 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         parts["images"] = len(pts) * image_s(acq, prof)
     elif kind == "navcam":
         parts["navcam"] = _t(prof, "navcam_s")
+    elif kind == "select":
+        parts["select"] = 20.0                     # the sample travelling, and the SEM's first signal (assumed)
+    elif kind == "wake":
+        # the instrument's own figure, then the chamber's pump-down and the device (assumed until Q4 times it)
+        parts["wake"] = _t(prof, "standby_to_operational_s") + 90.0
     elif kind == "move":
         m = s.get("move") or {}
         parts["move"] = move_s(math.hypot(m.get("x_um", 0.0), m.get("y_um", 0.0)), prof)
