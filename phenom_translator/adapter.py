@@ -358,17 +358,24 @@ class Adapter:
         return None
 
 
-    def status(self) -> dict:
-        """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status."""
-        return self._reads(self.READS)
+    def status(self, skip: dict | None = None) -> dict:
+        """Every tier-0 read; a read that fails is reported with its error instead of failing the whole status.
+        skip: {read: why} left out (the value None, the reason in not_read)."""
+        return self._reads(self.READS, skip)
 
-    def quick(self) -> dict:
+    def quick(self, skip: dict | None = None) -> dict:
         """The few reads that change from second to second (QUICK), with the same summary and warnings."""
-        return self._reads(self.QUICK)
+        return self._reads(self.QUICK, skip)
 
-    def _reads(self, names) -> dict:
+    def _reads(self, names, skip: dict | None = None) -> dict:
         out, errors, unavailable = {"backend": self.name}, {}, {}
+        skip = skip or {}
+        if any(r in skip for r in names):
+            out["not_read"] = {r: why for r, why in skip.items() if r in names}
         for r in names:
+            if r in skip:
+                out[r] = None
+                continue
             try:
                 out[r] = getattr(self, r)()
             except NotImplementedError:
@@ -397,6 +404,10 @@ class Adapter:
             d["properties"] = None
             d.setdefault("read_errors", {})["properties"] = f"{type(e).__name__}: {e}"
         return d
+
+
+# What the panel and `instrument` status leave out while a phnt request runs (runner_lock.request_active)
+QUIET_WHILE_RUNNING = {"spectrometer": "not read while a phnt request runs (the runner opens the EDS detector)"}
 
 
 # Refusals that are a state of the instrument, not a fault: the value is None and the reason is in "unavailable".
@@ -443,6 +454,7 @@ def summarise(s: dict) -> tuple[dict, list]:
     sp = s.get("spectrometer") or {}
     t = sp.get("temperature_k")
     eds_elsewhere = (s.get("unavailable") or {}).get("spectrometer")
+    eds_not_read = (s.get("not_read") or {}).get("spectrometer")
     if eds_elsewhere:
         warnings.append(f"the EDS detector is {eds_elsewhere}: phnt cannot use it until the UI releases it")
     if t is not None and t > 245:
@@ -472,7 +484,8 @@ def summarise(s: dict) -> tuple[dict, list]:
                "holder": (s.get("holder") or {}).get("type_name"),
                # a cold, free detector and a beam on the sample (2026-12-01: true in Standby before)
                "eds_ready": bool(t is not None and t <= 245 and not eds_elsewhere and can_image),
-               "eds": "busy elsewhere" if eds_elsewhere else None if "spectrometer" not in s or s["spectrometer"] is None
+               "eds": "busy elsewhere" if eds_elsewhere else "not read (a phnt request is running)" if eds_not_read
+               else None if "spectrometer" not in s or s["spectrometer"] is None
                else "acquiring" if sp.get("acquiring") else "idle"}
     return summary, warnings
 

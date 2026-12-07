@@ -545,6 +545,17 @@ Mo 25.83, S 17.02 wt % with Si, C and O beside: Mo / S 1.52; MoS2 1.50). (b) Bak
 O 57.1 wt %; normalised without H: Na 27.7, C 14.5, O 57.8), an eds_grid on a large crystal: ≈ wt % on the crystal
 against those, and the Phenom UI's own numbers on the same crystal. Light elements: no absorption correction, so C and O
 may read off; how far says whether one is needed. Pass: (a) within 5 wt % for Mo and S; (b) recorded either way.
+**E3 The detector beside the panel, and charging said** (2026.12.07.7; from the carbon films of 2026-12-07). (a) With
+the operator panel open on the PC (`phnt panel`), an `eds_point` sent with the sample under the NavCam, and one under
+the SEM: both run (no "Access denied"); during each the panel's EDS row reads "not read (a phnt request is running)",
+and `instrument` status from the chat the same; after the request the panel reads the detector again. If it still
+fails with the panel open and not with it closed, the panel is the other application after all and must stop sooner.
+(b) The ungrounded carbon film at 5 kV, high vacuum, 3 spots x 4 x 5 s: each spectrum has `charging` (the continuum's
+end near 1-1.5 keV, the count rate's spread) and the study a "probably charging" warning; a grounded film (tape to the
+holder) or a conductive stub at 5 and 15 kV: none. (c) A field that stays white after the automatic contrast: the
+study's warnings say "saturated even after the automatic contrast". Pass: (a) to (c); (b)'s continuum end on a sound
+sample within 15 % of the kV (the threshold is 60 %).
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

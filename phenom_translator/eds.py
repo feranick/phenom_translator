@@ -162,6 +162,60 @@ def _uncorrect(e, corr):
     return (e - corr.get("offset_ev", 0.0)) / corr.get("gain", 1.0)
 
 
+# ---- signs of a charging sample ----------------------------------------------------------------------------------
+
+CHARGING_MIN_COUNTS = 20000     # fewer: the continuum's end is not judged (too few counts near the beam energy)
+CHARGING_END_FRACTION = 0.6     # the continuum ending below this share of the kV: the beam lands slower
+CHARGING_RATE_SPREAD = 0.15     # the count rate between repeats varying more than this (and well beyond counting)
+
+
+def continuum_end_kev(spec: dict, kv: float, bin_kev: float = 0.2) -> float | None:
+    """Where the spectrum's counts end (the Duane-Hunt limit, roughly): the highest 0.2 keV bin below the beam energy
+    whose counts stand clear of what lies above the beam energy (pile-up and noise only). A line counts as well as the
+    continuum: either means electrons landed with at least that energy. None when there are too few counts."""
+    c = np.asarray(spec["counts"], dtype=float)
+    if c.sum() < CHARGING_MIN_COUNTS:
+        return None
+    e = energies(spec) / 1000.0
+    edges = np.arange(0.2, kv + 1.5 + bin_kev, bin_kev)
+    sums, _ = np.histogram(e, bins=edges, weights=c)
+    mid = (edges[:-1] + edges[1:]) / 2
+    above = sums[(mid > kv + 0.3) & (mid < kv + 1.5)]
+    # above the beam energy: nothing but pile-up; channels beyond the spectrum's own end count as none
+    nb = float(above.mean()) if above.size and e.max() > kv + 0.5 else 0.0
+    thr = nb + 3.0 * np.sqrt(nb + 1.0) + 3.0
+    ok = np.nonzero((mid < kv) & (sums > thr))[0]
+    return round(float(mid[ok[-1]] + bin_kev / 2), 2) if ok.size else None
+
+
+def charging_signs(spec: dict, kv: float, stability: dict | None = None) -> dict | None:
+    """The two signs of a charging sample seen at the XL (2026-12-07, carbon films on glass, 5 kV, high vacuum: the
+    images white or streaked): the continuum ending far below the beam energy (there ~1.2 keV at 5 kV: the charge
+    slows the beam, so lines above that energy are not excited and light-element ratios are wrong), and the count
+    rate falling between repeats far beyond counting statistics (there 51 500 -> 9 000 cps). None when neither."""
+    signs, out = [], {}
+    end = continuum_end_kev(spec, kv)
+    if end is not None:
+        out["continuum_end_kev"] = end
+        if end < CHARGING_END_FRACTION * kv:
+            signs.append(f"the spectrum ends near {end:g} keV at {kv:g} kV (the beam lands at ~{end:g} kV)")
+    st = stability or {}
+    cps = st.get("cps") or []
+    if len(cps) > 1:
+        mean = float(np.mean(cps))
+        spread = float(st.get("spread_cps") or np.std(cps))
+        if mean > 0 and spread > CHARGING_RATE_SPREAD * mean and spread > 5.0 * float(st.get("poisson_cps") or 0.0):
+            signs.append(f"the count rate changed between repeats ({min(cps):.0f}-{max(cps):.0f} cps; counting "
+                         f"allows ±{float(st.get('poisson_cps') or 0):.0f})")
+    if not signs:
+        return None
+    out["signs"] = signs
+    out["warning"] = ("probably charging: " + "; ".join(signs) + ". Lines above the landing energy are not excited "
+                      "and the ratios between elements are not reliable: ground the sample (carbon or copper tape to "
+                      "the holder), coat it, or use charge reduction")
+    return out
+
+
 # ---- background and peaks ---------------------------------------------------------------------------------------
 
 def _smooth(y, k=3):

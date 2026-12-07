@@ -41,6 +41,7 @@ from . import __version__, adapter, api, config, profile, runner, store
 
 OK, WARN, BAD, NONE = "ok", "warn", "bad", "none"
 COLORS = {OK: "#1b7f3b", WARN: "#a86400", BAD: "#b3261e", NONE: "#555555"}
+STOP_IDLE_BG = "#9e9e9e"     # STOP with nothing to stop: grey, not red
 FULL_EVERY_S = 15.0
 
 
@@ -346,11 +347,12 @@ class Reader(threading.Thread):
             try:
                 if a is None:
                     a = adapter.get()
+                skip = adapter.QUIET_WHILE_RUNNING if runner.request_active() else None
                 if t0 >= next_full:
-                    self.full, self.quick = a.status(), None
+                    self.full, self.quick = a.status(skip), None
                     next_full = t0 + FULL_EVERY_S
                 else:
-                    self.quick = a.quick()
+                    self.quick = a.quick(skip)
                 self.error, self.when = None, time.strftime("%H:%M:%S")
                 self.read_s = time.monotonic() - t0
             except Exception as e:  # noqa: BLE001
@@ -671,7 +673,9 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
         yes.configure(state="normal" if ready else "disabled",
                       text="Yes, go ahead" if ready or not rv["can_answer"] else f"Yes, go ahead ({math.ceil(wait)})")
         no.configure(state="normal" if rv["can_answer"] else "disabled")
-        stp.configure(state="normal" if rv["can_stop"] else "disabled")
+        # grey without a request: a disabled tk button keeps its red and looks pressable (ls6t 2026.12.07.1)
+        stp.configure(state="normal" if rv["can_stop"] else "disabled",
+                      bg="#b3261e" if rv["can_stop"] else STOP_IDLE_BG)
         la = v.get("latest") or {}
         if la.get("key") != state["img_key"] and (la.get("png") or not la):
             state["img_key"] = la.get("key")

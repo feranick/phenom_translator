@@ -423,14 +423,31 @@ class _FocusMixin:
         from . import analysis
         res, dt = self._acquire(acq)
         ex = analysis.exposure(res.get("array")) if res.get("array") is not None else None
-        if not ex or max(ex.values()) < self.EXPOSURE_BAD or (s.get("setup") or {}).get("auto_contrast") is False:
+        if not ex or max(ex.values()) < self.EXPOSURE_BAD:
             return res, dt, None
         why = "saturated" if ex["saturated"] >= ex["black"] else "black"
+        if (s.get("setup") or {}).get("auto_contrast") is False:
+            self.note(self._exposure_warning(why, ex[why], retaken=False))
+            return res, dt, None
         self.log(f"image {why} ({ex[why] * 100:.0f} %): auto contrast and again")
         cb = self.cb_for(acq.get("detector", "All"), {"setup": {"auto_contrast": True}})
         res2, dt2 = self._acquire(acq)
         ex2 = analysis.exposure(res2.get("array")) if res2.get("array") is not None else None
-        return res2, round(dt + dt2, 2), {"first": {why: ex[why]}, "auto_contrast": cb, "after": ex2}
+        redo = {"first": {why: ex[why]}, "auto_contrast": cb, "after": ex2}
+        if ex2 and max(ex2.values()) >= self.EXPOSURE_BAD:
+            why2 = "saturated" if ex2["saturated"] >= ex2["black"] else "black"
+            redo["still"] = why2
+            self.note(self._exposure_warning(why2, ex2[why2], retaken=True))
+        return res2, round(dt + dt2, 2), redo
+
+    @staticmethod
+    def _exposure_warning(why: str, share: float, retaken: bool) -> str:
+        """2026-12-07 at the XL: a 40 µm image of a carbon film on glass came back 100 % white after the automatic
+        contrast, and the study said ok."""
+        cause = ("a charging sample (an insulator, or a film not connected to the holder) or a detector flooded"
+                 if why == "saturated" else "no signal (the beam off the sample, or the detector)")
+        return (f"the image is {share * 100:.0f} % {why}" + (" even after the automatic contrast" if retaken else "")
+                + f": it shows no detail; likely {cause}")
 
     def sed_for(self, detector: str):
         if detector not in ("Sed", "Mix"):

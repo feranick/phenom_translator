@@ -93,6 +93,23 @@ def lock_holder() -> dict | None:
     return d
 
 
+def request_active() -> bool:
+    """A request is under way: it holds the lock, or its runner (alive) has written a state that is not final. The
+    panel and `instrument` status then leave the EDS detector alone: PyPhenom opens the Spectrometer device for each
+    read, and a read from another process at the wrong moment made the runner's own open fail with "Access denied
+    ... is another application using it?" (2026-12-07 at the XL, the panel polling it every second)."""
+    if lock_holder():
+        return True
+    st = store.read_json(panel_dir() / "status.json")
+    if not st or st.get("state") in FINAL:
+        return False
+    try:
+        pid = int(st.get("pid") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    return bool(pid) and pid_alive(pid)
+
+
 def interrupted(folder) -> dict | None:
     """A request whose runner ended without finishing it (a log-off ends every process of the account; a restart;
     its process ended): marked `interrupted` once, by whoever looks at it next (study_status, jobs, a new session).

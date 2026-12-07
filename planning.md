@@ -340,7 +340,7 @@ The XL is a shared facility instrument; SSH keys and accounts on the PC for ever
 ### Built the way ls6t built it (2026-12-03)
 
 ls6t (the Raman's translator) built this design first, from the same decisions, and wrote down what it learned
-(USER_MODE_FOR_PHNT.md, ls6t 2026.12.03.14). phnt follows it, so users and admins see the same on both instruments,
+(USER_MODE_FOR_PHNT.md, ls6t 2026.12.03.14; removed from ls6t in its Cleanup of 2026-12-07, last in commit 96cc18c: `git -C ~/Software/labspec_translator show 96cc18c:docs/USER_MODE_FOR_PHNT.md`). phnt follows it, so users and admins see the same on both instruments,
 with its field fixes from the start:
 
 - **Step 1 (2026.12.03.11): done.** `facility.py` (the facility folder; three modes; `PHNT_ACCESS=user` /

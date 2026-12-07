@@ -17,13 +17,21 @@ class _EdsMixin:
 
     BUSY = "the EDS detector is in use by another application (the Phenom UI's EDS?): stop it there, then run again"
 
+    EDS_OPEN_TRIES = 8       # 'Access denied' opening the detector: tried again this many times ...
+    EDS_OPEN_WAIT_S = 0.5    # ... this far apart (another process's read holds it for a moment, 2026-12-07)
+
     def _eds_ready(self):
-        try:
-            st = self.a.spectrometer() or {}
-        except Exception as e:  # noqa: BLE001 - PyPhenom's 'Access denied trying to open Spectrometer device'
-            if "Access denied" in str(e) or "another application" in str(e) or "in use" in str(e):
-                raise RuntimeError(self.BUSY) from None
-            raise
+        for i in range(self.EDS_OPEN_TRIES):
+            try:
+                st = self.a.spectrometer() or {}
+                break
+            except Exception as e:  # noqa: BLE001 - PyPhenom's 'Access denied trying to open Spectrometer device'
+                if not ("Access denied" in str(e) or "another application" in str(e) or "in use" in str(e)):
+                    raise
+                if i == self.EDS_OPEN_TRIES - 1:
+                    raise RuntimeError(self.BUSY) from None
+                self.log(f"EDS detector busy ({i + 1}/{self.EDS_OPEN_TRIES}): trying again")
+                time.sleep(self.EDS_OPEN_WAIT_S)
         if st.get("acquiring"):
             raise RuntimeError("the EDS detector is counting for someone else (a spectrum started in the Phenom UI?)")
         try:
@@ -210,6 +218,11 @@ class _EdsMixin:
                               "count rate; elements around the spot can show and weak lines can be missed")
         if sp.get("stability"):
             out["stability"] = sp["stability"]
+        ch = eds.charging_signs(sp, float(kv), sp.get("stability"))     # the beam's kV as set, not the spectrum's
+        if ch:
+            out["charging"] = {k: v for k, v in ch.items() if k != "warning"}
+            out.setdefault("warnings", []).append(ch["warning"])
+            self.note(f"{tag}: {ch['warning']}")
         out["_result"] = r
         return out
 

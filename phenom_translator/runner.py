@@ -65,6 +65,7 @@ from .runner_lock import (
     pid_alive,
     plan_hfw,
     release_lock,
+    request_active,
     sharpness,
     study_offsets,
     study_order,
@@ -76,6 +77,17 @@ from .runner_lock import (
 
 
 class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
+    def note(self, warning: str):
+        """A warning for the study now running, put in its result's warnings at its end (and in the log): what the
+        data cannot be trusted for, said where the result is read (2026-12-07: a white image and charged spectra
+        came back ok with nothing said)."""
+        notes = getattr(self, "_notes", None)
+        if notes is None:
+            self._notes = notes = []
+        if warning not in notes:
+            notes.append(warning)
+        self.log(f"warning: {warning}")
+
     def __init__(self, folder):
         self.folder = Path(folder)
         self.req = store.read_json(self.folder / "request.json")
@@ -1080,6 +1092,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
                 t0 = time.time()
                 self._partial = None
+                self._notes = []
                 try:
                     if self.survey_id and s.get("stub") and s["stub"] != self._stub:
                         self.results.setdefault("arrivals", {})[s["stub"]] = self.arrive(s["stub"], s)
@@ -1094,6 +1107,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     r = {"ok": False, "kind": s["kind"], "error": f"{type(e).__name__}: {e}"}
                     self.log(f"{name}: {r['error']}")
                 r.setdefault("seconds", round(time.time() - t0, 2))
+                for w in self._notes:
+                    if w not in r.setdefault("warnings", []):
+                        r["warnings"].append(w)
                 self.results["studies"][name] = r
                 if s["kind"] == "move" and not r.get("ok"):
                     # M9 at the XL (2026-12-04): the move failed and the next study imaged where the stage was

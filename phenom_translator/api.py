@@ -115,7 +115,8 @@ def instrument(action: str = "status") -> dict:
     try:
         a = adapter.get()
         if action == "status":
-            return {"ok": True, "name": profile.instrument_name(), **a.status()}
+            skip = adapter.QUIET_WHILE_RUNNING if runner.request_active() else None
+            return {"ok": True, "name": profile.instrument_name(), **a.status(skip)}
         d = a.discover()
     except adapter.AdapterError as e:
         return {"ok": False, "error": str(e)}

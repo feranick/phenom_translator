@@ -52,6 +52,7 @@ button { font: inherit; padding: .5em 1em; border-radius: 6px; border: 1px solid
 button:disabled { opacity: .35; cursor: default; }
 #no { background: #e8e8e8; color: #222; } #yes { background: #d8f0dc; color: #1b5e20; margin-left: 2.5em; }
 #stop { margin-left: auto; background: #b3261e; color: #fff; font-weight: bold; padding: .55em 1.8em; border: 0; }
+#stop:disabled { background: #9e9e9e; cursor: default; }
 #latest-label { color: var(--none); font-size: .9em; } #latest img { display: block; margin: .4em auto 0;
   max-width: 100%; image-rendering: auto; }
 #gone { display: none; color: var(--bad); margin-top: .6em; }

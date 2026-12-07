@@ -200,7 +200,8 @@ def main(port: int | None = None, network_host: str | None = None) -> int:
         ready = bool(key) and time.time() - state["asked_at"] >= panel.YES_DELAY_S
         yes_b.configure(state="normal" if ready else "disabled")
         no_b.configure(state="normal" if key else "disabled")
-        stop_b.configure(state="normal" if rv.get("can_stop") else "disabled")
+        stop_b.configure(state="normal" if rv.get("can_stop") else "disabled",     # grey when idle (ls6t .07.1)
+                         bg="#c62828" if rv.get("can_stop") else panel.STOP_IDLE_BG)
         if msg.get() and time.time() - said["t"] > 15:
             msg.set("")
         if not s.ended:
