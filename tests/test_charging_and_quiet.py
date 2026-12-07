@@ -167,3 +167,82 @@ def test_a_white_image_with_auto_contrast_off_is_said_too():
     run = _Shot([np.full((64, 64), 255, np.uint8)])
     _, _, redo = run._acquire_checked({"detector": "All"}, {"setup": {"auto_contrast": False}})
     assert redo is None and run.notes and "saturated" in run.notes[0]
+
+
+def test_a_steady_fall_of_the_count_rate_is_charging():
+    # E3 at the XL (2026-12-07, spot 1 on the ungrounded film): -19 % over four repeats, spread only 8 %
+    sp = fake.eds_spectrum(FILM, 5.0, 4.0, seed=1)
+    fall = {"cps": [71019.6, 69270.9, 64317.4, 57252.5], "spread_cps": 5340.9, "poisson_cps": 116.3}
+    ch = eds.charging_signs(sp, 5.0, fall)
+    assert ch and any("71020 -> 69271 -> 64317 -> 57252" in s for s in ch["signs"])
+
+
+def test_every_spectrum_says_where_its_continuum_ends():
+    f, t = _run({"pt": {**IMG, "kind": "eds_point", "setup": {"kv": 5},
+                        "eds": {"live_s": 1, "spots": [[0.0, 0.0]]}}})
+    t.join(120)
+    sp = store.read_json(f / "results.json")["studies"]["pt"]["spectra"][0]
+    assert sp["continuum_end_kev"] >= 4.5 and "charging" not in sp
+
+
+# ---- the stage under the NavCam -------------------------------------------------------------------------------------
+
+NAV_READS = [0.000007, -0.000014]          # the XL's fixed reading under the NavCam (J5)
+
+
+def _question(studies):
+    import time as _t
+    os.environ["PHNT_CONFIRM"] = "request"
+    f = api._new_folder()
+    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
+    t = threading.Thread(target=runner.Run(f).run, daemon=True)
+    t.start()
+    end = _t.time() + 10
+    while store.read_json(f / "state.json").get("state") != "awaiting_confirmation" and _t.time() < end:
+        _t.sleep(0.02)
+    q = store.read_json(f / "state.json")["question"]
+    api.confirm(f.name, "no")
+    t.join(10)
+    os.environ["PHNT_CONFIRM"] = "never"
+    return q
+
+
+def test_the_question_names_the_start_and_the_new_start_under_the_sem():
+    fake.set_state(stage={"mode": "Rest", "x_m": -0.002367, "y_m": 0.027914}, operational_mode="LiveSem")
+    q = _question({"1_mv": {"kind": "move", "move": {"x_um": 1806, "y_um": -2288, "stay": True}}, "2_img": {**IMG, "kind": "image"}})
+    assert "the start is where the stage is: (-2.367, 27.914) mm" in q
+    assert "the new start (-0.561, 25.626) mm" in q
+
+
+def test_a_request_records_the_sems_position_and_the_navcam_question_uses_it():
+    # 2026-12-07: under the NavCam the stage read (0, 0); a move planned from it went 28 mm off the slide
+    fake.set_state(stage={"mode": "Rest", "x_m": -0.002797, "y_m": 0.027955}, operational_mode="LiveNavCam",
+                   navcam_stage_reads=NAV_READS)
+    assert "phnt has no record" in _question({"1_mv": {"kind": "move", "move": {"x_um": 100, "y_um": 0}}})
+    f, t = _run({"1_img": {**IMG, "kind": "image"}})
+    t.join(60)
+    assert store.read_json(f / "results.json")["state"] == "done"
+    mem = runner.sem_stage(fake.FakeAdapter().holder()["id"])
+    assert mem and mem["x_m"] == pytest.approx(-0.002797, abs=2e-6) and mem["y_m"] == pytest.approx(0.027955, abs=2e-6)
+    assert fake.state()["operational_mode"] == "LiveNavCam"
+    q = _question({"1_mv": {"kind": "move", "move": {"x_um": 2236, "y_um": -1345, "stay": True}}})
+    assert "the stage's last position under the SEM" in q and "(-2.797, 27.955) mm" in q
+    assert "the new start (-0.561, 26.610) mm" in q
+
+
+def test_status_under_the_navcam_says_its_reading_is_not_the_samples():
+    fake.set_state(stage={"mode": "Rest", "x_m": -0.002797, "y_m": 0.027955}, operational_mode="LiveSem")
+    f, t = _run({"1_img": {**IMG, "kind": "image"}})                  # records the position under the SEM
+    t.join(60)
+    fake.set_state(operational_mode="LiveNavCam", navcam_stage_reads=NAV_READS)
+    s = api.instrument("status")
+    nav = s["summary"]["stage_under_navcam"]
+    assert nav["sem_stage_mm"] == pytest.approx([-2.797, 27.955], abs=0.002)
+    assert any("an SEM study starts at the stage's last position under the SEM" in w for w in s["warnings"])
+    from phenom_translator import panel
+    row = dict((k, v) for k, v, _ in panel.rows(s))["Stage"]
+    assert row.startswith("under the SEM last at x -2.797 mm, y 27.955 mm")
+    fake.set_state(operational_mode="LiveSem")
+    s = api.instrument("status")
+    assert "stage_under_navcam" not in s["summary"]

@@ -93,6 +93,38 @@ def lock_holder() -> dict | None:
     return d
 
 
+STAGE_MEMORY = "sem_stage.json"
+
+
+def sem_stage(holder_id: str) -> dict | None:
+    """The stage's last position under the SEM on this holder, as phnt last read it: {x_m, y_m, time, request, how},
+    or None. Under the NavCam the stage reads one fixed position, not the sample's (J5, 2026-12-01); an SEM study
+    starts from this one (unless the stage was moved since, e.g. by a click in the Phenom UI). 2026-12-07: a move
+    planned from the NavCam's (0, 0) reading went 28 mm off the slide, onto the holder's edge."""
+    d = (store.read(STAGE_MEMORY) or {}).get(str(holder_id))
+    return d if d and d.get("x_m") is not None else None
+
+
+def stage_under_navcam(s: dict) -> dict | None:
+    """For a status read under the NavCam: what its stage reading is and where an SEM study would start
+    ({reads, sem_stage_mm, recorded, warning}); None under the SEM or elsewhere."""
+    if s.get("operational_mode") not in NAVCAM_MODES:
+        return None
+    mem = sem_stage(str((s.get("holder") or {}).get("id") or "unknown"))
+    out = {"reads": "the NavCam's fixed position, not the sample's"}
+    if mem:
+        out["sem_stage_mm"] = [round(mem["x_m"] * 1e3, 4), round(mem["y_m"] * 1e3, 4)]
+        out["recorded"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(mem.get("time") or 0))
+        out["warning"] = (f"under the NavCam the stage reads a fixed position, not the sample's: an SEM study starts "
+                          f"at the stage's last position under the SEM, ({out['sem_stage_mm'][0]:.3f}, "
+                          f"{out['sem_stage_mm'][1]:.3f}) mm (phnt's record of {out['recorded']}; unless moved since "
+                          "in the Phenom UI)")
+    else:
+        out["warning"] = ("under the NavCam the stage reads a fixed position, not the sample's: an SEM study starts "
+                          "where the stage was last under the SEM, which phnt has no record of")
+    return out
+
+
 def request_active() -> bool:
     """A request is under way: it holds the lock, or its runner (alive) has written a state that is not final. The
     panel and `instrument` status then leave the EDS detector alone: PyPhenom opens the Spectrometer device for each

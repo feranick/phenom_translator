@@ -167,6 +167,7 @@ def _uncorrect(e, corr):
 CHARGING_MIN_COUNTS = 20000     # fewer: the continuum's end is not judged (too few counts near the beam energy)
 CHARGING_END_FRACTION = 0.6     # the continuum ending below this share of the kV: the beam lands slower
 CHARGING_RATE_SPREAD = 0.15     # the count rate between repeats varying more than this (and well beyond counting)
+CHARGING_RATE_DRIFT = 0.10      # or its last repeat this far from its first (a steady fall), well beyond counting
 
 
 def continuum_end_kev(spec: dict, kv: float, bin_kev: float = 0.2) -> float | None:
@@ -204,9 +205,13 @@ def charging_signs(spec: dict, kv: float, stability: dict | None = None) -> dict
     if len(cps) > 1:
         mean = float(np.mean(cps))
         spread = float(st.get("spread_cps") or np.std(cps))
-        if mean > 0 and spread > CHARGING_RATE_SPREAD * mean and spread > 5.0 * float(st.get("poisson_cps") or 0.0):
-            signs.append(f"the count rate changed between repeats ({min(cps):.0f}-{max(cps):.0f} cps; counting "
-                         f"allows ±{float(st.get('poisson_cps') or 0):.0f})")
+        noise = 5.0 * float(st.get("poisson_cps") or 0.0)
+        drift = abs(cps[-1] - cps[0])
+        # spread, or a steady fall (E3 at the XL, 2026-12-07: 71 000 -> 57 000 cps, -19 %, spread only 8 %)
+        if mean > 0 and ((spread > CHARGING_RATE_SPREAD * mean and spread > noise)
+                         or (drift > CHARGING_RATE_DRIFT * cps[0] and drift > noise)):
+            signs.append(f"the count rate changed between repeats ({' -> '.join(f'{c:.0f}' for c in cps)} cps; "
+                         f"counting allows ±{float(st.get('poisson_cps') or 0):.0f})")
     if not signs:
         return None
     out["signs"] = signs

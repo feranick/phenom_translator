@@ -219,6 +219,9 @@ class _EdsMixin:
         if sp.get("stability"):
             out["stability"] = sp["stability"]
         ch = eds.charging_signs(sp, float(kv), sp.get("stability"))     # the beam's kV as set, not the spectrum's
+        end = eds.continuum_end_kev(sp, float(kv))
+        if end is not None:
+            out["continuum_end_kev"] = end      # every spectrum: what a sound sample gives, for the threshold (E3)
         if ch:
             out["charging"] = {k: v for k, v in ch.items() if k != "warning"}
             out.setdefault("warnings", []).append(ch["warning"])

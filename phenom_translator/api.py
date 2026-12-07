@@ -116,7 +116,12 @@ def instrument(action: str = "status") -> dict:
         a = adapter.get()
         if action == "status":
             skip = adapter.QUIET_WHILE_RUNNING if runner.request_active() else None
-            return {"ok": True, "name": profile.instrument_name(), **a.status(skip)}
+            s = a.status(skip)
+            nav = runner.stage_under_navcam(s)
+            if nav:
+                s.setdefault("summary", {})["stage_under_navcam"] = {k: v for k, v in nav.items() if k != "warning"}
+                s.setdefault("warnings", []).append(nav["warning"])
+            return {"ok": True, "name": profile.instrument_name(), **s}
         d = a.discover()
     except adapter.AdapterError as e:
         return {"ok": False, "error": str(e)}

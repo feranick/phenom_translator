@@ -424,7 +424,7 @@ def protect(paths) -> list:
 SID_ADMINS, SID_SYSTEM, SID_USERS, SID_CREATOR = "*S-1-5-32-544", "*S-1-5-18", "*S-1-5-32-545", "*S-1-3-0"
 # What changes while the Phenom runs, kept in live\\ (2026.12.03.13), each also as sim_<name> with a simulator
 LIVE_NAMES = ("instrument.lock", "panel", "sem_focus.json", "calibration.json", "eds_calibration.json",
-              "fake_state.json", "survey.json", "session.json", "navcam_map.json")
+              "fake_state.json", "survey.json", "session.json", "navcam_map.json", "sem_stage.json")
 
 
 def migrate_live() -> list:

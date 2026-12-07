@@ -556,6 +556,22 @@ holder) or a conductive stub at 5 and 15 kV: none. (c) A field that stays white 
 study's warnings say "saturated even after the automatic contrast". Pass: (a) to (c); (b)'s continuum end on a sound
 sample within 15 % of the kV (the threshold is 60 %).
 
+**E3 results, 2026-12-07 (.7, Nicola at the XL, the ungrounded films):** (a) **pass**: run_20261207_174239_465dfc and
+run_20261207_174841_acbcce, both sent under the NavCam with the panel open: spectra counted, no "Access denied"; the
+panel's EDS row "not read" during the runs, STOP red during and grey after. (b) **partly**: on the film (the second run,
+(7.450, 18.610) mm) spots 2 and 3 flagged (continuum end 2.8 and 2.6 keV at 5 kV; 60 186 -> 36 666 cps), spot 1 not
+(71 020 -> 57 253 cps, a steady fall the spread test missed): fixed in .8. On the holder's edge (the first run, misplaced:
+(4.641, 46.582) mm) three steady spectra at ~113 000 cps and no warning: right. (c) **pass**: the 250 µm image "64 %
+saturated even after the automatic contrast"; the 40 µm image (a smooth grey film) no warning.
+
+**E4 The start in the question** (2026.12.07.8). (a) Under the SEM, a request with a `stay` move: the question names
+"the start is where the stage is: (x, y) mm; the new start (x, y) mm", matching `instrument` status. (b) Then under the
+NavCam (`select` NavCam): `instrument` status warns that the reading is the NavCam's and gives `stage_under_navcam.
+sem_stage_mm` (the position the last request left); the panel's Stage row shows it; a request with a move names that
+start ("phnt's record of HH:MM") and the right new start. (c) (b)'s request run: it lands where the question said.
+(d) E3 (b) again on the film: spot 1's kind of fall flagged; `continuum_end_kev` on a sound sample at 5 and 15 kV
+(recorded, for the threshold). Pass: (a)-(c); (d) recorded.
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

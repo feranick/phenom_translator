@@ -8,7 +8,7 @@ import numpy as np
 
 from . import store
 import sys
-from .runner_lock import NAVCAM_MODES, SEM_MODES, Stop, topo_mix, trend_peak
+from .runner_lock import NAVCAM_MODES, SEM_MODES, STAGE_MEMORY, Stop, topo_mix, trend_peak
 
 
 def _runner_mod():
@@ -37,6 +37,7 @@ class _FocusMixin:
             st = self.a.stage()
             self.home = [st["x_m"], st["y_m"]]
             self.results["home_m"] = list(self.home)
+            self.remember_stage(st["x_m"], st["y_m"], "the start, under the SEM")
 
     SEM_ONLINE_S = 360.0      # W1 at the XL (2026-12-07): "SEM offline" ~30 s after a wake, the chamber pumping down
     SEM_RETRY_S = 10.0
@@ -124,6 +125,17 @@ class _FocusMixin:
             return str((self.a.holder() or {}).get("id") or "unknown")
         except Exception:  # noqa: BLE001
             return "unknown"
+
+    def remember_stage(self, x_m: float, y_m: float, how: str):
+        """The stage's position under the SEM on this holder (live\\sem_stage.json), for the question and the status
+        while the sample is under the NavCam (runner_lock.sem_stage)."""
+        try:
+            mem = store.read(STAGE_MEMORY)
+            mem[self._holder_id()] = {"x_m": float(x_m), "y_m": float(y_m), "how": how, "request": self.id,
+                                      "time": time.time()}
+            store.write_json(store.path(STAGE_MEMORY), mem)
+        except Exception as e:  # noqa: BLE001 - a record only
+            self.log(f"sem_stage memory: {e}")
 
     def remember_wd(self, wd_m: float, how: str):
         """The WD at which the sample on this holder was in focus under the SEM (PHNT_HOME/sem_focus.json)."""

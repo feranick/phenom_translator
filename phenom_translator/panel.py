@@ -81,7 +81,13 @@ def rows(s: dict) -> list:
     out.append(("WD / field", f"WD {_f(sm.get('wd_mm'), '{:.3f}')} mm, field {_f(sm.get('hfw_um'), '{:.4g}')} µm",
                 NONE))
     st = sm.get("stage_mm") or [None, None]
-    out.append(("Stage", f"x {_f(st[0], '{:.3f}')} mm, y {_f(st[1], '{:.3f}')} mm", NONE))
+    nav = runner.stage_under_navcam(s)
+    if nav:      # the NavCam's fixed reading is not the sample's (2026-12-07): the SEM's last position instead
+        sp_ = nav.get("sem_stage_mm")
+        out.append(("Stage", (f"under the SEM last at x {sp_[0]:.3f} mm, y {sp_[1]:.3f} mm ({nav['recorded'][11:]})"
+                              if sp_ else "NavCam reading only (no SEM position recorded)"), NONE))
+    else:
+        out.append(("Stage", f"x {_f(st[0], '{:.3f}')} mm, y {_f(st[1], '{:.3f}')} mm", NONE))
     t = (s.get("spectrometer") or {}).get("temperature_k")
     eds = sm.get("eds")
     out.append(("EDS", f"{eds or '–'}" + (f", detector {t:.1f} K" if t is not None else ""),

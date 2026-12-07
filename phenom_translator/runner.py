@@ -66,6 +66,8 @@ from .runner_lock import (
     plan_hfw,
     release_lock,
     request_active,
+    sem_stage,
+    stage_under_navcam,
     sharpness,
     study_offsets,
     study_order,
@@ -358,6 +360,44 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         extra = ", ".join(f"{a} {b}" for a, b in setup.items())
         return f"{n}: {what}" + (f" ({extra})" if extra else "")
 
+    def _start_said(self, names, here) -> str | None:
+        """The start and the new start in stage mm, for the question (2026-12-07: a move planned from the NavCam's
+        fixed (0, 0) reading went 28 mm off the slide; the question gave only the distance, so nobody could see it).
+        Under the SEM the stage as read; under the NavCam its last position under the SEM (sem_stage), said as such."""
+        if self.survey_id or self.a is None:
+            return None
+        try:
+            if here == "Sem":
+                st = self.a.stage()
+                start, src = (st["x_m"], st["y_m"]), "where the stage is"
+            else:
+                mem = sem_stage(self._holder_id())
+                if not mem:
+                    return ("the start is where the stage was last under the SEM: phnt has no record of it (under the "
+                            "NavCam the stage reads a fixed position); check it in the Phenom UI")
+                start = (mem["x_m"], mem["y_m"])
+                src = ("the stage's last position under the SEM (phnt's record of "
+                       f"{time.strftime('%H:%M', time.localtime(mem.get('time') or 0))}; unless moved since in the "
+                       "Phenom UI)")
+        except Exception:  # noqa: BLE001 - the question goes without it
+            return None
+        pos = list(start)
+        moved = False
+        for n in names:
+            mv = self.studies[n].get("move") or {}
+            if self.studies[n].get("kind") != "move" or mv.get("image"):
+                continue
+            if mv.get("to_home"):
+                tgt = list(start)
+            else:
+                tgt = [pos[0] + float(mv.get("x_um", 0.0)) * 1e-6, pos[1] + float(mv.get("y_um", 0.0)) * 1e-6]
+            if mv.get("stay"):
+                pos, moved = tgt, True
+        out = f"the start is {src}: ({start[0] * 1e3:.3f}, {start[1] * 1e3:.3f}) mm"
+        if moved:
+            out += f"; the new start ({pos[0] * 1e3:.3f}, {pos[1] * 1e3:.3f}) mm"
+        return out
+
     def question(self, names) -> str:
         parts = [self._describe(n, self.studies[n]) for n in names]
         far = max((math.hypot(*p) for n in names for p in self._offsets(self.studies[n])), default=0.0)
@@ -379,6 +419,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             dist = f"{far:.0f} µm" if far < 1000 else f"{far / 1000:.2f} mm"      # K3: 45 µm read "0.04 mm"
             tail.append(("the" if tail else "The") + f" stage moves up to {dist} from where it is now (backlash-corrected) and "
                         + ("ends at the new start" if stays else "comes back at the end"))
+            where = self._start_said(names, here)
+            if where:
+                tail.append(where)
         else:
             tail.append("the stage does not move" if tail else "The stage does not move")
         if need:
@@ -776,6 +819,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 done["stage_m"] = [st["x_m"], st["y_m"]]
                 if sh is not None:
                     done["image_shift_um"] = sh
+                self.remember_stage(st["x_m"], st["y_m"], "the request's end")
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
         back = self.leave_device or f.get("device")      # a select study's device, else the one found
@@ -1069,6 +1113,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.home = list(self.found.get("stage_m") or [0.0, 0.0]) if self.found.get("device") != "NavCam" \
                 else None
             self._cb_detector = self.found.get("detector")
+            if self.found.get("device") == "Sem" and self.found.get("stage_m"):
+                self.remember_stage(*self.found["stage_m"][:2], "as found under the SEM")
             if self.found.get("device") == "Sem" and self.found.get("wd_m"):
                 try:
                     self.remember_wd(self.found["wd_m"], "as found under the SEM")
