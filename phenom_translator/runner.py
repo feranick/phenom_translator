@@ -263,7 +263,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                  "curve": f"a focus curve over ±{f.get('range_mm', 0.3)} mm of WD", "none": None}.get(f.get("mode", "auto"))
         if k == "wake":
             what = ("wake the Phenom from Standby (Activate): a few minutes, the chamber pumping down, before it can "
-                    "image")
+                    "image (the NavCam at once; the SEM once it is online: phnt waits for it)")
         elif k == "select":
             d = (s.get("select") or {}).get("device")
             what = f"the sample under the {'SEM' if d == 'Sem' else 'NavCam'}, left there at the end (no image)"
@@ -361,10 +361,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         "(as the UI's switcher does)")
         if far > 0:
             dist = f"{far:.0f} µm" if far < 1000 else f"{far / 1000:.2f} mm"      # K3: 45 µm read "0.04 mm"
-            tail.append(f"The stage moves up to {dist} from where it is now (backlash-corrected) and "
+            tail.append(("the" if tail else "The") + f" stage moves up to {dist} from where it is now (backlash-corrected) and "
                         + ("ends at the new start" if stays else "comes back at the end"))
         else:
-            tail.append("The stage does not move")
+            tail.append("the stage does not move" if tail else "The stage does not move")
         if need:
             names_ = " and ".join("the SEM" if d == "Sem" else "the NavCam" for d in need)
             left = [(self.studies[n].get("select") or {}).get("device") for n in names

@@ -8,7 +8,7 @@ import numpy as np
 
 from . import store
 import sys
-from .runner_lock import NAVCAM_MODES, SEM_MODES, topo_mix, trend_peak
+from .runner_lock import NAVCAM_MODES, SEM_MODES, Stop, topo_mix, trend_peak
 
 
 def _runner_mod():
@@ -38,6 +38,46 @@ class _FocusMixin:
             self.home = [st["x_m"], st["y_m"]]
             self.results["home_m"] = list(self.home)
 
+    SEM_ONLINE_S = 360.0      # W1 at the XL (2026-12-07): "SEM offline" ~30 s after a wake, the chamber pumping down
+    SEM_RETRY_S = 10.0
+
+    def select_when_online(self, device: str) -> str:
+        """select_device; for the SEM, while the Phenom rejects it as offline (after a wake: the NavCam at once, the
+        SEM once the chamber has pumped down), tried again every SEM_RETRY_S up to SEM_ONLINE_S, saying so; STOP
+        works meanwhile. What the SEM and the vacuum read while waiting is kept (results.sem_online)."""
+        t0, seen = time.time(), []
+        while True:
+            try:
+                got = self.a.select_device(device)
+                if seen:
+                    self.results["sem_online"] = {"waited_s": round(time.time() - t0, 1), "seen": seen[-12:]}
+                return got
+            except Exception as e:  # noqa: BLE001
+                if device != "Sem" or "SEM offline" not in str(e):
+                    raise
+                if time.time() - t0 > self.SEM_ONLINE_S:
+                    self.results["sem_online"] = {"waited_s": round(time.time() - t0, 1), "seen": seen[-12:]}
+                    raise RuntimeError(f"the SEM stayed offline for {self.SEM_ONLINE_S:.0f} s: {e}") from e
+            try:
+                q = self.a.quick()
+                cr = q.get("charge_reduction") or {}
+                seen.append({"t_s": round(time.time() - t0, 1), "sem_mode": self.a.sem_mode(),
+                             "pressure_pa": cr.get("pressure_pa"), "stable": cr.get("stable")})
+            except Exception:  # noqa: BLE001
+                pass
+            if len(seen) <= 1:
+                self.log("the SEM is offline (pumping down after the wake): trying again every "
+                         f"{self.SEM_RETRY_S:g} s")
+            self.state(message=f"waiting for the SEM to come online ({time.time() - t0:.0f} s; the chamber pumping "
+                               "down after the wake)")
+            end = time.time() + self.SEM_RETRY_S
+            while time.time() < end:
+                r = self._stop_requested()
+                if r:
+                    raise Stop(r)
+                self.check()
+                time.sleep(0.5)
+
     def switch(self, device: str) -> str:
         """The sample under `device`, the way the Phenom UI does it. With exclusive access held, the UI cannot start
         the live SEM scan after the switch ("SetSEMViewingMode: Access denied, system in use by phnt", J5
@@ -50,7 +90,7 @@ class _FocusMixin:
             self._exclusive = False
             self.log(f"exclusive access let go for the switch to the {device}")
         try:
-            got = self.a.select_device(device)
+            got = self.select_when_online(device)
             self.check()
             if device == "Sem":
                 # J5 (.23, 2026-12-01): still no signal: a switch through PyPhenom leaves the SEM Blank (no scan);

@@ -515,6 +515,12 @@ Result 2026-12-07 with .1 (run_20261207_100642_cd0148): (c) from the chat, **wok
 chamber stable at 0.1 Pa a few minutes later. Then the operational mode stayed `Unavailable` (no view; the UI said ready
 and showed nothing until its switcher put the sample under the NavCam), so phnt refused after 120 s: **fail**, fixed
 in 2026.12.07.2 (phnt puts the sample under the NavCam itself, named in the question). To repeat with .2: (c) and (d).
+With .2: (c) from the chat (run_20261207_103420_ffcf1a): woken in 2.1 s, the sample put under the NavCam, its image,
+done 80 s after the Yes: **pass**. (a) under the NavCam the status says any SEM study moves the sample itself: **pass**.
+(b)+(c) a wake then `select` Sem (run_20261207_103652_4f82e3), the Yes from the panel (`by: panel`): **pass** for the
+panel and the wake (2.0 s); the select **failed**: "SelectImagingDevice: Command rejected, SEM offline" ~30 s after the
+wake (the SEM GoingBlank, the vacuum not stable; the first wake's status a few minutes later: Blank, 0.1 Pa stable).
+Fixed in 2026.12.07.3 (phnt waits for the SEM, up to 6 min). To repeat with .3: (b) from Standby, and (d).
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

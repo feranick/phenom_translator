@@ -378,13 +378,17 @@ class FakeAdapter(Adapter):
             raise AdapterError(f"OM_CONTEXT: Activate from {s['instrument_mode']}")
         set_state(instrument_mode="Activating", activations=int(s.get("activations", 0)) + 1)
         time.sleep(float(s.get("wake_s", 0.05)))
-        set_state(instrument_mode="Operational", operational_mode=s.get("wake_to", "LiveNavCam"))
+        # W1 at the XL (2026-12-07): the NavCam at once, the SEM "offline" until the chamber has pumped down
+        set_state(instrument_mode="Operational", operational_mode=s.get("wake_to", "LiveNavCam"),
+                  sem_online_at=time.time() + float(s.get("sem_online_after_s", 0.0)))
         return self.instrument_mode()
 
     def select_device(self, device):
         self._ready("selecting the " + device)
         if device not in ("Sem", "NavCam"):
             raise AdapterError(f"no imaging device {device}")
+        if device == "Sem" and time.time() < float(self.s.get("sem_online_at", 0.0)):
+            raise AdapterError("Error (12029): SelectImagingDevice: Command rejected, SEM offline")
         set_state(operational_mode="SelectingSem" if device == "Sem" else "SelectingNavCam")
         time.sleep(float(self.s.get("switch_s", 0.02)))
         set_state(operational_mode="LiveSem" if device == "Sem" else "LiveNavCam")

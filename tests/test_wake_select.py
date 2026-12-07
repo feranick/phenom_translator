@@ -194,3 +194,26 @@ def test_justins_message_for_a_bill_under_100_usd():
         v = api.validate({"img": {**IMG, "sample": {"name": name}}})
         assert msg not in v["img"]["warnings"], (name, v)
     assert any(msg in c for c in fmt.study_format(profile.load())["conventions"])
+
+
+def test_after_a_wake_the_sem_offline_is_waited_for(monkeypatch):
+    # W1 at the XL (2026-12-07, .2): "SelectImagingDevice: Command rejected, SEM offline" ~30 s after the wake
+    monkeypatch.setattr(runner.Run, "SEM_RETRY_S", 0.2)
+    fake.set_state(instrument_mode="Standby", operational_mode="Unavailable", wake_to="Unavailable",
+                   sem_online_after_s=1.0)
+    f, t = _run({"1_wake": {"kind": "wake"}, "2_sel": {"kind": "select", "select": {"device": "Sem"}}})
+    assert "the SEM once it is online: phnt waits for it" in _question(f)
+    api.confirm(f.name, "yes")
+    t.join(60)
+    st = api.study_status(f.name)
+    assert st["results"]["2_sel"]["ok"], st["results"]
+    assert st["placed"]["device"] == "NavCam" and st["sem_online"]["waited_s"] >= 0.5
+    assert st["sem_online"]["seen"] and fake.state()["operational_mode"] == "LiveSem"
+
+
+def test_the_sem_offline_too_long_fails_that_study(monkeypatch):
+    monkeypatch.setattr(runner.Run, "SEM_RETRY_S", 0.1)
+    monkeypatch.setattr(runner.Run, "SEM_ONLINE_S", 0.5)
+    fake.set_state(operational_mode="LiveNavCam", sem_online_at=time.time() + 600)
+    res = _done({"sel": {"kind": "select", "select": {"device": "Sem"}}})
+    assert not res["studies"]["sel"]["ok"] and "stayed offline" in res["studies"]["sel"]["error"]
