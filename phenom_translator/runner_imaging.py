@@ -365,7 +365,7 @@ class _ImagingMixin:
                 ov_sum, layers = overlay.write_montage(
                     self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_values"], idx,
                     f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files,
-                    cell_um=fw * grid["aw"] / gx)
+                    cell_um=fw * grid["aw"] / gx, quant=eds_out.get("_quant"))
                 if ov_sum:
                     out["overlay"] = ov_sum
                 overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_counts"], idx,
@@ -433,6 +433,9 @@ class _ImagingMixin:
         for el, got in fitted.items():
             for (n, i, j), v in got.items():
                 values[el][n * gx * gy + j * gx + i] = v
+        # for the 3D page's units (2026.12.07.6): the kV, the live time a point, each element's family
+        quant = {"kv": kv, "live_s": e["live_s"],
+                 "families": {el: eds.main_family(el, kv, r_sum["families"]) for el in names}}
         np.save(self.folder / f"{name}_maps.npy", np.stack([values[el].reshape(len(order), gy, gx) for el in names])
                 if names else np.zeros((0, len(order), gy, gx)))
         store.write_json(self.folder / f"{name}_maps.json", {
@@ -440,7 +443,7 @@ class _ImagingMixin:
             "grid": [gx, gy], "spots_x": grid["xs"], "spots_y": grid["ys"],
             "area": [round(grid["aw"], 4), round(grid["ah"], 4)],
             "maps": {el: [round(float(v), 1) for v in values[el]] for el in names},
-            "counts": [int(v) for v in counts]})
+            "counts": [int(v) for v in counts], **quant})
         o = self._spectrum_out(f"{name}_sum", total, kv, e,
                                f"{name}: sum of {nx} x {ny} tiles x {gx} x {gy} points, {kv:g} kV")
         o.pop("_result")
@@ -453,7 +456,7 @@ class _ImagingMixin:
                                    for el in names},
                "files": {"maps_npy": f"{name}_maps.npy", "maps_json": f"{name}_maps.json",
                          "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"]},
-               "_values": values, "_counts": counts}
+               "_values": values, "_counts": counts, "_quant": quant}
         from . import overlay
         out["counts_per_point"], cwarn = overlay.low_counts(counts, values)
         out["_warnings"] = [cwarn] if cwarn else []
@@ -547,9 +550,13 @@ class _ImagingMixin:
         render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
         note = None
         if layers:
-            note = ("Colours: EDS net counts per point (" + ", ".join(layers["names"]) + "), a grid on each tile, no "
-                    "quantification." + (" " + extra["one_direction"][0].upper() + extra["one_direction"][1:] + "."
-                                         if extra.get("one_direction") else ""))
+            note = (("Colours: EDS per point (" + ", ".join(layers["names"]) + "), a grid on each tile: net counts, % "
+                     "of each colour range, counts per second, or an approximate weight % (no matrix correction)."
+                     if layers.get("points") else
+                     "Colours: EDS net counts per point (" + ", ".join(layers["names"]) + "), a grid on each tile, no "
+                     "quantification.")
+                    + (" " + extra["one_direction"][0].upper() + extra["one_direction"][1:] + "."
+                       if extra.get("one_direction") else ""))
         html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source, note=note, layers=layers)
         (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
         files.update(relief_png=f"{name}_relief.png", height_png=f"{name}_height.png", html=f"{name}_3d.html")

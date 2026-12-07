@@ -203,12 +203,29 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "", layers:
         cols = [list(c) for c in layers["colors"][:4]] + [[0, 0, 0]] * (4 - len(names))
         cfg["layers"] = {"names": names, "colors": cols, "nx": nx, "ny": ny, "rect": layers["rect"],
                          "nearest": layers.get("cells", "blocks") == "blocks", "opacity": layers.get("opacity", 0.6)}
+        pts = layers.get("points")
+        if pts and pts.get("elements"):
+            # the units (2026.12.07.6): each point's net counts for every element mapped and the physics to turn them
+            # into counts per second and an approximate weight %; a montage's texels name their point (65535: none)
+            cfg["layers"]["points"] = pts
+            cfg["layers"]["ranges_num"] = {n: layers.get("ranges_num", {}).get(n) for n in names}
+            ix = layers.get("index")
+            if ix is not None:
+                ix = np.asarray(ix)
+                cfg["layers"]["index"] = base64.b64encode(
+                    np.where(ix >= 0, np.clip(ix, 0, 65534), 65535).astype("<u2").tobytes()).decode("ascii")
         rows = "".join(
             f'<label class="el"><span><input type="checkbox" data-l="{k}" checked> '
             f'<i style="background:rgb({c[0]},{c[1]},{c[2]})"></i>{esc0(n)}</span>'
             f'<output>{esc0(layers.get("ranges", {}).get(n, ""))}</output></label>'
             for k, (n, c) in enumerate(zip(names, cols)))
-        panel = ('<div class="els"><label>Elements (net counts per point)</label>' + rows
+        units = ('<div class="row" id="units"><button data-u="counts" aria-pressed="true">Counts</button>'
+                 '<button data-u="pct" aria-pressed="false" title="Where each point lies in its element\'s colour '
+                 'range">% of range</button><button data-u="cps" aria-pressed="false">Counts/s</button>'
+                 '<button data-u="wt" aria-pressed="false" title="An estimate from the counts by each line\'s '
+                 'sensitivity, normalised over the elements mapped; no matrix correction: light elements in a heavy '
+                 'matrix read low">≈ wt %</button></div>') if cfg["layers"].get("points") else ""
+        panel = ('<div class="els"><label id="elh">Elements (net counts per point)</label>' + units + rows
                  + '<label>Opacity <output id="opo"></output></label>'
                  '<input type="range" id="op" min="0" max="100" value="'
                  + str(int(round(100 * cfg["layers"]["opacity"]))) + '">'
@@ -243,7 +260,7 @@ input[type=range]{width:100%;accent-color:#c8794a;height:32px;margin:0}
 .row{display:flex;flex-wrap:wrap;gap:6px}
 button{flex:1 1 auto;min-height:38px;font:600 14px system-ui,sans-serif;border:1px solid #2a2b2f;background:#16171a;
 color:#e9e6e1;border-radius:6px;cursor:pointer}button[aria-pressed=true]{background:#c8794a;border-color:#c8794a}
-.els{display:flex;flex-direction:column;gap:6px}.el span{display:flex;align-items:center;gap:8px;color:#e9e6e1}
+.els{display:flex;flex-direction:column;gap:6px}#units{flex-wrap:nowrap}#units button{flex:1 1 0;font-size:13px;padding:0 3px}.el span{display:flex;align-items:center;gap:8px;color:#e9e6e1}
 .el i{display:inline-block;width:14px;height:14px;border-radius:3px}.el input{width:18px;height:18px;margin:0}
 @media(max-width:720px){main{grid-template-columns:1fr}#st{height:60vh}}
 </style></head><body>
@@ -274,11 +291,17 @@ function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShade
 const pr=gl.createProgram();
 gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec3 n;attribute vec2 u;attribute float h;uniform mat4 m;varying vec3 vn;varying vec2 vu;varying float vh;
 void main(){vn=n;vu=u;vh=h;gl_Position=m*vec4(p,1.0);}`));
-gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 vn;varying vec2 vu;varying float vh;uniform sampler2D t;uniform vec3 L;uniform int mode;
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform int pick;varying vec3 vn;varying vec2 vu;varying float vh;uniform sampler2D t;uniform vec3 L;uniform int mode;
 uniform sampler2D e;uniform int has;uniform vec4 rect;uniform vec4 on;uniform float op;uniform int mixc;uniform vec3 c0;uniform vec3 c1;uniform vec3 c2;uniform vec3 c3;
 vec3 ramp(float x){vec3 a=vec3(.07,.05,.2),b=vec3(.35,.1,.45),c=vec3(.8,.25,.3),d=vec3(.98,.6,.2),e=vec3(.99,.95,.6);
 x=clamp(x,0.,1.)*4.;if(x<1.)return mix(a,b,x);if(x<2.)return mix(b,c,x-1.);if(x<3.)return mix(c,d,x-2.);return mix(d,e,x-3.);}
-void main(){float g=texture2D(t,vu).r;vec3 base=mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g));
+void main(){if(pick==1){vec2 s=vu*255.;gl_FragColor=vec4(floor(s.x)/255.,fract(s.x),floor(s.y)/255.,fract(s.y));return;}
+float g=texture2D(t,vu).r;vec3 base=mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g));
 if(has==1){vec2 q=(vu-rect.xy)/(rect.zw-rect.xy);if(q.x>=0.&&q.x<=1.&&q.y>=0.&&q.y<=1.){vec4 w=texture2D(e,q)*on;
 if(mixc==1){float tot=w.r+w.g+w.b+w.a;if(tot>.001){vec3 mx=(w.r*c0+w.g*c1+w.b*c2+w.a*c3)/tot;base=mix(base,mx,min(op,tot));}}
 else{float a=w.r;vec3 cc=c0;if(w.g>a){a=w.g;cc=c1;}if(w.b>a){a=w.b;cc=c2;}if(w.a>a){a=w.a;cc=c3;}if(a>=__DMIN__)base=mix(base,cc,op);}}}
@@ -293,7 +316,7 @@ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Ar
 for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,v);
 const im=new Image();im.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)};im.src=TEX;
 const U={m:gl.getUniformLocation(pr,'m'),L:gl.getUniformLocation(pr,'L'),mode:gl.getUniformLocation(pr,'mode')};
-const G=n=>gl.getUniformLocation(pr,n);gl.uniform1i(G('t'),0);gl.uniform1i(G('e'),1);gl.uniform1i(G('has'),0);
+const G=n=>gl.getUniformLocation(pr,n);gl.uniform1i(G('t'),0);gl.uniform1i(G('e'),1);gl.uniform1i(G('has'),0);gl.uniform1i(G('pick'),0);
 const LY=C.layers;
 function layers(){if(!LY)return;const on=[0,0,0,0];document.querySelectorAll('[data-l]').forEach(b=>{on[+b.dataset.l]=b.checked?1:0});
 gl.uniform4f(G('on'),on[0],on[1],on[2],on[3]);const o=+$('op').value/100;$('opo').textContent=Math.round(o*100)+' %';gl.uniform1f(G('op'),o);
@@ -308,6 +331,52 @@ gl.activeTexture(gl.TEXTURE0);gl.uniform1i(G('has'),1);gl.uniform4f(G('rect'),..
 ['c0','c1','c2','c3'].forEach((n,k)=>gl.uniform3f(G(n),LY.colors[k][0]/255,LY.colors[k][1]/255,LY.colors[k][2]/255));
 document.querySelectorAll('[data-l]').forEach(b=>b.onchange=layers);$('op').oninput=layers;
 ['lmix','lsm'].forEach(i=>$(i).onclick=()=>{const b=$(i);b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')==='true'?'false':'true');layers()});layers()}
+// the units (2026.12.07.6): counts, % of each colour range, counts per second, an approximate weight % (and atomic %
+// in the readout); the cell under the pointer read from an off-screen pass that draws each pixel's texture position
+const PT=LY&&LY.points?LY.points:null,OUT=[...document.querySelectorAll('.el output')],R0=OUT.map(o=>o.textContent);
+let unit='counts',pickAt=null,WT=null,AT=null,NP=0;
+const IX=PT&&LY.index?new Uint16Array(Uint8Array.from(atob(LY.index),c=>c.charCodeAt(0)).buffer):null;
+const LR0=LY?Uint8Array.from(atob(LB),c=>c.charCodeAt(0)):null;
+function qtl(a,p){const s=Float64Array.from(a).sort();if(!s.length)return 0;const x=(s.length-1)*p,i=Math.floor(x);return s[i]+(s[Math.min(i+1,s.length-1)]-s[i])*(x-i)}
+function fmt(x){return x===0?'0':Math.abs(x)>=100?x.toFixed(0):Math.abs(x)>=10?x.toFixed(1):x.toFixed(2)}
+if(PT){const E=PT.elements,els=Object.keys(E);NP=E[els[0]].v.length;WT={};AT={};
+els.forEach(e=>{WT[e]=new Float64Array(NP);AT[e]=new Float64Array(NP)});
+for(let p=0;p<NP;p++){let tk=0;const k={};for(const e of els){if(E[e].sens>0){k[e]=Math.max(E[e].v[p],0)/E[e].sens;tk+=k[e]}}
+if(tk>0){let tn=0;const n={};for(const e in k){WT[e][p]=100*k[e]/tk;n[e]=WT[e][p]/E[e].A;tn+=n[e]}for(const e in n)AT[e][p]=100*n[e]/tn}}}
+function upload(b){gl.activeTexture(gl.TEXTURE1);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,LY.nx,LY.ny,0,gl.RGBA,gl.UNSIGNED_BYTE,b);gl.activeTexture(gl.TEXTURE0)}
+function setUnit(u){unit=u;document.querySelectorAll('[data-u]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.u===u?'true':'false'));
+const live=PT.live_s||1;$('elh').textContent={counts:'Elements (net counts per point)',pct:'Elements (% of each colour range)',cps:'Elements (net counts per second)',wt:'Elements (≈ weight %, no matrix correction)'}[u];
+if(u==='wt'){const pk=new Uint8Array(LY.nx*LY.ny*4);
+LY.names.forEach((e,k)=>{const a=WT[e]||new Float64Array(NP),lo=qtl(a,.02),hi=qtl(a,.98),d=hi>lo?hi-lo:1;OUT[k].textContent=fmt(lo)+'-'+fmt(hi)+' %';
+for(let x=0;x<LY.nx*LY.ny;x++){const p=IX?IX[x]:x;if(p>=NP)continue;pk[x*4+k]=Math.round(255*Math.min(1,Math.max(0,(a[p]-lo)/d)))}});upload(pk)}
+else{upload(LR0);LY.names.forEach((e,k)=>{const r=LY.ranges_num&&LY.ranges_num[e];
+OUT[k].textContent=u==='pct'?'0-100 %':u==='cps'&&r?fmt(r[0]/live)+'-'+fmt(r[1]/live)+' /s':R0[k]})}
+if(last>=0)readout(last)}
+let last=-1;
+function readout(p){last=p;if(!PT||p<0||p>=NP){tag.textContent='';return}
+const E=PT.elements,live=PT.live_s||1;let s;
+if(unit==='wt'){const els=Object.keys(E).filter(e=>WT[e][p]>=.5).sort((a,b)=>WT[b][p]-WT[a][p]);
+s=els.map(e=>e+' '+WT[e][p].toFixed(1)).join(' · ')+' wt %  (atomic: '+els.map(e=>e+' '+AT[e][p].toFixed(1)).join(' · ')+')'}
+else s=LY.names.map(e=>{const v=E[e]?E[e].v[p]:0,r=LY.ranges_num&&LY.ranges_num[e];
+return e+' '+(unit==='counts'?fmt(v):unit==='cps'?fmt(v/live)+' /s':r?Math.round(Math.min(100,Math.max(0,100*(v-r[0])/((r[1]-r[0])||1))))+' %':'')}).join(' · ');
+tag.textContent=(IX?'point '+(p+1):'point ('+(p%LY.nx+1)+', '+(Math.floor(p/LY.nx)+1)+')')+': '+s}
+let fb=null,fbt=null,fbr=null,fw=0,fh=0;
+function pickPass(w,h){if(!fb||fw!==w||fh!==h){fb=fb||gl.createFramebuffer();fbt=fbt||gl.createTexture();fbr=fbr||gl.createRenderbuffer();
+gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,fbt);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+gl.activeTexture(gl.TEXTURE0);gl.bindRenderbuffer(gl.RENDERBUFFER,fbr);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,fbt,0);
+gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,fbr);fw=w;fh=h}
+gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.viewport(0,0,w,h);gl.clearColor(1,1,1,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+gl.uniform1i(G('pick'),1);gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);
+const px=new Uint8Array(4),d=w/cv.clientWidth;gl.readPixels(Math.min(w-1,Math.round(pickAt[0]*d)),Math.max(0,Math.round(h-1-pickAt[1]*d)),1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+gl.uniform1i(G('pick'),0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);pickAt=null;
+const u=(px[0]+px[1]/255)/255,v=(px[2]+px[3]/255)/255;if(u>1||v>1){readout(-1);return}
+const r=LY.rect,qx=(u-r[0])/(r[2]-r[0]),qy=(v-r[1])/(r[3]-r[1]);if(qx<0||qx>1||qy<0||qy>1){readout(-1);return}
+const x=Math.min(LY.nx-1,Math.floor(qx*LY.nx)),y=Math.min(LY.ny-1,Math.floor(qy*LY.ny)),t=y*LY.nx+x;readout(IX?(IX[t]<65535?IX[t]:-1):t)}
+if(PT){document.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>setUnit(b.dataset.u));
+cv.addEventListener('pointermove',e=>{if(!drag){const b=cv.getBoundingClientRect();pickAt=[e.clientX-b.left,e.clientY-b.top]}});
+cv.addEventListener('pointerleave',()=>readout(-1))}
 gl.enable(gl.DEPTH_TEST);
 let dark=C.dark_high,mode=0;
 function blur(a,r){if(r<1)return Float32Array.from(a);let x=Float32Array.from(a),y=new Float32Array(NV);
@@ -334,7 +403,9 @@ function light(){const az=+$('az').value*Math.PI/180,el=+$('el').value*Math.PI/1
 gl.uniform3f(U.L,Math.sin(az)*Math.cos(el),Math.sin(el),-Math.cos(az)*Math.cos(el))}
 function draw(){const d=Math.min(devicePixelRatio,2),w=Math.round(cv.clientWidth*d),h=Math.round(cv.clientHeight*d);
 if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}gl.viewport(0,0,w,h);gl.clearColor(.043,.047,.055,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-if(spin)yaw+=.004;gl.uniformMatrix4fv(U.m,false,new Float32Array(mat()));gl.uniform1i(U.mode,mode);gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);requestAnimationFrame(draw)}
+if(spin)yaw+=.004;gl.uniformMatrix4fv(U.m,false,new Float32Array(mat()));gl.uniform1i(U.mode,mode);
+if(pickAt&&PT){pickPass(w,h);gl.viewport(0,0,w,h);gl.clearColor(.043,.047,.055,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)}
+gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);requestAnimationFrame(draw)}
 let drag=null;const pts=new Map();
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);drag={x:e.clientX,y:e.clientY,pan:e.button===2||e.shiftKey}});

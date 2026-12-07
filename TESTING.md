@@ -538,6 +538,13 @@ O coloured; the flakes' peak at 2.3 keV named S with Tl as the alternative; S co
 4,678 counts a point, both on the flake; coloured only when asked (Mo, S, Si). The Phenom UI on the same flake: Mo
 25.83, S 17.02 wt % (1 : 1.97 atomic). Fixed in 2026.12.07.5: overlapping families, the overlay's choice, the field,
 the question. To repeat with .5: (b) without eds.elements: Mo and S found and coloured by themselves.
+
+**E2 Approximate weight % on the 3D page** (2026.12.07.6). (a) `phnt overlay` on run_20261207_134154_d392c8/flake
+(today's flake, before .6): the page has the selector; ≈ wt % on the flake's cells: Mo ~60, S ~40 (the Phenom UI's spot:
+Mo 25.83, S 17.02 wt % with Si, C and O beside: Mo / S 1.52; MoS2 1.50). (b) Baking soda (NaHCO3: Na 27.4, C 14.3,
+O 57.1 wt %; normalised without H: Na 27.7, C 14.5, O 57.8), an eds_grid on a large crystal: ≈ wt % on the crystal
+against those, and the Phenom UI's own numbers on the same crystal. Light elements: no absorption correction, so C and O
+may read off; how far says whether one is needed. Pass: (a) within 5 wt % for Mo and S; (b) recorded either way.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

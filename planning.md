@@ -693,7 +693,9 @@ licensed.
 
 1. **Raw spectra work on the XL without the license** (this XL): `eds_point` with phnt's own analysis (line table,
    background, peak fits, identification, net intensities, ratios between points). Quantification stays out:
-   standardless ZAF done badly is worse than none.
+   standardless ZAF done badly is worse than none. Since 2026.12.07.6 (Nicola's request) the 3D page also offers an
+   approximate weight % (sensitivities from first principles, no matrix correction), labelled so; the results'
+   numbers stay net counts.
 2. **Raw spectra are refused**: no EDS kinds; the Phenom's own EDS software stays the way to do EDS, and phnt can
    still drive the stage and imaging to the points an operator then analyses.
 3. **Thermo adds Spectroscopy (and EdsMap)**: Thermo's identify, quantify and maps; ask for a quote for this XL's

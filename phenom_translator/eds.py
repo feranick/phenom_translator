@@ -608,6 +608,83 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                      else None), "_bg": bg, "_model": f["model"]}
 
 
+# ---- approximate composition (2026.12.07.6; no matrix correction) -------------------------------------------------
+
+# standard atomic weights (IUPAC, abridged), for every element of the line table
+ATOMIC_WEIGHT = {
+    "B": 10.81, "C": 12.011, "N": 14.007, "O": 15.999, "F": 18.998, "Na": 22.990, "Mg": 24.305, "Al": 26.982,
+    "Si": 28.085, "P": 30.974, "S": 32.06, "Cl": 35.45, "Ar": 39.948, "K": 39.098, "Ca": 40.078, "Sc": 44.956,
+    "Ti": 47.867, "V": 50.942, "Cr": 51.996, "Mn": 54.938, "Fe": 55.845, "Co": 58.933, "Ni": 58.693, "Cu": 63.546,
+    "Zn": 65.38, "Ga": 69.723, "Ge": 72.630, "As": 74.922, "Se": 78.971, "Br": 79.904, "Rb": 85.468, "Sr": 87.62,
+    "Y": 88.906, "Zr": 91.224, "Nb": 92.906, "Mo": 95.95, "Ru": 101.07, "Rh": 102.91, "Pd": 106.42, "Ag": 107.87,
+    "Cd": 112.41, "In": 114.82, "Sn": 118.71, "Sb": 121.76, "Te": 127.60, "I": 126.90, "Cs": 132.91, "Ba": 137.33,
+    "La": 138.91, "Ce": 140.12, "Nd": 144.24, "Sm": 150.36, "Gd": 157.25, "Hf": 178.49, "Ta": 180.95, "W": 183.84,
+    "Re": 186.21, "Os": 190.23, "Ir": 192.22, "Pt": 195.08, "Au": 196.97, "Hg": 200.59, "Tl": 204.38, "Pb": 207.2,
+    "Bi": 208.98, "Th": 232.04, "U": 238.03}
+SHELL_ELECTRONS = {"K": 2, "L": 4, "M": 6}       # the subshell the main lines come from: K, L3, M5
+
+
+def fluorescence_yield(z: int, fam: str) -> float:
+    """The family's fluorescence yield, roughly (the usual Z^4 / (Z^4 + a) form)."""
+    return z ** 4 / (z ** 4 + {"K": 1.12e6, "L": 1.0e8, "M": 1.2e9}[fam])
+
+
+def detector_eff(e_kev):
+    """The SDD's efficiency through its window, roughly (low energies absorbed)."""
+    return 1.0 - np.exp(-(np.asarray(e_kev, dtype=float) / 0.45) ** 2.2)
+
+
+def sensitivity(el: str, fam: str, kv: float) -> float:
+    """The counts a family gives per unit weight fraction, relative: atoms per gram (1/A) x the subshell's electrons x
+    its fluorescence yield x the ionisation (Bethe: ln U / (U Ec^2)) x the detector's efficiency over its lines. No
+    absorption or fluorescence in the sample (no ZAF). Checked at the XL (2026-12-07, MoS2 on Si, 15 kV): Mo L / S K
+    per unit weight 0.357 by this, 0.336 measured. 0 when the family is not excited."""
+    d = lines_for(el).get(fam)
+    if not d or el not in ATOMIC_WEIGHT:
+        return 0.0
+    u = kv * 1000.0 / d["edge_ev"]
+    if u <= 1.0:
+        return 0.0
+    tot = sum(w for _, _, w in d["lines"]) or 1.0
+    eff = sum(w / tot * float(detector_eff(le / 1000.0)) for _, le, w in d["lines"])
+    q = math.log(u) / (u * (d["edge_ev"] / 1000.0) ** 2)
+    return SHELL_ELECTRONS[fam] / 2.0 * fluorescence_yield(Z[el], fam) * q * eff / ATOMIC_WEIGHT[el]
+
+
+def approx_composition(net: dict, families: dict, kv: float) -> tuple[dict, dict]:
+    """({element: weight %}, {element: atomic %}) from net counts by family sensitivity, normalised to 100 over the
+    elements given (hydrogen and anything not fitted are left out). Approximate: no matrix correction, so light
+    elements in a heavy matrix (or under a thick absorber) read low."""
+    k = {}
+    for el, v in net.items():
+        s = sensitivity(el, families.get(el, "K"), kv)
+        if s > 0:
+            k[el] = max(float(v), 0.0) / s
+    tot = sum(k.values())
+    if tot <= 0:
+        return {el: 0.0 for el in net}, {el: 0.0 for el in net}
+    wt = {el: 100.0 * v / tot for el, v in k.items()}
+    n = {el: wt[el] / ATOMIC_WEIGHT[el] for el in wt}
+    nt = sum(n.values()) or 1.0
+    return wt, {el: 100.0 * v / nt for el, v in n.items()}
+
+
+def main_family(el: str, kv: float, families=None) -> str:
+    """The family an element's map counts: the one its fit found strongest (families: [{element, family, net}]), else
+    the highest one excited."""
+    best = None
+    for fa in families or []:
+        if fa.get("element") == el and (best is None or fa.get("net", 0) > best.get("net", 0)):
+            best = fa
+    if best:
+        return best["family"]
+    for fam in ("K", "L", "M"):
+        d = lines_for(el).get(fam)
+        if d and kv * 1000.0 / d["edge_ev"] >= 1.5:
+            return fam
+    return "K"
+
+
 OVERLAP_GAIN = 0.15     # the fit's chi2 per channel better by this share for an overlapping element to be kept
 PRUNE_LOSS = 0.05       # an element from the residual that the fit hardly misses (chi2 up by less) goes
 UNSUPPORTED_LOSS = 0.10  # ... or a common one stands for it, its other excited family seen at nothing

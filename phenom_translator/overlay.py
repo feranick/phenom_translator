@@ -164,7 +164,25 @@ def compose(base, maps: dict, xs, ys, aw, ah, elements=None, mode: str = "blend"
     return np.clip(out, 0, 255).astype(np.uint8), info
 
 
-def layers(maps: dict, info: dict, xs, ys, aw, ah, image_hw) -> dict:
+def point_values(maps: dict, quant: dict | None) -> dict | None:
+    """What the 3D page needs for its units (2026.12.07.6: counts, % of each colour range, counts per second, an
+    approximate weight and atomic %): each point's net counts for every element mapped (flat, the grid row by row or
+    the montage's point order), and per element its family, sensitivity and atomic weight; the live time a point."""
+    if not quant or not maps:
+        return None
+    from . import eds
+    kv = float(quant.get("kv") or 15.0)
+    fams = quant.get("families") or {}
+    out = {"kv": kv, "live_s": float(quant.get("live_s") or 0.0) or None, "elements": {}}
+    for el, m in maps.items():
+        fam = fams.get(el) or eds.main_family(el, kv)
+        out["elements"][el] = {"family": fam, "sens": eds.sensitivity(el, fam, kv),
+                               "A": eds.ATOMIC_WEIGHT.get(el),
+                               "v": [round(float(v), 1) for v in np.asarray(m, float).reshape(-1)]}
+    return out
+
+
+def layers(maps: dict, info: dict, xs, ys, aw, ah, image_hw, quant: dict | None = None) -> dict:
     """What the 3D page needs to colour the same elements (relief.page's layers): each map scaled to the range the
     picture used (0-1), the colours, and where the grid lies on the image (u0, v0, u1, v1 in its width and height)."""
     h, w = image_hw
@@ -178,7 +196,9 @@ def layers(maps: dict, info: dict, xs, ys, aw, ah, image_hw) -> dict:
             "maps01": m01, "rect": [round(v, 6) for v in rect], "opacity": info["opacity"],
             "cells": "blocks" if info["cells"] == "blocks" else "smooth",
             "ranges": {el: f"{info['ranges_counts'][el][0]:g}-{info['ranges_counts'][el][1]:g}"
-                       for el in info["elements"]}}
+                       for el in info["elements"]},
+            "ranges_num": {el: list(info["ranges_counts"][el]) for el in info["elements"]},
+            "points": point_values(maps, quant)}
 
 
 def legend(img, info: dict, title: str = "", cell_um=None, note: str | None = None) -> np.ndarray:
@@ -302,7 +322,7 @@ def assign(names, given=None, keep=None) -> list:
 
 def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_um=None, files=None, topo=None,
           elements=None, colors=None, opacity: float = OPACITY, smooth: bool = False, log=None,
-          keep=None) -> dict | None:
+          keep=None, quant: dict | None = None) -> dict | None:
     """The overlay pictures, their JSON and the 3D page in folder, named <prefix>_...; files gets their names.
     colors: {element: colour} for any of the elements; keep: {element: colour} the run gave them (assign). Returns the summary (elements, colours, ranges, cells), or None
     when no map has counts."""
@@ -352,8 +372,9 @@ def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_
         ext = [hfw_um or float(g.shape[1]), (hfw_um or float(g.shape[1])) * g.shape[0] / g.shape[1]]
         src = "topography" if topo and topo.get("z") is not None else "brightness"
         z = topo["z"] if src == "topography" else relief.from_brightness(g)
-        lay = layers(maps, info, xs, ys, aw, ah, g.shape)
-        note = ("Colours: EDS net counts per point (" + ", ".join(info["elements"]) + "), no quantification."
+        lay = layers(maps, info, xs, ys, aw, ah, g.shape, quant=quant)
+        note = ("Colours: EDS per point (" + ", ".join(info["elements"]) + "): net counts, % of each colour range, "
+                "counts per second, or an approximate weight % (no matrix correction)."
                 + (" " + topo["one_direction"][0].upper() + topo["one_direction"][1:] + "."
                    if src == "topography" and topo.get("one_direction") else ""))
         html = relief.page(g, z, ext, title, src, note=note, layers=lay)
@@ -418,6 +439,39 @@ def _topography(folder, study: str, r: dict):
     return out
 
 
+def _quant_for(folder, study: str, r: dict, mj: dict) -> dict | None:
+    """The kV, live time a point and each element's family for the page's units: saved with the maps since
+    2026.12.07.6; for maps before, from the run's results (kV, the sum's families, e.g. "Mo L") and its request (the
+    live time asked)."""
+    from . import store
+    if mj.get("kv"):
+        return {k: mj.get(k) for k in ("kv", "live_s", "families")}
+    e = r.get("eds") if r.get("kind") == "montage" else r
+    kv = (e or {}).get("kv") or r.get("kv") or (r.get("setup") or {}).get("kv")
+    msa = ((e or {}).get("files") or r.get("files") or {}).get("sum_msa")
+    if not kv and msa:
+        # a montage's results do not keep the kV; its sum spectrum does (#BEAMKV)
+        try:
+            for line in (folder / msa).read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.upper().startswith("#BEAMKV"):
+                    kv = float(line.split(":", 1)[1].strip())
+                    break
+        except (OSError, ValueError, IndexError):
+            pass
+    if not kv:
+        return None
+    fams, best = {}, {}
+    for key, v in (((e or {}).get("sum") or {}).get("net_cps") or {}).items():
+        el, _, fam = str(key).partition(" ")
+        if fam in ("K", "L", "M") and float(v or 0) > best.get(el, -1.0):      # the strongest (Cu K over Cu L)
+            fams[el], best[el] = fam, float(v or 0)
+    live = (e or {}).get("live_s")
+    if not live:
+        req = store.read_json(folder / "request.json")
+        live = (((req.get("studies") or {}).get(study) or {}).get("eds") or {}).get("live_s", 2.0)
+    return {"kv": float(kv), "live_s": float(live), "families": fams}
+
+
 def again(folder, study: str, elements=None, colors=None, opacity=None, cells=None, relief_from=None) -> dict:
     """An eds_grid's overlays and 3D page drawn again from its saved files (results.json, <study>_maps.npy/.json,
     its image, its topography), with other elements, colours, opacity, cells or heights; nothing from the instrument.
@@ -470,7 +524,8 @@ def again(folder, study: str, elements=None, colors=None, opacity=None, cells=No
     out_files: dict = {}
     ov = write(folder, prefix, f"{prefix} ({folder.name})", arr, maps, xs, ys, float(aw), float(ah),
                (r.get("setup") or {}).get("hfw_um"), out_files, topo, elements=elements, colors=colors,
-               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth")
+               opacity=OPACITY if opacity is None else float(opacity), smooth=cells == "smooth",
+               quant=_quant_for(folder, study, r, mj))
     if ov is None:
         raise ValueError(f"{study}: every map is empty")
     return {"ok": True, "request": folder.name, "study": study, "as": prefix, "folder": str(folder),
@@ -545,7 +600,7 @@ def compose_index(base, values: dict, idx, elements=None, mode: str = "blend", o
     return np.clip(out, 0, 255).astype(np.uint8), info
 
 
-def montage_layers(values: dict, info: dict, idx, max_px: int = 512) -> dict:
+def montage_layers(values: dict, info: dict, idx, max_px: int = 512, quant: dict | None = None) -> dict:
     """The 3D page's layers for a montage: each element's 0-1 map drawn over the whole mosaic (at most max_px on
     its long side, nearest: the cells stay blocks), 0 where no point."""
     H, W = idx.shape
@@ -559,11 +614,14 @@ def montage_layers(values: dict, info: dict, idx, max_px: int = 512) -> dict:
     return {"names": list(info["elements"]), "colors": [info["colors"][el] for el in info["elements"]],
             "maps01": m01, "rect": [0.0, 0.0, 1.0, 1.0], "opacity": info["opacity"], "cells": "blocks",
             "ranges": {el: f"{info['ranges_counts'][el][0]:g}-{info['ranges_counts'][el][1]:g}"
-                       for el in info["elements"]}}
+                       for el in info["elements"]},
+            "ranges_num": {el: list(info["ranges_counts"][el]) for el in info["elements"]},
+            "points": point_values(values, quant), "index": ix}
 
 
 def write_montage(folder, prefix: str, title: str, mosaic, values: dict, idx, grid_text: str, extent_um,
-                  files=None, elements=None, colors=None, keep=None, opacity: float = OPACITY, cell_um=None):
+                  files=None, elements=None, colors=None, keep=None, opacity: float = OPACITY, cell_um=None,
+                  quant: dict | None = None):
     """A montage's overlays (the pictures and their JSON, as write's) over its mosaic; returns (summary, layers for
     its 3D page) or (None, None) when no map has counts."""
     from pathlib import Path
@@ -601,7 +659,7 @@ def write_montage(folder, prefix: str, title: str, mosaic, values: dict, idx, gr
                                                          "palette": "Okabe-Ito"})
     files["overlay_json"] = f"{prefix}_overlay.json"
     return ({k: info[k] for k in ("elements", "colors", "ranges_counts", "cells")},
-            montage_layers(values, info, idx))
+            montage_layers(values, info, idx, quant=quant))
 
 
 COUNTS_COLOR = (204, 121, 167)
@@ -734,7 +792,7 @@ def _again_montage(folder, study, r, elements, colors, opacity, cells, relief_fr
     ov, lay = write_montage(folder, prefix, f"{prefix} ({folder.name})", mosaic, maps, idx,
                             f"{tx} x {ty} tiles of {gx} x {gy} points", ext, out_files, elements=elements,
                             colors=colors, opacity=OPACITY if opacity is None else float(opacity),
-                            cell_um=fw * float(aw) / gx if gx else None)
+                            cell_um=fw * float(aw) / gx if gx else None, quant=_quant_for(folder, study, r, mj))
     if ov is None:
         raise ValueError(f"{study}: every map is empty")
     hp = folder / f"{study}_heights.npy"
@@ -744,8 +802,8 @@ def _again_montage(folder, study, r, elements, colors, opacity, cells, relief_fr
     if relief_from == "topography" and not hp.exists():
         relief_from, note_h = "brightness", "its topography heights were not kept (before 2026.12.05.5): from the brightness"
     z = np.load(hp) if (hp.exists() and relief_from == had) else relief.from_brightness(mosaic, n=relief.SHADE_GRID)
-    note = ("Colours: EDS net counts per point (" + ", ".join(ov["elements"]) + "), a grid on each tile, no "
-            "quantification.")
+    note = ("Colours: EDS per point (" + ", ".join(ov["elements"]) + "), a grid on each tile: net counts, % of each "
+            "colour range, counts per second, or an approximate weight % (no matrix correction).")
     html = relief.page(mosaic, z, ext, f"{prefix} ({folder.name})", relief_from, note=note, layers=lay)
     (folder / f"{prefix}_3d.html").write_text(html, encoding="utf-8")
     out_files["html"] = f"{prefix}_3d.html"

@@ -347,17 +347,20 @@ class _EdsMixin:
         render.png(self.folder / f"{name}_maps.png",
                    eds.map_panel({**{el: maps[el] for el in names}, "counts": counts_map},
                                  title=f"{name}: net counts per point, {nx} x {ny}, {e['live_s']:g} s live"))
+        # for the 3D page's units (2026.12.07.6): the kV, the live time a point, each element's family
+        quant = {"kv": kv, "live_s": e["live_s"],
+                 "families": {el: eds.main_family(el, kv, r_sum["families"]) for el in names}}
         store.write_json(self.folder / f"{name}_maps.json", {
             "study": name, "elements": names, "grid": [nx, ny], "spots_x": xs, "spots_y": ys,
             "maps": {el: [[round(float(v), 1) for v in row] for row in maps[el]] for el in names},
-            "counts": [[int(v) for v in row] for row in counts_map]})
+            "counts": [[int(v) for v in row] for row in counts_map], **quant})
         ov = None
         if res.get("array") is not None:
             pts = [[x, y] for y in ys for x in xs]
             render.png(self.folder / f"{name}_grid.png", self._mark(res["array"], pts, acq["size_px"], tag_fmt=""))
             files["grid"] = f"{name}_grid.png"
             try:
-                ov = self._overlays(name, res["array"], maps, xs, ys, aw, ah, set_, files, topo)
+                ov = self._overlays(name, res["array"], maps, xs, ys, aw, ah, set_, files, topo, quant)
             except Exception as ex:  # noqa: BLE001 - the maps stand without their picture
                 self.log(f"overlay: {type(ex).__name__}: {ex}")
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
@@ -478,13 +481,13 @@ class _EdsMixin:
         except Exception as ex:  # noqa: BLE001 - the estimate is not worth a failed grid
             self.log(f"point times: {type(ex).__name__}: {ex}")
 
-    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files, topo=None) -> dict | None:
+    def _overlays(self, name, arr, maps, xs, ys, aw, ah, set_, files, topo=None, quant=None) -> dict | None:
         """The element maps in colour over the grid's own image and the 3D page (phase 7, steps 1-3; overlay.write):
         <name>_overlay.png (the strongest elements blended), <name>_overlay_dominant.png, one <name>_overlay_<El>.png
         each, <name>_overlay.json, <name>_3d.html; cells as blocks, Okabe-Ito colours (Nicola's choices)."""
         from . import overlay
         return overlay.write(self.folder, name, f"{name} ({self.folder.name})", arr, maps, xs, ys, aw, ah,
-                             set_.get("hfw_um"), files, topo, log=self.log)
+                             set_.get("hfw_um"), files, topo, log=self.log, quant=quant)
 
     def run_eds_energy(self, name: str, s: dict) -> dict:
         """The energy axis from a sample of known elements: a spectrum over the field (or at eds.spots[0]), the

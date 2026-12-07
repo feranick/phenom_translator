@@ -652,7 +652,7 @@ def test_an_eds_grid_writes_a_3d_page_with_its_elements_as_layers():
     assert [list(c) for c in lay["colors"][:len(lay["names"])]] == [g["overlay"]["colors"][n] for n in lay["names"]]
     lb = re.search(r'LB="([^"]*)"', html).group(1)
     assert len(base64.b64decode(lb)) == 12 * 12 * 4
-    assert html.count('data-l="') == len(lay["names"]) and 'id="op"' in html and "no quantification" in html
+    assert html.count('data-l="') == len(lay["names"]) and 'id="op"' in html and "no matrix correction" in html
     assert "http://" not in html and "https://" not in html            # one file, nothing from the network
     # O2 (2026-12-04): opens with each cell in its strongest element's colour, as in the legend; mixing and
     # smoothing are buttons; the mixed opacity is the 2D picture's min(opacity, sum), not opacity squared
@@ -870,3 +870,29 @@ def test_a_flake_strong_where_it_is_is_chosen_for_colour():
     s[5:10, 6:10] = 4100.0
     got = overlay.choose({"Si": si, "O": o, "Mo": mo, "S": s, "C": np.full((16, 16), 80.0)})
     assert {"Mo", "S"} <= set(got) and "C" not in got, got
+
+
+# ---- approximate composition (2026.12.07.6) --------------------------------------------------------------------------
+
+def test_the_sensitivity_matches_the_xls_mos2():
+    # 2026-12-07 at the XL, 15 kV: the field's sum, Mo L 197.59 and S K 392.75 counts/s over MoS2 flakes on Si
+    assert eds.sensitivity("Mo", "L", 15.0) / eds.sensitivity("S", "K", 15.0) == pytest.approx(0.336, rel=0.1)
+    wt, at = eds.approx_composition({"Mo": 197.59, "S": 392.75}, {"Mo": "L", "S": "K"}, 15.0)
+    assert wt["Mo"] == pytest.approx(59.9, abs=3) and at["S"] == pytest.approx(66.7, abs=3)
+
+
+@pytest.mark.parametrize("comp", [{"Na": 27.7, "C": 14.5, "O": 57.8}, {"Fe": 70.0, "Cr": 18.0, "Ni": 12.0},
+                                  {"Si": 46.7, "O": 53.3}])
+def test_approx_composition_inverts_its_own_sensitivities(comp):
+    fams = {el: eds.main_family(el, 15.0) for el in comp}
+    net = {el: c * eds.sensitivity(el, fams[el], 15.0) * 1e7 for el, c in comp.items()}
+    wt, at = eds.approx_composition(net, fams, 15.0)
+    for el, c in comp.items():
+        assert wt[el] == pytest.approx(c, abs=0.01)
+    assert sum(at.values()) == pytest.approx(100.0)
+
+
+def test_nothing_counted_gives_zeros_and_an_unexcited_family_is_left_out():
+    wt, _ = eds.approx_composition({"Fe": 0.0, "O": 0.0}, {"Fe": "K", "O": "K"}, 15.0)
+    assert wt == {"Fe": 0.0, "O": 0.0}
+    assert eds.sensitivity("W", "K", 15.0) == 0.0             # W K (69.5 keV) is not excited at 15 kV
