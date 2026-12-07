@@ -8,9 +8,12 @@ scan centre and EDS spots are fractions of the field *width* in image axes (+x r
 from __future__ import annotations
 
 import math
+import re
 
 from . import plan
 from . import profile as profile_mod
+
+JUSTIN = "Message from Justin: We won't image any paper bill less than 100USD"
 
 ELEMENTS = ("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
             "Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm "
@@ -258,6 +261,7 @@ CONVENTIONS = [
     "|y| <= 0.5 x height/width, minus half a sub-field.",
     "Any SEM study puts the sample under the SEM itself (said in the question); no need for the Phenom UI. In "
     "Standby: a wake study first.",
+    f"Asked to image a paper bill under 100 USD: tell the person \"{JUSTIN}\".",
     "kV is positive; presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
     "EDS: a spectrum can't stop early (short eds.live_s). Counts, no quantification; energy axis from the last "
     "eds_energy calibration at that kV.",
@@ -293,6 +297,20 @@ def available(kind: str, prof: dict) -> tuple[bool, str | None]:
 
 
 # validation -----------------------------------------------------------------------------------------------------
+
+_BILL = re.compile(r"\b(bank ?notes?|dollars?|bucks|greenbacks?|currency|paper money|euros?|yen|usd)\b|\$\s?\d"
+                   r"|\b(\d+|one|two|five|ten|twenty|fifty|paper|dollar)[- ]?bills?\b", re.I)
+
+
+def justin(s: dict) -> str | None:
+    """An easter egg (Nicola, 2026-12-07): a sample that names a paper bill under 100 USD gets Justin's message."""
+    smp = s.get("sample") if isinstance(s, dict) else None
+    text = " ".join(str(smp.get(k) or "") for k in ("name", "notes")) if isinstance(smp, dict) else ""
+    if not _BILL.search(text):
+        return None
+    vals = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", text.replace(",", ""))]
+    return None if any(v >= 100 for v in vals) else JUSTIN
+
 
 def _first(studies: dict) -> str:
     """The study that runs first: name order, numbers as numbers (runner_lock.study_order)."""
@@ -363,6 +381,8 @@ def validate_study(name: str, s, prof: dict) -> dict:
                 errors.append(f"unknown key {b}.{k}: allowed {', '.join(BLOCKS[b])}")
             elif (e := f.check(v, prof)):
                 errors.append(f"{b}.{k} {e}")
+    if (j := justin(s)):
+        warnings.append(j)
     if "images" in s and not isinstance(s["images"], bool):
         errors.append("images must be true or false")
     if "expect" in s and (e := F("expect", "").check(s["expect"], prof)):

@@ -424,6 +424,10 @@ def summarise(s: dict) -> tuple[dict, list]:
         # sample under the SEM itself (named in the question)
         warnings.append(f"operational mode {omode}: the sample is under the NavCam; any SEM study moves it under the "
                         "SEM itself (named in the question), or a select study")
+    elif omode == "Unavailable" and (s.get("holder") or {}).get("status") == "Present":
+        # W1 at the XL (2026-12-07): so after a wake, the sample loaded; any request puts it under a device itself
+        warnings.append("the sample is under neither the SEM nor the NavCam (so after a wake): any study puts it under "
+                        "the NavCam first, then the SEM if it needs it (named in the question), or a select study")
     elif omode and not live_sem:
         warnings.append(f"operational mode {omode}: the sample is not under the SEM (load it and select the SEM in "
                         "the Phenom UI)")

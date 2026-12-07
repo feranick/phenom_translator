@@ -511,6 +511,10 @@ the question says "a few minutes"; answer Yes once from the chat and once (anoth
 instrument Operational, the image taken, the wake's seconds in its result (Q4: Standby -> Operational, the XL's own
 TransitionTime reads 30 s; the estimate assumes 2 min). (d) A No leaves it in Standby; an image request in Standby
 without a wake is refused, naming the wake study.
+Result 2026-12-07 with .1 (run_20261207_100642_cd0148): (c) from the chat, **woken**: Operational in 1.59 s, the
+chamber stable at 0.1 Pa a few minutes later. Then the operational mode stayed `Unavailable` (no view; the UI said ready
+and showed nothing until its switcher put the sample under the NavCam), so phnt refused after 120 s: **fail**, fixed
+in 2026.12.07.2 (phnt puts the sample under the NavCam itself, named in the question). To repeat with .2: (c) and (d).
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

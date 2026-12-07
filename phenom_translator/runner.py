@@ -351,8 +351,14 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         except Exception:  # noqa: BLE001
             om = None
         here = "Sem" if om in SEM_MODES else "NavCam" if om in NAVCAM_MODES else None
+        unplaced = om == "Unavailable" and self.a is not None and self._unplaced()
+        if unplaced:
+            here = "NavCam"                   # where settle puts it first
         need = sorted({d for n in names for d in [self._device(self.studies[n])] if d and d != here})
         tail = []
+        if unplaced:
+            tail.append("The Phenom shows neither the SEM nor the NavCam: phnt first puts the sample under the NavCam "
+                        "(as the UI's switcher does)")
         if far > 0:
             dist = f"{far:.0f} µm" if far < 1000 else f"{far / 1000:.2f} mm"      # K3: 45 µm read "0.04 mm"
             tail.append(f"The stage moves up to {dist} from where it is now (backlash-corrected) and "
@@ -889,11 +895,23 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     SETTLED = ("LiveSem", "LiveNavCam", "AcquireSemImage", "AcquireNavCamImage")
     SETTLE_S = 120.0
 
+    def _unplaced(self) -> bool:
+        """Awake (or about to be woken) with a holder in, but the sample under neither the SEM nor the NavCam: the
+        Phenom after Activate (W1 at the XL, 2026-12-07: Operational in 1.6 s, then Unavailable until the UI's
+        switcher put it under the NavCam). phnt does what the switcher does."""
+        try:
+            q = self.a.quick()
+            if q.get("operational_mode") != "Unavailable" or q.get("instrument_mode") not in ("Operational", "Standby"):
+                return False
+            return (self.a.holder() or {}).get("status") == "Present"
+        except Exception:  # noqa: BLE001
+            return False
+
     def settle(self):
         """Before the settings are read (H0c at the XL, 2026-12-04: a request sent while the Phenom went from the
         NavCam to the SEM failed on GetHFWRange, "not in NavCam or SEM mode"): wait, up to SETTLE_S, until the
         Phenom is under the SEM or the NavCam (or its field reads), saying so; STOP works meanwhile."""
-        t0, said = time.time(), None
+        t0, said, placed = time.time(), None, False
         while True:
             try:
                 om = self.a.operational_mode()
@@ -901,6 +919,17 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 om = f"unreadable ({e})"
             if om in self.SETTLED:
                 return
+            if om == "Unavailable" and not placed and self._unplaced():
+                # named in the question: the sample under the NavCam (no beam), as the UI's switcher does; a study
+                # that needs the SEM takes it there the usual way
+                placed = True
+                self.log("the sample under neither the SEM nor the NavCam: selecting the NavCam")
+                self.state(message="putting the sample under the NavCam (the Phenom showed neither)")
+                try:
+                    self.results["placed"] = {"device": "NavCam", "mode": self.a.select_device("NavCam")}
+                except Exception as e:  # noqa: BLE001
+                    self.results["placed"] = {"device": "NavCam", "error": f"{type(e).__name__}: {e}"}
+                continue
             try:
                 self.a.hfw()
                 return                                 # a mode not listed, but the settings read

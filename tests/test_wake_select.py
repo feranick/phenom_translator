@@ -150,3 +150,47 @@ def test_facility_select_comes_with_image_wake_only_when_listed():
 
 def test_run_studies_accepts_both():
     assert api.runnable("w", {"kind": "wake"}) == [] and api.runnable("s", {"kind": "select"}) == []
+
+
+def test_after_the_wake_neither_device_phnt_selects_the_navcam_then_the_sem(monkeypatch):
+    # W1 at the XL (2026-12-07): Operational in 1.6 s, then Unavailable until the UI's switcher chose the NavCam
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    fake.set_state(instrument_mode="Standby", operational_mode="Unavailable", wake_to="Unavailable")
+    f, t = _run({"1_wake": {"kind": "wake"}, "2_img": dict(IMG)})
+    q = _question(f)
+    assert "phnt first puts the sample under the NavCam" in q and "moved under the SEM and back at the end" in q, q
+    api.confirm(f.name, "yes")
+    t.join(60)
+    res = store.read_json(f / "results.json")
+    assert res["placed"]["device"] == "NavCam" and res["placed"]["mode"] == "LiveNavCam", res.get("placed")
+    assert res["studies"]["1_wake"]["ok"] and res["studies"]["2_img"]["ok"], res["studies"]
+    assert fake.state()["operational_mode"] == "LiveNavCam"           # back where phnt put it first
+
+
+def test_awake_and_unplaced_a_request_places_it_without_a_wake():
+    fake.set_state(operational_mode="Unavailable")
+    res = _done({"img": dict(IMG)})
+    assert res["placed"]["device"] == "NavCam" and res["studies"]["img"]["ok"], res
+    _, w = adapter.summarise({"instrument_mode": "Operational", "operational_mode": "Unavailable", "door": "Closed",
+                              "holder": {"status": "Present"}})
+    assert any("neither the SEM nor the NavCam" in x for x in w) and not any("Phenom UI" in x for x in w)
+
+
+def test_no_holder_nothing_is_selected():
+    fake.set_state(operational_mode="Unavailable",
+                   holder={"id": "", "type": 0, "type_name": "None", "status": "Absent"})
+    r = runner.Run.__new__(runner.Run)
+    r.a = adapter.get()
+    assert r._unplaced() is False
+
+
+def test_justins_message_for_a_bill_under_100_usd():
+    msg = "Message from Justin: We won't image any paper bill less than 100USD"
+    for name in ("1 dollar bill", "a $5 bill", "20 USD banknote", "one-dollar bill corner", "a ten bill",
+                 "5 euro note"):
+        v = api.validate({"img": {**IMG, "sample": {"name": name}}})
+        assert v["img"]["ok"] and msg in v["img"]["warnings"], (name, v)
+    for name in ("100 dollar bill", "$100 banknote", "C-Ni grid", "Bill's copper tape", "billet"):
+        v = api.validate({"img": {**IMG, "sample": {"name": name}}})
+        assert msg not in v["img"]["warnings"], (name, v)
+    assert any(msg in c for c in fmt.study_format(profile.load())["conventions"])

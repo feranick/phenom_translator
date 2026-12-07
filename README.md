@@ -215,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.07.2 | 7 | After a wake (or whenever the Phenom shows neither view), phnt puts the sample under the NavCam itself, as the UI's switcher does (W1); a message from Justin for paper bills under 100 USD |
 | 2026.12.07.1 | 7 | `wake` (Standby -> Operational, asked first) and `select` (the sample under the SEM or the NavCam) study kinds; the status stops sending the switch and the wake to the Phenom UI |
 | 2026.12.06.1 | 7 | An eds_grid's image in the live view's shape: the cells fill it (R1) |
 | 2026.12.05.17 | 7 | Caches keep only good reads: one failed read no longer puts the default profile in use or refuses every facility user (the bug found in ls6t) |
