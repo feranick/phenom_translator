@@ -402,10 +402,18 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 tail.append("the SED is switched on for " + ", ".join(seds) + " and off again at the end")
         # the automatic contrast is not said when the studies turn it off (2026-12-03: said with auto_contrast false)
         auto = [n for n in names if (self.studies[n].get("setup") or {}).get("auto_contrast") is not False]
+        # a select that leaves the sample under the other device keeps that device's WD, field and contrast
+        lefts = [(self.studies[n].get("select") or {}).get("device") for n in names
+                 if self.studies[n].get("kind") == "select"]
+        other = bool(lefts) and lefts[-1] != here
         if ((need and "Sem" in need) or seds) and auto:
-            tail.append("contrast and brightness are set automatically there and put back at the end")
-        return (f"phnt request {self.id} on the {profile.instrument_name(self.prof)}: " + "; ".join(parts) + ". " + "; ".join(tail)
-                + "; kV, spot, field width and WD are put back at the end. Go ahead?")
+            tail.append("contrast and brightness are set automatically there"
+                        + ("" if other else " and put back at the end"))
+        end = ("kV and spot are put back at the end; the field width and WD stay as set under the "
+               + ("SEM" if lefts[-1] == "Sem" else "NavCam")) if other else \
+            "kV, spot, field width and WD are put back at the end"
+        return (f"phnt request {self.id} on the {profile.instrument_name(self.prof)}: " + "; ".join(parts) + ". "
+                + "; ".join(tail) + f"; {end}. Go ahead?")
 
     def confirm(self, names, q: str | None = None):
         q = q or self.question(study_order({n: None for n in names}))
@@ -737,6 +745,12 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.changed -= {"stage", "kv", "spot", "wd_m", "device", "charge_reduction", "cb"}
             # the contrast too: set for the stub's kV (2026-12-03: put back after each request it was the other
             # stub's, and the next image black); the end leaves it as set for the last stub
+        if self.leave_device and self.leave_device != f.get("device"):
+            # W1 at the XL (2026-12-07, .3): a select left the sample under the SEM, then the WD found under the
+            # NavCam (14.1 mm) was put back over the SEM's focus: the WD, field and contrast found belong to the
+            # other device, so the ones set under this one stay
+            self.changed -= {"wd_m", "hfw_m", "cb"}
+            self.results["kept_under"] = self.leave_device
         if "stage" in self.changed and self.home:
             try:
                 st = self.a.move_to(*self.home)

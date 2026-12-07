@@ -217,3 +217,41 @@ def test_the_sem_offline_too_long_fails_that_study(monkeypatch):
     fake.set_state(operational_mode="LiveNavCam", sem_online_at=time.time() + 600)
     res = _done({"sel": {"kind": "select", "select": {"device": "Sem"}}})
     assert not res["studies"]["sel"]["ok"] and "stayed offline" in res["studies"]["sel"]["error"]
+
+
+def test_a_select_to_the_sem_keeps_the_sems_wd_not_the_navcams(monkeypatch):
+    # W1 at the XL (2026-12-07, .3): the WD found under the NavCam (14.1 mm) was put back over the SEM's focus
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    fake.set_state(operational_mode="LiveNavCam", wd_m=0.003)
+    f, t = _run({"sel": {"kind": "select", "select": {"device": "Sem"}}})
+    q = _question(f)
+    assert "field width and WD stay as set under the SEM" in q and "kV and spot are put back at the end" in q, q
+    assert "kV, spot, field width and WD are put back" not in q
+    api.confirm(f.name, "yes")
+    t.join(60)
+    res = store.read_json(f / "results.json")
+    assert res["studies"]["sel"]["ok"] and res["kept_under"] == "Sem"
+    assert "wd_m" not in res.get("restored", {}) and "hfw_m" not in res.get("restored", {}), res.get("restored")
+    assert abs(fake.state()["wd_m"] - 0.003) > 1e-4                   # the SEM's WD, not the NavCam's 3 mm
+
+
+def test_a_select_of_the_device_already_there_still_puts_settings_back(monkeypatch):
+    fake.set_state(operational_mode="LiveSem")
+    res = _done({"1_img": dict(IMG), "2_sel": {"kind": "select", "select": {"device": "Sem"}}})
+    assert res["studies"]["2_sel"]["ok"] and "kept_under" not in res
+
+
+def test_the_steps_after_the_switch_say_what_they_wait_for(monkeypatch):
+    msgs = []
+    orig = runner.Run.state
+
+    def spy(self, **kw):
+        if kw.get("message"):
+            msgs.append(kw["message"])
+        return orig(self, **kw)
+    monkeypatch.setattr(runner.Run, "state", spy)
+    fake.set_state(operational_mode="LiveNavCam")
+    res = _done({"sel": {"kind": "select", "select": {"device": "Sem"}}})
+    assert res["studies"]["sel"]["ok"]
+    for m in ("moving the sample under the SEM", "waiting for the vacuum", "setting the WD", "image signal"):
+        assert any(m in x for x in msgs), (m, msgs)

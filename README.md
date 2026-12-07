@@ -215,6 +215,7 @@ what changed in each: [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Phase | Notes |
 |---|---|---|
+| 2026.12.07.4 | 7 | A select to the SEM keeps the SEM's WD and field; a message for each step after the switch (W1 b passes) |
 | 2026.12.07.3 | 7 | After a wake the SEM is "offline" until the chamber has pumped down: phnt waits for it (W1) |
 | 2026.12.07.2 | 7 | After a wake (or whenever the Phenom shows neither view), phnt puts the sample under the NavCam itself, as the UI's switcher does (W1); a message from Justin for paper bills under 100 USD |
 | 2026.12.07.1 | 7 | `wake` (Standby -> Operational, asked first) and `select` (the sample under the SEM or the NavCam) study kinds; the status stops sending the switch and the wake to the Phenom UI |

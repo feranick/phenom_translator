@@ -521,6 +521,11 @@ done 80 s after the Yes: **pass**. (a) under the NavCam the status says any SEM 
 panel and the wake (2.0 s); the select **failed**: "SelectImagingDevice: Command rejected, SEM offline" ~30 s after the
 wake (the SEM GoingBlank, the vacuum not stable; the first wake's status a few minutes later: Blank, 0.1 Pa stable).
 Fixed in 2026.12.07.3 (phnt waits for the SEM, up to 6 min). To repeat with .3: (b) from Standby, and (d).
+With .3: (b) from Standby (run_20261207_105858_9f91c2): woken in 2.2 s, under the NavCam, the SEM offline (GoingBlank,
+0.0 Pa) at 0.3 and 10.9 s, the step to the SEM done 58 s after the first try, the select done at 233 s (the vacuum,
+focus and signal checks after the switch): **pass**. Seen: the WD found under the NavCam (14.1 mm) put back over the
+SEM's focus at the end, and the status stuck on "waiting for the SEM to come online (11 s)" meanwhile: both fixed in
+2026.12.07.4. Left: (d), and (b) once more to see the SEM's WD kept.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.

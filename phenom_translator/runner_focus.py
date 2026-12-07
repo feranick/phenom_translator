@@ -47,6 +47,7 @@ class _FocusMixin:
         works meanwhile. What the SEM and the vacuum read while waiting is kept (results.sem_online)."""
         t0, seen = time.time(), []
         while True:
+            self.state(message=f"moving the sample under the {'SEM' if device == 'Sem' else 'NavCam'}")
             try:
                 got = self.a.select_device(device)
                 if seen:
@@ -98,12 +99,15 @@ class _FocusMixin:
                 self.results.setdefault("live_scan", []).append(self.a.start_live_scan())
                 self.check()
                 # J5 (.24): the image taken at 22.7 Pa, the chamber pumping down after the switch (0.1 Pa later)
+                self.state(message="under the SEM: waiting for the vacuum to settle (up to 2 min)")
                 self.results.setdefault("vacuum_wait", []).append(self.wait_vacuum())
                 # J5 (.21): the WD was still the NavCam view's 3 mm (the sample in focus at ~10 mm): a switch through
                 # PyPhenom does not set the WD as the UI does. So: the WD last seen in focus for this holder, or a
                 # focus search; then the signal check
+                self.state(message="under the SEM: setting the WD (the one last in focus, or a focus search)")
                 self.results.setdefault("sem_focus", []).append(self.sem_focus_after_switch())
                 self._wd_coarse = True      # good to ~0.1 mm: enough over 200 µm, not for a narrower field
+                self.state(message="under the SEM: waiting for the image signal (up to 1 min)")
                 self.results.setdefault("signal_wait", []).append(self.wait_signal())
         finally:
             if held:
