@@ -48,6 +48,7 @@ OPACITY = 0.6
 MAX_ELEMENTS = 4
 DOMINANT_MIN = 0.15      # a cell whose strongest element is under this share of its range: left grey
 MIN_SHARE = 0.03         # an element chosen by itself only if its summed counts reach this share of the strongest's
+LOCAL_SHARE = 0.10       # ... or, where it is (its 98th percentile), this share of the strongest's 98th percentile
 
 
 def choose(maps: dict, n: int = MAX_ELEMENTS, given=None) -> list:
@@ -58,16 +59,20 @@ def choose(maps: dict, n: int = MAX_ELEMENTS, given=None) -> list:
     reach MIN_SHARE of the strongest's: at the XL (O1, stub j, 2026-12-04) Pb and Cr at 0.2 % of the W crystals'
     counts, scattered by the fit on the W points, came first by their change and muddied the W; (O6, 2026-12-05) Ca
     at ~1 %, each map scaled to its own range, won the dominant picture's cells on the crystals' edges. 3 % since
-    2026.12.05.6; a weaker element is drawn when asked for by name (phnt overlay --elements)."""
+    2026.12.05.6; a weaker element is drawn when asked for by name (phnt overlay --elements). Or, where it is, strong:
+    its 98th percentile LOCAL_SHARE of the strongest element's (2026-12-07: a MoS2 flake on Si, Mo and S ~1 % of
+    the field's summed counts, 13 and 18 % of Si where they were, were left out of both maps)."""
     if given:
         return [el for el in given if el in maps][:len(PALETTE)]
     tot = {el: float(np.nansum(np.clip(np.asarray(m, float), 0, None))) for el, m in maps.items()}
     top = max(tot.values()) if tot else 0.0
+    p98 = {el: float(np.nanpercentile(np.clip(np.asarray(m, float), 0, None), 98)) for el, m in maps.items()}
+    top98 = max(p98.values()) if p98 else 0.0
     score = {}
     for el, m in maps.items():
         m = np.clip(np.asarray(m, float), 0, None)
-        hi, med = float(np.nanpercentile(m, 98)), float(np.nanmedian(m))
-        if hi > 0 and tot[el] >= MIN_SHARE * top:
+        hi, med = p98[el], float(np.nanmedian(m))
+        if hi > 0 and (tot[el] >= MIN_SHARE * top or hi >= LOCAL_SHARE * top98):
             score[el] = ((hi - med) / hi, tot[el])
     return [el for el, _ in sorted(score.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))][:n]
 

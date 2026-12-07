@@ -822,3 +822,51 @@ def test_phnts_tiff_reader():
         assert (render.read_tiff(p.read_bytes()) == a).all()
     with pytest.raises(ValueError):
         render.read_tiff(b"\x89PNG....")
+
+
+# ---- overlapping families told apart by their shape (2026-12-07, MoS2 on Si at the XL) ----------------------------
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_mos2_gives_both_mo_and_s(seed):
+    got, r = _ids({"Mo": 0.6, "S": 0.4}, seed)
+    assert {"Mo", "S"} <= set(got) and "Tl" not in got and "Pb" not in got, (got, r["notes"])
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_pure_mo_and_pure_s_get_no_partner(seed):
+    got, _ = _ids({"Mo": 1.0}, seed)
+    assert got == ["Mo"]
+    got, r = _ids({"S": 0.5, "C": 0.5}, seed)
+    assert "S" in got and "Mo" not in got, got
+    s = next(e for e in r["elements"] if e["element"] == "S")
+    assert s.get("from", "").startswith("in place of") or not s.get("from")
+
+
+def test_the_xl_case_s_and_tl_becomes_s_and_mo():
+    # at the XL: S found, then Tl Ma from the residual; the fit with Mo's whole L family explains the peak better
+    sp = fake.eds_spectrum({"Mo": 0.6, "S": 0.4}, 15.0, 4.0, seed=5)
+    y = np.asarray(sp["counts"], dtype=float)
+    e = eds.energies(sp)
+    mn = float(sp.get("mn_fwhm_ev") or 130.0)
+    bg = eds.background(y, e, mn)
+    names = ["S", "Tl"]
+    idn = {"elements": [{"element": "S"}, {"element": "Tl", "from": "the fit's residual"}]}
+    f = eds.fit(sp, names, bg=bg)
+    f2 = eds._overlaps(sp, names, idn, bg, None, f, 15.0, float(e[-1]), mn, lambda en, tol: [])
+    assert "Mo" in names and "Tl" not in names, names
+    assert f2["chi2_per_ch"] <= f["chi2_per_ch"] * (1 + eds.UNSUPPORTED_LOSS)       # a common element, nearly as good
+
+
+def test_a_flake_strong_where_it_is_is_chosen_for_colour():
+    # 2026-12-07 at the XL: a MoS2 flake on Si, Mo and S ~1 % of the field's summed counts, left out of both maps
+    from phenom_translator import overlay
+    si = np.full((16, 16), 20000.0)
+    si[5:10, 6:10] = 9000.0
+    o = np.full((16, 16), 3000.0)
+    o[5:10, 6:10] = 300.0
+    mo = np.zeros((16, 16))
+    mo[5:10, 6:10] = 2800.0
+    s = np.zeros((16, 16))
+    s[5:10, 6:10] = 4100.0
+    got = overlay.choose({"Si": si, "O": o, "Mo": mo, "S": s, "C": np.full((16, 16), 80.0)})
+    assert {"Mo", "S"} <= set(got) and "C" not in got, got

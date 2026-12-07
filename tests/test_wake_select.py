@@ -255,3 +255,25 @@ def test_the_steps_after_the_switch_say_what_they_wait_for(monkeypatch):
     assert res["studies"]["sel"]["ok"]
     for m in ("moving the sample under the SEM", "waiting for the vacuum", "setting the WD", "image signal"):
         assert any(m in x for x in msgs), (m, msgs)
+
+
+def test_a_field_beyond_the_range_is_narrowed_and_said():
+    # 2026-12-07 at the XL: 836 µm asked, the largest 817 µm: the map failed before any spectrum
+    fake.set_state(operational_mode="LiveSem")
+    lo, hi = adapter.get().hfw()["range_m"]
+    res = _done({"img": {**IMG, "acquire": {**IMG["acquire"], "hfw_um": hi * 1e6 * 1.03}}})
+    r = res["studies"]["img"]
+    assert r["ok"], r
+    lim = r["setup"]["hfw_limited"]
+    assert lim["set_um"] < hi * 1e6 and lim["asked_um"] > hi * 1e6, lim
+
+
+def test_the_question_names_the_elements_given(monkeypatch):
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    fake.set_state(operational_mode="LiveSem")
+    f, t = _run({"m": {"kind": "eds_grid", "eds": {"live_s": 0.2, "elements": ["Mo", "S", "Si"]},
+                       "eds_grid": {"grid": [2, 2]}}})
+    q = _question(f)
+    assert "the spectra fitted for Mo, S, Si (given)" in q, q
+    api.confirm(f.name, "no")
+    t.join(10)

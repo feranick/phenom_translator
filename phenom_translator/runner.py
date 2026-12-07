@@ -339,6 +339,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     "an SEM image at the current spot")
             if "focus" in s and focus:
                 what += f", {focus}" + (f" every {f['every_n']} points" if f.get("every_n") else "")
+        els = (s.get("eds") or {}).get("elements")
+        if els and k != "calibration" and (k in ("eds_point", "eds_grid") or s.get("eds") is not None):
+            # 2026-12-07: the elements given (Mo with S) were not in the question
+            what += f"; the spectra fitted for {', '.join(els)} (given)"
         extra = ", ".join(f"{a} {b}" for a, b in setup.items())
         return f"{n}: {what}" + (f" ({extra})" if extra else "")
 

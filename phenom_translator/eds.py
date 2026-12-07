@@ -596,6 +596,7 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                 idn["elements"].pop()
                 f = fit(spec, names, bg=bg, corr=use)
                 break
+        f = _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any)
     live = float(spec.get("live_s") or 0.0)
     real = float(spec.get("real_s") or 0.0)
     total = float(y.sum())
@@ -605,6 +606,91 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
             "dead_time": round(1.0 - live / real, 4) if real else None,
             "axis": ({"calibration": corr} if corr else {"offset_seen_ev": round(seen, 1)} if seen is not None
                      else None), "_bg": bg, "_model": f["model"]}
+
+
+OVERLAP_GAIN = 0.15     # the fit's chi2 per channel better by this share for an overlapping element to be kept
+PRUNE_LOSS = 0.05       # an element from the residual that the fit hardly misses (chi2 up by less) goes
+UNSUPPORTED_LOSS = 0.10  # ... or a common one stands for it, its other excited family seen at nothing
+
+
+def _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any):
+    """Elements hidden under another's peak, told apart by the shape of their whole families (2026-12-07, MoS2 on
+    Si at the XL: S Ka 2.308 and Mo La 2.293 keV in one peak; the search of the residual, a line at a time, named
+    Tl Ma; the Phenom's software, fitting Mo's Lb too, gave Mo and S at 1 : 1.97). For each element whose main line
+    lies within a FWHM of the main line of one found, the fit with it: kept when the chi2 per channel falls by
+    OVERLAP_GAIN or more and its family is detected; an element it leaves undetected goes. Then an element taken from
+    the residual and not common goes if the fit hardly misses it."""
+    for _ in range(3):
+        base = f.get("chi2_per_ch")
+        if not base:
+            break
+        det0 = {fa["element"] for fa in f["families"] if fa["detected"]}
+        cands = set()
+        for el in names:
+            for d in lines_for(el).values():
+                m = d["lines"][0][1]
+                fm = float(fwhm(m, mn))
+                # common elements only: at high counts the line shapes' own misfit lets a rare element's family
+                # (Tl M) improve the fit too; a rare one must show its own lines (identify, the residual)
+                for c in sorted(COMMON):
+                    if c in names or c in NOT_PROPOSED:
+                        continue
+                    for fam, dc in lines_for(c).items():
+                        if abs(dc["lines"][0][1] - m) <= fm and _excited(dc["edge_ev"], kv) >= 1.05 \
+                                and not _heavier_missing(c, fam, kv, e_top, mn, near_any):
+                            cands.add(c)
+        # rare elements taken from the residual, which a common one with an overlapping line may stand for (the XL,
+        # 2026-12-07: S, then Tl Ma from the residual; with Tl in the fit Mo improved it too little to be added)
+        rare = [e["element"] for e in idn["elements"]
+                if e.get("from") == "the fit's residual" and e["element"] not in COMMON]
+        # ... and weak evidence for it: another of its families, excited inside the spectrum, fitted at nothing (Tl M
+        # at 2.27 keV with no Tl L at 10.27, which 15 kV excites)
+        weak = {r for r in rare
+                if any(fa["element"] == r and not fa["detected"] for fa in f["families"])
+                and any(fa["element"] == r and fa["detected"] for fa in f["families"])}
+        best = None
+        for c in sorted(cands):
+            c_main = [d["lines"][0][1] for d in lines_for(c).values()]
+            swaps = [r for r in rare if any(abs(d["lines"][0][1] - m) <= float(fwhm(m, mn))
+                                            for d in lines_for(r).values() for m in c_main)]
+            for trial, need in [(names + [c], OVERLAP_GAIN)] + \
+                    [([x for x in names if x != r] + [c], -(UNSUPPORTED_LOSS if r in weak else PRUNE_LOSS))
+                     for r in swaps]:
+                ft = fit(spec, trial, bg=bg, corr=use)
+                det = {fa["element"] for fa in ft["families"] if fa["detected"]}
+                if c not in det:
+                    continue
+                keep = [x for x in trial if x in det or x not in det0]  # made redundant: detected before, not now
+                if keep != trial:
+                    ft = fit(spec, keep, bg=bg, corr=use)
+                if not ft.get("chi2_per_ch"):
+                    continue
+                gain = (base - ft["chi2_per_ch"]) / base
+                if gain >= need and (best is None or gain > best[0]):
+                    best = (gain, c, keep, ft)
+        if best is None:
+            break
+        _, c, keep, f = best
+        gone = [x for x in names if x not in keep]
+        under = next((x for x in names for d in lines_for(x).values() for dc in lines_for(c).values()
+                      if abs(dc["lines"][0][1] - d["lines"][0][1]) <= float(fwhm(d["lines"][0][1], mn))), None)
+        names[:] = keep
+        idn["elements"] = [e for e in idn["elements"] if e["element"] not in gone]
+        fam = next(fa for fa in f["families"] if fa["element"] == c)
+        idn["elements"].append({"element": c, "family": fam["family"], "line": fam["line"], "line_ev": fam["line_ev"],
+                                "peak_ev": None, "alternatives": [], "from": (f"in place of {under}" if under in gone else
+                                         f"overlap with {under}") if under else "overlap",
+                                **({"replaces": gone} if gone else {})})
+    # a rare element from the residual the fit hardly needs goes (Tl beside Mo and S)
+    for e in [e for e in idn["elements"] if e.get("from") == "the fit's residual" and e["element"] not in COMMON]:
+        rest = [x for x in names if x != e["element"]]
+        fr = fit(spec, rest, bg=bg, corr=use)
+        if f.get("chi2_per_ch") and fr.get("chi2_per_ch") is not None and \
+                fr["chi2_per_ch"] <= f["chi2_per_ch"] * (1 + PRUNE_LOSS):
+            names[:] = rest
+            idn["elements"] = [x for x in idn["elements"] if x is not e]
+            f = fr
+    return f
 
 
 def element_counts(result: dict) -> dict:

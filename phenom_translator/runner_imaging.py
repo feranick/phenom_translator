@@ -25,6 +25,19 @@ class _ImagingMixin:
         acq["detector"] = (s.get("setup") or {}).get("detector", "All")
         hfw_um = acq.get("hfw_um") or (acq["pixel_um"] * acq["size_px"][0] if "pixel_um" in acq else None)
         if hfw_um:
+            # beyond the range the Phenom gives now: the nearest it allows, said in the results (2026-12-07: 836 µm
+            # asked, "out of range ... Max: 0.000817056": the map failed before any spectrum)
+            try:
+                r = self.a.hfw().get("range_m")
+            except Exception:  # noqa: BLE001
+                r = None
+            if r and not r[0] * 1e6 <= hfw_um <= r[1] * 1e6:
+                near = min(max(hfw_um, r[0] * 1e6 * 1.001), r[1] * 1e6 * 0.999)
+                set_["hfw_limited"] = {"asked_um": hfw_um, "set_um": round(near, 3),
+                                       "range_um": [round(r[0] * 1e6, 3), round(r[1] * 1e6, 3)]}
+                self.log(f"field {hfw_um} µm outside the range now ({r[0] * 1e6:.1f}-{r[1] * 1e6:.1f} µm): "
+                         f"{near:.1f} µm")
+                hfw_um = near
             got = self.a.set_hfw(hfw_um * 1e-6)
             self.changed.add("hfw_m")
             if abs(got * 1e6 - hfw_um) > 0.01 * hfw_um:

@@ -526,6 +526,18 @@ With .3: (b) from Standby (run_20261207_105858_9f91c2): woken in 2.2 s, under th
 focus and signal checks after the switch): **pass**. Seen: the WD found under the NavCam (14.1 mm) put back over the
 SEM's focus at the end, and the status stuck on "waiting for the SEM to come online (11 s)" meanwhile: both fixed in
 2026.12.07.4. Left: (d), and (b) once more to see the SEM's WD kept.
+With .4: (d) (run_20261207_125048_6c2c9e) No: not_confirmed, nothing run, still in Standby: **pass**. (b) again
+(run_20261207_125122_5a415d): woken 2.2 s, the SEM offline ~20 s, under the SEM 59 s after the first try, done in
+~3.5 min with a message for each step; nothing put back, the SEM left at WD 7.4 mm, 836 µm, 0.1 Pa stable: **pass**.
+**W1 passes in full.**
+
+**E1 MoS2 on Si, EDS maps** (2026-12-07, .4). (a) The current view, 836 µm asked (run_20261207_132808_aed1b7): failed
+on "SetSEMHFW ... Max 817 µm" before any spectrum. At 800 µm (run_20261207_132832_2b2ef6): 16 x 16 in 6.7 min; Si and
+O coloured; the flakes' peak at 2.3 keV named S with Tl as the alternative; S coloured only when asked by name.
+(b) A flake, 106 µm (run_20261207_134154_d392c8) with eds.elements Mo, S, Si, O, C: Mo up to 3,087 and S up to
+4,678 counts a point, both on the flake; coloured only when asked (Mo, S, Si). The Phenom UI on the same flake: Mo
+25.83, S 17.02 wt % (1 : 1.97 atomic). Fixed in 2026.12.07.5: overlapping families, the overlay's choice, the field,
+the question. To repeat with .5: (b) without eds.elements: Mo and S found and coloured by themselves.
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
