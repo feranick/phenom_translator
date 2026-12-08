@@ -923,5 +923,5 @@ From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot r
    is under the SEM during a request (Nicola, 2026-12-07); phnt cannot blank the beam on the XL. (b) Move targets on
    a plain NavCam image (`move.image` refuses one now): the holder's sockets visible in it give the mapping (an affine
    fit; by hand on 2026-12-07, 31 sockets, rms 0.3 mm).
-5. **At the XL** (done 2026-12-07 evening with .12 on the bare holder: TESTING E4, S1-S4; fixes in .13. Still to try (8 Dec: S1 (c) passed; S2 (b) at spot Map; S3 (b) on Kapton coated ~5 nm Au/Pd or Pt); and the holder map's references from the measured holes). E4 (2026.12.07.8's start in the question, status under the NavCam: shown right in
+5. **At the XL** (done 2026-12-07 evening with .12 on the bare holder: TESTING E4, S1-S4; fixes in .13. Still to try (8 Dec: S1 (c) and S2 (b) passed; S3 (b) on Kapton coated ~5 nm Au/Pd or Pt); and the holder map's references from the measured holes). E4 (2026.12.07.8's start in the question, status under the NavCam: shown right in
    run_20261207_183943_8a974c's question), and TESTING rows for 1-4.

@@ -630,6 +630,17 @@ parked beam charged there on 7 Dec). S4 (c): `beam_on_s` in study_status **pass*
 were put back not counted (2.4 s for ~2 min): fixed in 2026.12.08.1. Cu L is now identified on the films by itself
 (C 89-90, N 7.0, Cu 2.2-2.4, O 1.0-1.5 wt %, C + C taken off O).
 
+**S2 (b) at spot Map, 2026-12-08 late morning:** run_20261208_112318_42eaa9 (.13), a fresh 700 µm field of the S1 film
+at 5 kV, spot Map (5.1): the parked beam charged at both spots (60 607 -> 34 031 cps, the beam landing at 3.0 keV;
+18 694 -> 6 396 cps, at 1.8 keV) and so did the 20 µm raster (landing at 2.8 and 2.4 keV; 50 294 -> 35 554 cps at the
+second): at Map current a 20 µm square (~1 200x the dose per area of the 700 µm field that stayed sound) is not enough
+on this film; all four flagged. Pile-up at 30-60 kcps: the C + C estimate above the whole O peak (213-317 %), beyond
+the rates tau was measured at (to 30 kcps). The field spectrum after them in the same request: continuum to 4.0 keV,
+not flagged by .13 (0.6), and no overlap warning (by design: only another request's charged field is named). Then, with
+**2026.12.08.1**, run_20261208_112955_eef201, a 3 s field spectrum there: **pass**: "this field overlaps one where a
+spectrum charged (4_raster_s02, request run_20261208_112318_42eaa9, 2026-12-08 11:26)", and charging flagged at 4.2 keV
+(0.84 x kV, the new 0.85 test); `beam_on_s` 35.5 s of a 47 s request, the restore's move included (the 2026.12.08.1 fix).
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
@@ -767,6 +778,7 @@ stays.
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
 | S1 | 2026-12-08 | 2026.12.07.13 | pass (c) | featureless Kapton: the autofocus and a flat sweep both said so; a falling sweep set 15.43 mm (fixed in 2026.12.08.1) |
+| S2 | 2026-12-08 | 2026.12.08.1 | **pass** (b) | at spot Map the film charged parked and under a 20 µm raster (all flagged); a later request on that field named it (run_20261208_112955_eef201) and flagged 4.2 keV of 5 |
 | S2 | 2026-12-08 | 2026.12.07.13 | not reached (b) | the S1 film at spot Point did not charge, parked or raster; the parked beam took O and N out of the film; redo at spot Map |
 | S3 | 2026-12-08 | 2026.12.07.13 | not passed (b) | Kapton charged (landing 3.2 keV of 5); the calibration was kept (refused from 2026.12.08.1, file deleted); redo on coated Kapton |
 | S4 | 2026-12-08 | 2026.12.07.13 | pass (c, status) | `beam_on_s` shown; the restore's time under the SEM not counted (fixed in 2026.12.08.1) |
