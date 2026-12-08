@@ -1,5 +1,5 @@
 """phenom-translator (phnt): SEM studies (JSON) -> a Thermo Scientific Phenom XL through PyPhenom, with checked results."""
-__version__ = "2026.12.08.1"
+__version__ = "2026.12.08.3"
 
 
 def _installing() -> bool:

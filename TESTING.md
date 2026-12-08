@@ -641,6 +641,13 @@ not flagged by .13 (0.6), and no overlap warning (by design: only another reques
 spectrum charged (4_raster_s02, request run_20261208_112318_42eaa9, 2026-12-08 11:26)", and charging flagged at 4.2 keV
 (0.84 x kV, the new 0.85 test); `beam_on_s` 35.5 s of a 47 s request, the restore's move included (the 2026.12.08.1 fix).
 
+**S3 (b) refusal, 2026-12-08 (2026.12.08.1):** run_20261208_113443_926f30, the same calibration on a fresh patch of the
+uncoated Kapton ~1 mm from the first: the beam landed at 3.0 keV of 5 (charging flagged), the factors as before (N
+0.265, O 0.505: systematic, not noise), and **refused**: "the reference charged (the beam landed at ~3.0 keV of 5): a
+polymer charges across its surface even with its edge grounded: coat it thinly (Au/Pd or Pt, ~5 nm; not carbon) and
+ground the coat"; nothing kept. Found: an unexplained peak at 1.03 keV (C, N, O given) hinted "Zn Lb", where Zn La
+(1.01 keV, stronger) would be; Na Ka (1.04 keV) is likelier: the hint should offer main lines only (Ka, La, Ma).
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
@@ -780,6 +787,7 @@ stays.
 | S1 | 2026-12-08 | 2026.12.07.13 | pass (c) | featureless Kapton: the autofocus and a flat sweep both said so; a falling sweep set 15.43 mm (fixed in 2026.12.08.1) |
 | S2 | 2026-12-08 | 2026.12.08.1 | **pass** (b) | at spot Map the film charged parked and under a 20 µm raster (all flagged); a later request on that field named it (run_20261208_112955_eef201) and flagged 4.2 keV of 5 |
 | S2 | 2026-12-08 | 2026.12.07.13 | not reached (b) | the S1 film at spot Point did not charge, parked or raster; the parked beam took O and N out of the film; redo at spot Map |
+| S3 | 2026-12-08 | 2026.12.08.1 | refusal **pass** (b) | uncoated Kapton landing at 3.0 keV of 5: the calibration refused with the coating advice, nothing kept; the calibration itself waits for coated Kapton |
 | S3 | 2026-12-08 | 2026.12.07.13 | not passed (b) | Kapton charged (landing 3.2 keV of 5); the calibration was kept (refused from 2026.12.08.1, file deleted); redo on coated Kapton |
 | S4 | 2026-12-08 | 2026.12.07.13 | pass (c, status) | `beam_on_s` shown; the restore's time under the SEM not counted (fixed in 2026.12.08.1) |
 | E4 | 2026-12-07 | 2026.12.07.12 | **pass** | (a)-(c) pass, (d) recorded: see E4 results (the bare holder); the question's distance from the NavCam's reading and image moves without mm: fixed in .13 |
