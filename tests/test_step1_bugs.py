@@ -124,7 +124,7 @@ def test_a_sweep_whose_best_is_its_end_says_not_found():
         a[::8, :] += 40 * (7.8 - wd * 1e3)
         return a
     got, out = _Sweep(img).focus_curve({"mode": "curve", "range_mm": 0.3, "steps": 7}, {})
-    assert out.get("not_found") and "focus not found: the sharpest image was at the end of the sweep" in out["warning"]
+    assert out.get("not_found") and "focus not found: the images get sharper toward the end of the sweep at 6.60 mm" in out["warning"]
 
 
 def test_a_focus_warning_reaches_the_studys_warnings():

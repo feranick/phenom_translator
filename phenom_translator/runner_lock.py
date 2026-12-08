@@ -330,7 +330,7 @@ def sharpness(a) -> float:
     return float((gx ** 2).mean() + (gy ** 2).mean())
 
 
-def trend_peak(wds, scores, deg: int = 2) -> tuple[int, float]:
+def trend_peak(wds, scores, deg: int = 2, smooth: bool = False) -> tuple[int, float]:
     """The index of the sharpest WD of a sweep once the smooth trend is taken out, and how far it stands above that
     trend (log of the ratio). The trend: a polynomial in log(score) over WD, fitted again without the points above it
     (the peak must not pull it up). 2026-12-03, salt crystals at 10 kV in low vacuum: the raw score rose steadily
@@ -352,6 +352,11 @@ def trend_peak(wds, scores, deg: int = 2) -> tuple[int, float]:
     cand = [k for k in range(1, len(w) - 1) if y[k] >= y[k - 1] and y[k] >= y[k + 1]]
     if not cand:
         return int(np.argmax(y)), 0.0
+    if smooth:
+        # smooth: a peak its neighbours rise with (a focus is ~1 mm wide), not one point's noise (2026-12-08, Kapton
+        # at 9-16 mm: the curve fell all the way, and one point at 15.5 mm stood 0.22 above the trend, its neighbours
+        # not: smoothed 0.11; the salt's focus 0.34)
+        r = np.convolve(r, np.ones(3) / 3.0, mode="same")
     i = max(cand, key=lambda k: r[k])
     return int(i), float(r[i])
 

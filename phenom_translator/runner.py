@@ -128,6 +128,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         # XL's beam), from the watchdog's reads of the operating mode every 0.5 s
         self.beam_on_s = 0.0
         self._sem_since = None
+        # while the runner puts things back the watchdog only keeps the beam clock: the restore changes the mode itself
+        # and must not be stopped half way (2026-12-08: ~2 min under the SEM putting things back were not counted)
+        self._restoring = False
         self.home = None            # stage (x_m, y_m): where offsets count from
         self.stroke = None
         self._moving = False
@@ -218,6 +221,15 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         except Exception as e:  # noqa: BLE001
             self._watch_info["last_error"] = f"no second connection ({e}): STOP files only"
         while not self._watch_done.is_set():
+            if self._restoring:
+                if w is not None:
+                    try:
+                        self._beam_tick(w.quick().get("operational_mode"))
+                        self._watch_info["reads"] += 1
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._watch_done.wait(every_s)
+                continue
             why = self._stop_requested()
             if why:
                 self.trip(why)
@@ -255,7 +267,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         take long, and the STOP files were looked at only between them (L6 at the XL, 2026-12-02: STOP sent during
         the third spectrum, the fourth was taken)."""
         while not self._watch_done.is_set():
-            why = self._stop_requested()
+            why = None if self._restoring else self._stop_requested()
             if why:
                 self.trip(why)
             self._watch_done.wait(every_s)
@@ -1231,7 +1243,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.results["error"] = f"{type(e).__name__}: {e}"
             self.log(traceback.format_exc())
         finally:
-            self.watch_end()
+            self._restoring = True              # the watchdog now only keeps the beam clock (2026.12.08.1)
             if self.a is not None:
                 try:
                     self.restore()
@@ -1242,6 +1254,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         self.a.exclusive_release()
                     except Exception as e:  # noqa: BLE001
                         self.results["exclusive_release_error"] = f"{type(e).__name__}: {e}"
+            self.watch_end()
             self.results["exclusive"] = exclusive
             self.results["watchdog"] = dict(self._watch_info)
             # the watchdog reads the mode: without its connection the time is not known (None), not 0

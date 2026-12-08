@@ -661,6 +661,8 @@ class _FocusMixin:
                 self.log(f"focus check image not kept: {e}")
         return m
 
+    TREND_PEAK_MIN = 0.18      # the smoothed lift (log) of a peak over a wide sweep's trend: salt 0.34, noise <= 0.11
+
     def focus_curve(self, f: dict, s: dict):
         """phnt's own focus: small fast images over a WD range around the current WD, each scored by its sharpness
         (gradient energy after a 3x3 smoothing, so that the noise does not count as detail); the WD of the best score,
@@ -681,11 +683,18 @@ class _FocusMixin:
             if a.ndim == 3:
                 a = a.mean(axis=-1)
             scores.append(_runner_mod().sharpness(a))
-        if r >= 1e-3 and n >= 9:
-            # a wide sweep: the sharpest over its trend (2026-12-03: a 4 mm sweep on salt rose to its 1 mm end)
-            i, _ = trend_peak([w for w in wds], scores)
-        else:
-            i = int(np.argmax(scores))
+        i = int(np.argmax(scores))
+        toward = None
+        if r >= 1e-3 and n >= 9 and min(i, n - 1 - i) <= 1:
+            # a wide sweep whose sharpest image is at (or next to) an end: the sharpest over the trend, if a peak
+            # stands above it (2026-12-03: a 4 mm sweep on salt rose to its 1 mm end, the focus at 6.6 mm); else the
+            # focus lies beyond that end (2026-12-08: Kapton at 9-16 mm fell all the way; the trend's pick, 15.4 mm,
+            # was noise, the focus at 7.8 mm)
+            it, lift = trend_peak([w for w in wds], scores, smooth=True)
+            if lift >= self.TREND_PEAK_MIN:
+                i = it
+            else:
+                toward = wds[0] if i <= 1 else wds[-1]
         if max(scores) <= 0.0:
             # 2026-12-07, S1 left place a: every image of the sweep scored 0 (no detail: white, black or no signal);
             # argmax took the first WD, the sweep's lower end, and left it there with the image out of focus
@@ -702,7 +711,7 @@ class _FocusMixin:
             if den < 0:
                 best = wds[i] + 0.5 * (y0 - y2) / den * (wds[1] - wds[0])
         got = self.a.set_wd(best)
-        edge = i in (0, n - 1)
+        edge = i in (0, n - 1) or toward is not None
         out = {"mode": "curve", "curve": [[round(w * 1000, 4), round(v, 3)] for w, v in zip(wds, scores)]}
         lo_s, hi_s = min(scores), max(scores)
         if lo_s > 0 and hi_s / lo_s - 1 < self.FLAT_CURVE:
@@ -712,8 +721,10 @@ class _FocusMixin:
                               + self.featureless_hint(self._field_now_um()))
         elif edge:
             out["not_found"] = True
-            out["warning"] = (f"focus not found: the sharpest image was at the end of the sweep "
-                              f"({best * 1e3:.2f} mm, range {wds[0] * 1e3:.2f}-{wds[-1] * 1e3:.2f} mm): widen range_mm")
+            end = toward if toward is not None else best
+            out["warning"] = (f"focus not found: the images get sharper toward the end of the sweep at "
+                              f"{end * 1e3:.2f} mm (range {wds[0] * 1e3:.2f}-{wds[-1] * 1e3:.2f} mm; the WD left at the "
+                              f"sharpest, {best * 1e3:.2f} mm): the focus is likely beyond it: move or widen the sweep")
         return got, out
 
     # ---- the kinds ---------------------------------------------------------------------------------------------

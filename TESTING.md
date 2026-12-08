@@ -612,6 +612,24 @@ further apart, which the fit takes as truth: recording i, 1 and 36 as the map's 
 references: i (0.06, 0.04), 1 (-38.72, 38.49), 36 (38.79, -38.59) mm) should remove most of it. (c) **partly**: the runs
 wrote `beam_on_s` but `study_status` did not show it (fixed in .13); no facility here, so no usage line to check.
 
+**S1-S4 results, 2026-12-08 morning (.13, Nicola at the XL; Kapton tape on a stub at socket e, its edge taped down
+with carbon tape; the S1 film on its slide):** S1 (c) **pass**: on smooth Kapton both the Phenom's autofocus
+(run_20261208_100945_a5cc14: "after the autofocus the image is still without detail") and a 9-16 mm sweep
+(run_20261208_101132_00831f: "the focus curve is flat (3 %)") said so. Found: a 9-16 mm sweep on a feature
+(run_20261208_101512_e4d27c) fell all the way from 9 mm and the trend fit set 15.43 mm: fixed in 2026.12.08.1; the 4-10
+mm sweep (run_20261208_101950_99354f) peaked at 7.77 mm (the stub's top ~3.8 mm above the holder face). S3 (b) **not
+passed, the reference unusable**: Kapton charges across its surface with its edge grounded (smeared terraces in the
+images at spot 5.1); the calibration (run_20261208_102243_9a3864, 5 kV, spot Image, 800 µm field) ran with the beam
+landing at 3.2 keV and kept N 0.271, O 0.488 (the 0.6 test passed it): file deleted by hand
+(C:\ProgramData\phnt\live\eds_light.json); refused from 2026.12.08.1. To redo on Kapton coated with ~5 nm Au/Pd or
+Pt. S2 (b) **not reached**: on the S1 film at spot Point (run_20261208_104000_d81367) neither the parked beam nor the
+20 µm raster charged (continuum to 4.4 keV, 88 %, the field spectrum too), so no field was recorded as charged. Found:
+the **parked beam drives O and N out of the film** (O not detected at either parked spot; N 172 and 280 cps against
+285-313 cps in the rasters beside them): the raster's ~2 000x lower dose per area keeps them. To redo at spot Map (the
+parked beam charged there on 7 Dec). S4 (c): `beam_on_s` in study_status **pass**; the time under the SEM while things
+were put back not counted (2.4 s for ~2 min): fixed in 2026.12.08.1. Cu L is now identified on the films by itself
+(C 89-90, N 7.0, Cu 2.2-2.4, O 1.0-1.5 wt %, C + C taken off O).
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
@@ -748,6 +766,10 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| S1 | 2026-12-08 | 2026.12.07.13 | pass (c) | featureless Kapton: the autofocus and a flat sweep both said so; a falling sweep set 15.43 mm (fixed in 2026.12.08.1) |
+| S2 | 2026-12-08 | 2026.12.07.13 | not reached (b) | the S1 film at spot Point did not charge, parked or raster; the parked beam took O and N out of the film; redo at spot Map |
+| S3 | 2026-12-08 | 2026.12.07.13 | not passed (b) | Kapton charged (landing 3.2 keV of 5); the calibration was kept (refused from 2026.12.08.1, file deleted); redo on coated Kapton |
+| S4 | 2026-12-08 | 2026.12.07.13 | pass (c, status) | `beam_on_s` shown; the restore's time under the SEM not counted (fixed in 2026.12.08.1) |
 | E4 | 2026-12-07 | 2026.12.07.12 | **pass** | (a)-(c) pass, (d) recorded: see E4 results (the bare holder); the question's distance from the NavCam's reading and image moves without mm: fixed in .13 |
 | S1 | 2026-12-07 | 2026.12.07.12 | pass (a, b) | `eds.at_um` first under the NavCam, and named in the question; (c) not tried |
 | S2 | 2026-12-07 | 2026.12.07.12 | pass (a) | raster on NiP: scale 0.1, the count rate within 1 % of a parked beam's; (b) not tried (no insulator) |

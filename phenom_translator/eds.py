@@ -168,7 +168,8 @@ def _uncorrect(e, corr):
 # ---- signs of a charging sample ----------------------------------------------------------------------------------
 
 CHARGING_MIN_COUNTS = 20000     # fewer: the continuum's end is not judged (too few counts near the beam energy)
-CHARGING_END_FRACTION = 0.6     # the continuum ending below this share of the kV: the beam lands slower
+CHARGING_END_FRACTION = 0.85    # the continuum ending below this share of the kV: the beam lands slower (sound
+                                # samples 0.97-1.0, TESTING E4 d; charging films 0.24-0.56, Kapton 0.64, 2026-12-07/08)
 CHARGING_RATE_SPREAD = 0.15     # the count rate between repeats varying more than this (and well beyond counting)
 CHARGING_RATE_DRIFT = 0.10      # or its last repeat this far from its first (a steady fall), well beyond counting
 

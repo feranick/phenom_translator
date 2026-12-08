@@ -15,6 +15,7 @@ class _EdsMixin:
     # ---- phase 4: EDS ------------------------------------------------------------------------------------------
     CALIBRATION = "eds_calibration.json"     # the energy axis' correction per kV (an eds_energy calibration)
     LIGHT = "eds_light.json"                 # per kV: N and O detector efficiency vs C (a light_elements calibration)
+    LIGHT_LANDING = 0.9                      # a light_elements spectrum's continuum must end within 10 % of the kV
 
     BUSY = "the EDS detector is in use by another application (the Phenom UI's EDS?): stop it there, then run again"
 
@@ -727,9 +728,13 @@ class _EdsMixin:
         calib, _ = eds.approx_composition(net, fams, kvs, efficiency={el: d["factor"] for el, d in eff.items()})
         want = [el for el in ("N", "O") if true.get(el)]
         problems = []
-        if o.get("charging"):
-            problems.append("the reference charged (see the spectrum's charging signs): ground it (carbon tape to the "
-                            "holder round its edge) or lower the current")
+        end = o.get("continuum_end_kev")
+        if o.get("charging") or (end is not None and end < self.LIGHT_LANDING * kvs):
+            # 2026-12-08: Kapton, its edge grounded with carbon tape, landed the beam at 3.2 keV of 5 (the 0.6 test
+            # then passed it) and gave N 0.27, O 0.49; a bulk insulator charges wherever the beam is
+            problems.append(f"the reference charged (the beam landed at ~{end} keV of {kvs:g}): a polymer charges "
+                            "across its surface even with its edge grounded: coat it thinly (Au/Pd or Pt, ~5 nm; not "
+                            "carbon) and ground the coat")
         for el in want:
             if el not in eff:
                 problems.append(f"{el} K not detected")
