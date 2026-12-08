@@ -221,6 +221,50 @@ def charging_signs(spec: dict, kv: float, stability: dict | None = None) -> dict
     return out
 
 
+# ---- pile-up ------------------------------------------------------------------------------------------------------
+
+# Two photons within the pulse processor's resolving time count as one at the sum of their energies. On this XL,
+# from the 7 Dec pilot (carbon film, 5 kV, field spectra): O/C 0.0417 at 1 334 cps of C Ka, 0.1170 at 30 269 cps,
+# N/C unchanged; O_seen/C = x + tau x C  ->  tau = 2.6 us, x = 0.038. The C+C sum (0.554 keV) lands on O Ka (0.525).
+PILEUP_TAU_S = 2.6e-6
+PILEUP_SHARE_WARN = 0.10        # a sum peak this big a share of another element's line: said in the result
+
+
+def main_line_ev(el: str, fam: str) -> float | None:
+    d = lines_for(el).get(fam)
+    if not d or not d["lines"]:
+        return None
+    return float(max(d["lines"], key=lambda l: l[2])[1])
+
+
+def pileup(families, total_cps=None, tau_s=PILEUP_TAU_S):
+    """The sum peaks of the two strongest lines (A+A, A+B, B+B): the rate each is expected at (tau x rA x rB, twice
+    for A+B) and, where it falls within a FWHM of another detected line, the share of that line's net rate it may
+    be. A sum peak on no line shows as an unidentified peak. With total_cps: the total rate under which the largest
+    share would be 5 % (shares go with the beam current, as every rate does)."""
+    det = sorted((f for f in families if f.get("detected") and (f.get("cps") or 0) > 0 and
+                  main_line_ev(f["element"], f["family"])), key=lambda f: -f["cps"])
+    top, out = det[:2], []
+    for i, a in enumerate(top):
+        for b in top[i:]:
+            ea, eb = main_line_ev(a["element"], a["family"]), main_line_ev(b["element"], b["family"])
+            es = ea + eb
+            rate = tau_s * a["cps"] * b["cps"] * (1.0 if a is b else 2.0)
+            row = {"sum": f"{a['element']} {a['family']} + {b['element']} {b['family']}", "at_kev": round(es / 1000, 3),
+                   "est_cps": round(rate, 1)}
+            on = [f for f in det if f is not a and f is not b and
+                  abs(main_line_ev(f["element"], f["family"]) - es) <= float(fwhm(es))]
+            if on:
+                f = min(on, key=lambda f: abs(main_line_ev(f["element"], f["family"]) - es))
+                row.update(on=f"{f['element']} {f['family']}", share=round(rate / f["cps"], 3))
+            out.append(row)
+    shares = [r["share"] for r in out if r.get("share")]
+    res = {"tau_us": round(tau_s * 1e6, 2), "sums": out}
+    if shares and total_cps:
+        res["total_cps_for_5pct"] = round(float(total_cps) * 0.05 / max(shares))
+    return res
+
+
 # ---- background and peaks ---------------------------------------------------------------------------------------
 
 def _smooth(y, k=3):

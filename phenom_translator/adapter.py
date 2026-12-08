@@ -345,6 +345,11 @@ class Adapter:
     def eds_scan(self, center=(0.0, 0.0), size_px=None) -> dict:
         """Back to the live field scan (Imaging) at center (and size_px): after spots, and at a request's end."""
         raise NotImplementedError
+    def eds_raster(self, center, scale: float) -> dict:
+        """A small square scanned round center (fractions of the field width, +y down), scale its side as a fraction
+        of the field: for charging samples, instead of a parked beam (2026-12-07). The scan as it was is kept for
+        eds_scan, as eds_spot keeps it. Returns the viewing mode."""
+        raise NotImplementedError
     def eds_start(self, live_s: float, method: str = "phenom"):
         """A new spectrum: the pulse processor's spectrum cleared (else it adds to the last: Q21), then counting for
         live_s of live time. A spectrum cannot be stopped early (Q19): keep live_s short."""
@@ -835,6 +840,17 @@ class PhenomAdapter(Adapter):
                 self._view_before = v
         sp = self.SPOT_SCAN
         return self._viewing("Spot", center, sp["size_px"], sp["scale"], sp["frames"])
+
+    # a raster round a spot: a small, fast frame scanned over and over while the spectrum counts
+    RASTER_SCAN = {"size_px": (128, 128), "frames": 1}
+
+    def eds_raster(self, center, scale):
+        if getattr(self, "_view_before", None) is None:
+            v = self.viewing_mode()
+            if v["scan_mode"] != "Spot":
+                self._view_before = v
+        sp = self.RASTER_SCAN
+        return self._viewing("Imaging", center, sp["size_px"], float(scale), sp["frames"])
 
     def eds_scan(self, center=(0.0, 0.0), size_px=None):
         """The scan back, with the size, scale and frames it had before the first spot (a scale of 0 is a spot's,

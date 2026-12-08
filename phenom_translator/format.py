@@ -116,6 +116,8 @@ BLOCKS = {
         "name": F("str", "the sample's name (into the results and the image data bar label)"),
         "notes": F("str", "free notes kept with the results"),
         "sensitive": F("bool", "beam-sensitive: lower kV and spot caps apply (limits.*_sensitive)", default=False),
+        "insulating": F("bool", "charges (an insulator, an ungrounded film): EDS spots rastered (eds.beam)",
+                        default=False),
     },
     "setup": {
         "kv": F("number_or_preset", "high tension or a preset", unit="kV",
@@ -215,6 +217,9 @@ BLOCKS = {
         "at_um": F("pair", "go first to this offset from home", unit="µm", lo=-1e5, hi=1e5),
         "max_spots": F("int", "particles: spectra on at most this many", default=50, lo=1, hi=10000),
         "spot_frame": F("enum", "spot frame", default="live", choices=("live", "image")),
+        "beam": F("enum", "at spots: parked, or a small square scanned round each (charging)", default="spot",
+                  choices=("spot", "raster")),
+        "raster_um": F("number", "raster: the square's side", unit="µm", default=10.0, lo=0.5, hi=500.0),
         "method": F("enum", "counting call", default="phenom", choices=("phenom", "sync", "detector")),
     },
     "eds_grid": {
@@ -494,6 +499,20 @@ def _cross_checks(kind, s, prof, errors, warnings):
             if abs(x) > 0.5 or abs(y) > 0.5 * a + 1e-9:
                 errors.append(f"eds.spots[{i}] = [{x}, {y}] is outside the field: |x| <= 0.5, |y| <= {0.5 * a:.3f} "
                               "(fractions of the field width, +y down)")
+        beam = eds.get("beam") or ("raster" if (s.get("sample") or {}).get("insulating") else "spot")
+        if spots and beam == "raster" and acq.get("hfw_um"):
+            side = float(eds.get("raster_um", BLOCKS["eds"]["raster_um"].default))
+            if side >= float(acq["hfw_um"]):
+                errors.append(f"eds.raster_um {side:g} µm is not smaller than the field ({acq['hfw_um']:g} µm): a "
+                              "smaller square, or a wider field")
+        if (s.get("sample") or {}).get("insulating"):
+            if spots and eds.get("beam") == "spot":
+                warnings.append("sample.insulating with eds.beam spot: a parked beam charges an insulator at once "
+                                "(2026-12-07: the rate fell 51 000 -> 9 000 cps); eds.beam raster, or field spectra")
+            sp_ = setup.get("spot")
+            if sp_ == "Map" or (isinstance(sp_, (int, float)) and sp_ > 4.5):
+                warnings.append("sample.insulating at a high current: charging and pile-up; spot Point (4.3) or "
+                                "lower (light elements: ~5-20 kcps in all)")
         n = max(len(spots), 1) * eds.get("repeats", 1)
         if kind == "eds_grid":
             g = (s.get("eds_grid") or {}).get("grid")

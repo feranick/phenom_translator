@@ -488,6 +488,17 @@ class FakeAdapter(Adapter):
         set_state(viewing_mode=vm, spots=int(s.get("spots", 0)) + 1)
         return self.viewing_mode()
 
+    def eds_raster(self, center, scale):
+        s = self._sem("the raster")
+        before = s["viewing_mode"]
+        if before.get("scan_mode") != "Spot" and not s.get("view_before"):
+            set_state(view_before=copy.deepcopy(before))
+        vm = {**before, "scan_mode": "Imaging", "center": [float(center[0]), float(center[1])], "size_px": [128, 128],
+              "scale": float(scale), "frames": 1}
+        vm.pop("outside", None)
+        set_state(viewing_mode=vm, rasters=int(s.get("rasters", 0)) + 1)
+        return self.viewing_mode()
+
     def eds_scan(self, center=(0.0, 0.0), size_px=None):
         b = self.s.get("view_before") or {}
         vm = {**self.s["viewing_mode"], "scan_mode": "Imaging", "center": [float(center[0]), float(center[1])]}

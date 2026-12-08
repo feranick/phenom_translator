@@ -336,8 +336,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             sp = e.get("spots") or []
             rep = f"{e.get('repeats', 1)} x {e.get('live_s', 2):g} s live" if e.get("repeats", 1) > 1 else \
                 f"{e.get('live_s', 2):g} s live"
-            what = (f"an SEM image, then EDS spectra at {len(sp)} spot(s) in it ({rep} each; the beam parked on "
-                    "each spot)" if sp else f"an SEM image, then an EDS spectrum over the field ({rep})")
+            raster = (e.get("beam") or ("raster" if (s.get("sample") or {}).get("insulating") else "spot")) == "raster"
+            how = (f"a {float(e.get('raster_um', 10.0)):g} µm square scanned round each spot" if raster else
+                   "the beam parked on each spot")
+            what = (f"an SEM image, then EDS spectra at {len(sp)} spot(s) in it ({rep} each; {how})"
+                    if sp else f"an SEM image, then an EDS spectrum over the field ({rep})")
         elif k == "eds_grid":
             e, g = s.get("eds") or {}, s.get("eds_grid") or {}
             nx, ny = g.get("grid", [8, 8])

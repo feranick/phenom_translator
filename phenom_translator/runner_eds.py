@@ -93,6 +93,31 @@ class _EdsMixin:
                                "parked beam has 0)")
         return beam
 
+    def _beam_mode(self, s: dict) -> str:
+        """eds.beam, or raster for a sample.insulating study, else spot (the parked beam)."""
+        e = s.get("eds") or {}
+        return e.get("beam") or ("raster" if (s.get("sample") or {}).get("insulating") else "spot")
+
+    def _raster(self, x: float, y: float, side_um: float, hfw_um: float) -> dict:
+        """A square of side_um scanned round (x, y) while the spectrum counts, instead of a parked beam: the charge
+        spreads over the square (2026-12-07, an ungrounded carbon film on glass: parked, the rate fell 51 000 ->
+        9 000 cps and the beam landed at ~1-3 kV; a 700 µm field scanned at the same 5 kV stayed sound)."""
+        t0 = time.time()
+        scale = float(side_um) / float(hfw_um)
+        frame = self.prof["ranges"].get("live_view_px") or [960, 540]
+        fw, fh = list(frame)[:2]
+        if abs(x) + scale / 2 > 0.5 + 1e-9 or abs(y) + scale / 2 > 0.5 * fh / fw + 1e-9:
+            raise RuntimeError(f"the {side_um:g} µm raster round [{x}, {y}] runs outside the scanned frame ({fw} x "
+                               f"{fh}, {hfw_um:g} µm wide): a spot further in, or a smaller eds.raster_um")
+        seen = self.a.eds_raster([x, y], scale)
+        time.sleep(self.EDS_SETTLE_S)
+        if seen.get("scan_mode") != "Imaging" or abs((seen.get("scale") or 0.0) - scale) > 0.01 * scale + 1e-6:
+            raise RuntimeError(f"the raster did not take: the scan reads {seen.get('scan_mode')} at scale "
+                               f"{seen.get('scale')} (asked: Imaging at {scale:.4f})")
+        return {"mode": "raster", "raster_um": round(float(side_um), 3), "scan_mode": seen.get("scan_mode"),
+                "center": [round(float(c), 4) for c in seen.get("center") or []], "scale": seen.get("scale"),
+                "size_px": seen.get("size_px"), "waited_s": round(time.time() - t0, 2)}
+
     def _unpark(self, s: dict, acq: dict) -> dict:
         """The scan back to Imaging right after a spot spectrum, not only at the end: a runner that dies with the
         beam parked leaves the Phenom in 'analysis mode', its UI locked and every change refused ('SEM busy') until
@@ -226,8 +251,57 @@ class _EdsMixin:
             out["charging"] = {k: v for k, v in ch.items() if k != "warning"}
             out.setdefault("warnings", []).append(ch["warning"])
             self.note(f"{tag}: {ch['warning']}")
+            self._remember_charged(tag)
+        pu = eds.pileup(r["families"], r.get("cps"))
+        if pu["sums"]:
+            out["pileup"] = pu
+            worst = max((x for x in pu["sums"] if x.get("share")), key=lambda x: x["share"], default=None)
+            if worst and worst["share"] >= eds.PILEUP_SHARE_WARN:
+                w = (f"pile-up: about {100 * worst['share']:.0f} % of {worst['on']} may be the {worst['sum']} sum peak "
+                     f"({worst['est_cps']:g} cps at {worst['at_kev']:g} keV; resolving time {pu['tau_us']:g} µs, measured "
+                     f"2026-12-07); a lower beam current cuts it in proportion: under 5 % at about "
+                     f"{pu['total_cps_for_5pct']:,} cps in all")
+                out.setdefault("warnings", []).append(w)
+                self.note(f"{tag}: {w}")
         out["_result"] = r
         return out
+
+    CHARGED = "charged_fields.json"      # per holder: fields whose spectra showed charging (newest last, 200 kept)
+
+    def _field_here(self, hfw_um=None):
+        st = self.a.stage()
+        if hfw_um is None:
+            try:
+                hfw_um = self.a.hfw()["hfw_m"] * 1e6
+            except Exception:  # noqa: BLE001
+                hfw_um = None
+        return st["x_m"], st["y_m"], hfw_um
+
+    def _remember_charged(self, tag: str, hfw_um=None):
+        """Where a spectrum charged (stage position under the SEM, the field's width): a later spectrum there is
+        warned (planning, charging note (4): a charged area not measured again by mistake)."""
+        try:
+            x, y, w = self._field_here(hfw_um)
+            mem = store.read(self.CHARGED)
+            rows = list(mem.get(self._holder_id()) or [])
+            rows.append({"x_m": x, "y_m": y, "hfw_um": w, "request": self.id, "spectrum": tag, "time": time.time()})
+            mem[self._holder_id()] = rows[-200:]
+            store.write_json(store.path(self.CHARGED), mem)
+        except Exception as e:  # noqa: BLE001 - a record only
+            self.log(f"charged_fields: {e}")
+
+    def _charged_before(self, hfw_um=None):
+        try:
+            x, y, w = self._field_here(hfw_um)
+        except Exception:  # noqa: BLE001
+            return
+        for r in reversed(store.read(self.CHARGED).get(self._holder_id()) or []):
+            reach = ((w or 0.0) + (r.get("hfw_um") or 0.0)) / 2 * 1e-6
+            if abs(r["x_m"] - x) <= reach and abs(r["y_m"] - y) <= reach and r.get("request") != self.id:
+                self.note(f"this field overlaps one where a spectrum charged ({r['spectrum']}, request "
+                          f"{r['request']}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(r['time']))}): trapped "
+                          "charge can remain; a fresh area is safer")
+                return
 
     def _spots_image(self, name: str, s: dict, set_: dict, acq: dict):
         """The image the spots are placed on (and shown on): one SEM image of the field."""
@@ -271,14 +345,19 @@ class _EdsMixin:
         spots = [[float(x), float(y)] for x, y in ((s.get("eds") or {}).get("spots") or [])]
         kv = self.a.high_tension()["kv"]
         res, files = self._spots_image(name, s, set_, acq)
+        self._charged_before(set_.get("hfw_um"))
         self._eds_view()
         out_spots = []
         self._partial = {"name": name, "kind": "eds_point", "setup": set_, "points": out_spots,
                          "of": max(len(spots), 1), **({"move": moved} if moved else {})}
         try:
             if spots:
+                mode = self._beam_mode(s)
+                side = float((s.get("eds") or {}).get("raster_um", 10.0))
+                hfw_um = set_.get("hfw_um") or self.a.hfw()["hfw_m"] * 1e6
                 for n, (x, y) in enumerate(spots, 1):
-                    beam = self._park(x, y, self._spot_frame(s, acq))
+                    beam = (self._raster(x, y, side, hfw_um) if mode == "raster"
+                            else self._park(x, y, self._spot_frame(s, acq)))
                     sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                     beam["after"] = self._unpark(s, acq)
                     tag = f"{name}_s{n:02d}"
