@@ -121,9 +121,22 @@ def ended_info(started_at, sid: str | None = None) -> dict | None:
 
 
 def _usage(d: dict, outcome: str, end_t: float):
-    facility.record_usage({"type": "session", "user": d.get("user"), "start": _iso(d.get("started_at") or end_t),
-                           "end": _iso(end_t), "minutes": round((end_t - (d.get("started_at") or end_t)) / 60.0, 2),
-                           "requests": d.get("requests", 0), "outcome": outcome})
+    start, end = _iso(d.get("started_at") or end_t), _iso(end_t)
+    facility.record_usage({"type": "session", "user": d.get("user"), "start": start, "end": end,
+                           "minutes": round((end_t - (d.get("started_at") or end_t)) / 60.0, 2),
+                           "requests": d.get("requests", 0), "beam_on_s": _beam_on(d.get("user"), start, end),
+                           "outcome": outcome})
+
+
+def _beam_on(user, start: str, end: str):
+    """The beam-on time of the session's requests (their usage lines, started within it), or None if none says."""
+    try:
+        rows = [r for r in facility.read_usage(start[:10], end[:10], user)
+                if r.get("type") == "request" and start <= str(r.get("start") or "") <= end]
+    except Exception:  # noqa: BLE001 - a record only
+        return None
+    vals = [float(r["beam_on_s"]) for r in rows if isinstance(r.get("beam_on_s"), (int, float))]
+    return round(sum(vals), 1) if vals else None
 
 
 def other_holder(user: str) -> dict | None:

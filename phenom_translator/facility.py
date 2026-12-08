@@ -697,6 +697,7 @@ def request_usage(folder: Path, req: dict, results: dict, state: str) -> dict:
         mins = None
     return {"type": "request", "access": access()["mode"], "request": folder.name, "folder": str(folder),
             "start": start, "end": end, "minutes": mins, "acquisition_s": round(acq, 1),
+            "beam_on_s": results.get("beam_on_s"),
             "kinds": sorted({(s or {}).get("kind") for s in studies.values() if isinstance(s, dict)} - {None}),
             "studies": len(studies), "outcome": state}
 
@@ -738,7 +739,8 @@ def read_usage(since: str | None = None, until: str | None = None, user: str | N
     return rows
 
 
-CSV_COLUMNS = ("type", "user", "request", "start", "end", "minutes", "acquisition_s", "kinds", "studies", "outcome")
+CSV_COLUMNS = ("type", "user", "request", "start", "end", "minutes", "acquisition_s", "beam_on_s", "kinds", "studies",
+               "outcome")
 
 
 def usage_csv(rows: list) -> str:
@@ -746,5 +748,6 @@ def usage_csv(rows: list) -> str:
     w = csv.writer(buf)
     w.writerow(CSV_COLUMNS)
     for r in rows:
-        w.writerow([";".join(r.get(c) or []) if c == "kinds" else r.get(c, "") for c in CSV_COLUMNS])
+        w.writerow([";".join(r.get(c) or []) if c == "kinds" else "" if r.get(c) is None else r.get(c)
+                    for c in CSV_COLUMNS])
     return buf.getvalue()

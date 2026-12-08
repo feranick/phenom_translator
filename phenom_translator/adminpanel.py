@@ -405,8 +405,8 @@ function render(){
      <p><label><input type="checkbox" id="stopReq" ${ro}> Also stop the request that is running</label> <button id="endSess" ${ro}>End this session</button></p>`:`<p class="tag">No session runs (sessions from a user's own computer come with the next step).</p>`)+`</section>`;
   h+=`<section><h2>Usage</h2><p>From <input type="date" id="u_since" value="${F.since}"> to <input type="date" id="u_until" value="${F.until}">
     account <input type="text" id="u_user" value="${esc(F.user)}"> <button id="filt">Show</button> <a href="/usage.csv?${new URLSearchParams({k:KEY,...F})}">Download CSV</a></p>
-    <div class="scroll"><table><tr><th>Type</th><th>Account</th><th>Request</th><th>Start</th><th>End</th><th>Min</th><th>Acquisition s</th><th>Kinds</th><th>Outcome</th></tr>`+
-    S.usage.map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.user)}</td><td>${esc(r.request||"")}</td><td>${esc(r.start)}</td><td>${esc(r.end)}</td><td class="n">${r.minutes??""}</td><td class="n">${r.acquisition_s??""}</td><td>${esc((r.kinds||[]).join(", "))}</td><td>${esc(r.outcome)}</td></tr>`).join("")+
+    <div class="scroll"><table><tr><th>Type</th><th>Account</th><th>Request</th><th>Start</th><th>End</th><th>Min</th><th>Acquisition s</th><th>Beam on s</th><th>Kinds</th><th>Outcome</th></tr>`+
+    S.usage.map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.user)}</td><td>${esc(r.request||"")}</td><td>${esc(r.start)}</td><td>${esc(r.end)}</td><td class="n">${r.minutes??""}</td><td class="n">${r.acquisition_s??""}</td><td class="n">${r.beam_on_s??""}</td><td>${esc((r.kinds||[]).join(", "))}</td><td>${esc(r.outcome)}</td></tr>`).join("")+
     `</table></div><p class="tag">${S.usage_total} lines${S.usage_total>S.usage.length?" (the newest "+S.usage.length+" shown; the CSV has all)":""}</p></section>`;
   h+=`<section><h2>Changes</h2><table>`+S.changes.map(c=>`<tr><td>${esc(c.time)}</td><td>${esc(c.by)}</td><td>${esc(c.change)}</td></tr>`).join("")+`</table></section>`;
   $("main").innerHTML=h;

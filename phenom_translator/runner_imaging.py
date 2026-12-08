@@ -128,7 +128,23 @@ class _ImagingMixin:
         self.check()
         dt = round(time.time() - t0, 2)
         files = self._save(name, res, {"navcam": nc, "seconds": dt})
-        return {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
+        out = {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
+        if not nc.get("overview") and res.get("array") is not None:
+            # 2026.12.07.12: the holder's socket holes on it map it to the stage, so a point picked on it can be
+            # gone to (move.image); its side file keeps the geometry
+            from . import images
+            try:
+                g = images.socket_geometry(res["array"], res.get("meta"), images._sockets(self.prof))
+                side = self.folder / f"{name}.json"
+                store.write_json(side, {**store.read_json(side), "geometry": g})
+                out["socket_fit"] = {k: g[k] for k in ("sockets_used", "rms_mm", "residual_mm")}
+                if g["residual_mm"] > 1.0:
+                    out["warning"] = (f"a socket is {g['residual_mm']} mm off the fit: a move from this image may be "
+                                      "that far off")
+            except Exception as e:  # noqa: BLE001 - the image is the result; the mapping is extra
+                out["socket_fit_error"] = (f"{e}: points on this image cannot be gone to (move.image); the NavCam "
+                                           "overview, once calibrated, or an SEM image can")
+        return out
 
     def run_move(self, name: str, s: dict) -> dict:
         self.need_device("Sem")              # moves are made under the SEM (the NavCam's stage reading is not the

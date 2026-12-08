@@ -919,7 +919,7 @@ From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot r
    form; one spectrum of a C-N-O reference (Kapton or melamine) at 5 kV would calibrate it: a calibration target
    `light_elements`. (c) A peak near 0.93 keV, "unexplained", in every spectrum of the films: find what it is (Cu L
    from the chamber, a sum peak) and fit or name it.
-4. **Usage and navigation.** (a) Beam-on time in the usage line and CSV (ls6t has the same open): the time the sample
+4. **Usage and navigation** (done in 2026.12.07.12: beam-on time from the watchdog's reads; a plain NavCam image fitted to the holder by its socket holes, 29 sockets, rms 0.27 mm on the 7 Dec image). (a) Beam-on time in the usage line and CSV (ls6t has the same open): the time the sample
    is under the SEM during a request (Nicola, 2026-12-07); phnt cannot blank the beam on the XL. (b) Move targets on
    a plain NavCam image (`move.image` refuses one now): the holder's sockets visible in it give the mapping (an affine
    fit; by hand on 2026-12-07, 31 sockets, rms 0.3 mm).

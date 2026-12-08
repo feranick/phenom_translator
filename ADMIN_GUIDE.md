@@ -127,14 +127,18 @@ call reads the policy. A request that is already running keeps the caps it was v
 ```json
 {"type": "request", "user": "WIN\\jdoe", "access": "user", "request": "run_20261203_144225_2dbaa0",
  "start": "2026-12-03 14:42:25", "end": "2026-12-03 14:43:23", "minutes": 0.97, "acquisition_s": 12.4,
- "kinds": ["image"], "studies": 1, "outcome": "done"}
+ "beam_on_s": 41.5, "kinds": ["image"], "studies": 1, "outcome": "done"}
 ```
 
-`acquisition_s` is the time spent taking images and spectra. A session adds a line of its own:
+`acquisition_s` is the time spent taking images and spectra. `beam_on_s` (from 2026.12.07.12) is the time the sample
+was under the SEM during the request, the beam on it: phnt cannot blank the XL's beam, so this is the beam time a
+request costs, moves, focusing and waits included. The watchdog measures it (it reads the operating mode every 0.5 s);
+empty when the watchdog had no connection of its own. A session adds a line of its own, with the beam-on time of its
+requests:
 
 ```json
 {"type": "session", "user": "WIN\\jdoe", "start": "2026-12-03 14:30:02", "end": "2026-12-03 16:10:40",
- "minutes": 100.6, "requests": 4, "outcome": "ended at the Phenom"}
+ "minutes": 100.6, "requests": 4, "beam_on_s": 1210.4, "outcome": "ended at the Phenom"}
 ```
 
 ## 6. Sessions

@@ -166,7 +166,7 @@ BLOCKS = {
         "to_home": F("bool", "go back to the home spot", default=False),
         "stay": F("bool", "the new position becomes home", default=False),
         "mode": F("choice", "backlash; auto, raw: not backlash-corrected, less accurate", choices=("backlash", "auto", "raw")),
-        "image": F("str", "or a point of an image \"<request>/<name>\" (overview: navcam_offset first)"),
+        "image": F("str", "or a point of an image \"<request>/<name>\" (SEM, NavCam; overview: navcam_offset first)"),
         "at": F("pair", "with image: [x, y], fractions of width, height from top-left",
                 lo=0.0, hi=1.0),
     },

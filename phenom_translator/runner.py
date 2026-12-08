@@ -113,6 +113,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self.started = time.time()
         self._watch_thread = None
         self._watch_info = {"reads": 0, "read_errors": 0, "last_error": None}
+        # beam-on time (2026.12.07.12): the time the sample is under the SEM, the beam on it (phnt cannot blank the
+        # XL's beam), from the watchdog's reads of the operating mode every 0.5 s
+        self.beam_on_s = 0.0
+        self._sem_since = None
         self.home = None            # stage (x_m, y_m): where offsets count from
         self.stroke = None
         self._moving = False
@@ -210,6 +214,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 try:
                     q = w.quick()
                     self._watch_info["reads"] += 1
+                    self._beam_tick(q.get("operational_mode"))
                     if q.get("door") == "Open":
                         self.trip("the sample door opened")
                     elif q.get("instrument_mode") not in (None, "Operational"):
@@ -223,6 +228,16 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     self._watch_info["read_errors"] += 1
                     self._watch_info["last_error"] = f"{type(e).__name__}: {e}"
             self._watch_done.wait(every_s)
+
+    def _beam_tick(self, om, now: float | None = None):
+        """Adds the time since the last read to beam_on_s when both reads found the sample under the SEM."""
+        now = time.monotonic() if now is None else now
+        if om in SEM_MODES:
+            if self._sem_since is not None:
+                self.beam_on_s += now - self._sem_since
+            self._sem_since = now
+        elif om is not None:
+            self._sem_since = None
 
     def _watch_files(self, every_s: float = 0.25):
         """The STOP files alone, on a thread of their own: the instrument reads (a second PyPhenom connection) can
@@ -1211,6 +1226,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         self.results["exclusive_release_error"] = f"{type(e).__name__}: {e}"
             self.results["exclusive"] = exclusive
             self.results["watchdog"] = dict(self._watch_info)
+            # the watchdog reads the mode: without its connection the time is not known (None), not 0
+            self.results["beam_on_s"] = round(self.beam_on_s, 1) if self._watch_info["reads"] else None
             self.results["seconds"] = round(time.time() - self.started, 1)
             ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok"))
             self.results["state"] = final
