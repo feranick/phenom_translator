@@ -515,6 +515,22 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 on = False
             if not on:
                 tail.append("the SED is switched on for " + ", ".join(seds) + " and off again at the end")
+        crs = [c for c in dict.fromkeys((self.studies[n].get("setup") or {}).get("charge_reduction") for n in names)
+               if c]
+        if crs:
+            try:
+                cr_now = (self.a.charge_reduction() or {}).get("target")
+            except Exception:  # noqa: BLE001
+                cr_now = None
+            to = [c for c in crs if c != cr_now]
+            if to:
+                said = " then ".join("high vacuum (charge reduction Off)" if c == "Off" else f"charge reduction {c}"
+                                     for c in to)
+                tail.append(f"the vacuum is switched to {said} (up to {self.CR_SETTLE_S / 60:.0f} min to settle"
+                            + ("; the chamber's air adds some N and O to EDS spectra"
+                               if any(c != "Off" for c in to) else "")
+                            + (f") and back to {'high vacuum' if cr_now == 'Off' else 'charge reduction ' + cr_now} "
+                               "at the end" if cr_now else ")"))
         # the automatic contrast is not said when the studies turn it off (2026-12-03: said with auto_contrast false)
         auto = [n for n in names if (self.studies[n].get("setup") or {}).get("auto_contrast") is not False]
         # a select that leaves the sample under the other device keeps that device's WD, field and contrast
@@ -809,8 +825,27 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             return float(pre[v])
         return float(v)
 
+    CR_SETTLE_S = 240.0     # the vacuum after a charge-reduction switch, at most
+
     def setup(self, s: dict) -> dict:
         setup, out = s.get("setup") or {}, {}
+        if setup.get("charge_reduction"):
+            # 2026-12-08, sample 5 (a film that charged on glass, grounded or not): setup.charge_reduction passed the
+            # validation and was never applied outside a survey; the operator found no switch in the UI (Advanced)
+            want = setup["charge_reduction"]
+            now = (self.a.charge_reduction() or {}).get("target")
+            if now != want:
+                if self.found is not None and "charge_reduction" not in self.found:
+                    self.found["charge_reduction"] = now
+                self.changed.add("charge_reduction")
+                self.state(message=f"the vacuum to charge reduction {want}: waiting for it to settle "
+                                   f"(up to {self.CR_SETTLE_S / 60:.0f} min)")
+                self.a.set_charge_reduction(want)
+                out["vacuum"] = self.wait_vacuum(timeout_s=self.CR_SETTLE_S)
+                self._view_changed = True
+                self.state(message=None)
+            out["charge_reduction"] = want
+            self._eds_vacuum = want
         if "kv" in setup:
             want = self._preset("kv", setup["kv"])
             try:
@@ -903,6 +938,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 done["view_detector"] = self.a.set_view_detector(f["detector"])
             except Exception as e:  # noqa: BLE001
                 errors["view_detector"] = f"{type(e).__name__}: {e}"
+        if "charge_reduction" in self.changed and f.get("charge_reduction"):
+            try:
+                done["charge_reduction"] = self.a.set_charge_reduction(f["charge_reduction"]).get("target")
+            except Exception as e:  # noqa: BLE001
+                errors["charge_reduction"] = f"{type(e).__name__}: {e}"
         if "cb" in self.changed and f.get("cb"):
             try:
                 done["contrast_brightness"] = self.a.set_contrast_brightness(f["cb"]["contrast"],
@@ -1221,7 +1261,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 if policy == "study":
                     self.confirm([name])
                 s = self.studies[name]
-                self.state(state="running", study=name, index=i, of=len(names), question=None)
+                self.state(state="running", study=name, index=i, of=len(names), question=None, message=None)
                 self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
                 t0 = time.time()
                 self._partial = None

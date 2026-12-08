@@ -269,7 +269,9 @@ class _EdsMixin:
         if cr and cr != "Off":
             # 2026-12-03, rock salt at 10 kV, charge reduction Low (9.7 Pa): ~690 cps in all, Cl missing on a crystal
             out["warning"] = (f"charge reduction {cr}: the gas scatters the beam (a skirt around the spot) and cuts the "
-                              "count rate; elements around the spot can show and weak lines can be missed")
+                              "count rate; elements around the spot can show and weak lines can be missed; the "
+                              "chamber's air adds N and O of its own: compare with a reference measured under the "
+                              "same vacuum")
         if sp.get("stability"):
             out["stability"] = sp["stability"]
         ch = eds.charging_signs(sp, float(kv), sp.get("stability"))     # the beam's kV as set, not the spectrum's
