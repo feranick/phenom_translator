@@ -644,7 +644,8 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     if res:
         out["results"] = {n: {k: v for k, v in r.items() if k != "meta"} for n, r in res.get("studies", {}).items()}
         for k in ("placed", "sem_online", "arrivals", "restored", "restore_errors", "stopped", "stop",
-                  "stopped_during", "error", "confirmations", "exclusive", "watchdog", "interrupted", "session_ended_during_run"):
+                  "stopped_during", "error", "confirmations", "exclusive", "watchdog", "beam_on_s", "interrupted",
+                  "session_ended_during_run"):
             if k in res:
                 out[k] = res[k]
     return out

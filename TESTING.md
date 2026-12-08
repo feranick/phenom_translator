@@ -572,6 +572,46 @@ start ("phnt's record of HH:MM") and the right new start. (c) (b)'s request run:
 (d) E3 (b) again on the film: spot 1's kind of fall flagged; `continuum_end_kev` on a sound sample at 5 and 15 kV
 (recorded, for the threshold). Pass: (a)-(c); (d) recorded.
 
+**E4 results, 2026-12-07 (.12, Nicola at the XL, the bare 36-stub holder; its face is electroless NiP):** (a) **pass**:
+run_20261207_214041_6028fe, under the SEM, a `stay` move of 500 µm: "the start is where the stage is: (-8.097, 2.196)
+mm; the new start (-7.597, 2.196) mm", as status read; it ended there (error 0.0 µm). (b) **pass**: after
+run_20261207_215041_9ea8b9 (`select` NavCam), status warned that the reading (0.007, -0.014) mm is the NavCam's and gave
+`stage_under_navcam.sem_stage_mm` (-7.597, 2.196), recorded 21:53; run_20261207_215403_ce6288's question named "the
+start is the stage's last position under the SEM (phnt's record of 21:53 ...): (-7.597, 2.196) mm". Its distance was
+from the NavCam's reading ("up to 55.73 mm"; ~62 mm from the start) and its image moves gave fractions only: both fixed
+in .13. (c) **pass**: its EDS study at `eds.at_um` [0, 0] went to (0, 0) µm from that start (error 0.0 µm), and the stage
+was put back there. (d) **recorded** on the NiP face: `continuum_end_kev` 5.0 at 5 kV (three spectra), 14.6 at 15 kV;
+the film's kind of fall not retried (no film loaded).
+
+**S1-S4 The 7 Dec next steps at the XL** (2026.12.07.9-.12; planning.md). S1 (.9): (a) `eds_point` with `eds.at_um` as a
+request's first SEM study, sent under the NavCam: counts; (b) the question names the `eds.at_um` move; (c) a focus sweep
+with no detail: "focus not found", the WD put back. S2 (.10): (a) `eds.beam` raster on a conductive sample: the beam
+reported scanned at raster_um / field, the count rate as a parked beam's; (b) `sample.insulating` on a film: no
+charging signs where a parked beam had them; a field that charged is named by a later request there. S3 (.11): (a) every
+spectrum has `approx_composition`; (b) a `light_elements` calibration on Kapton at 5 kV: kept, the reference reads back
+within 1 wt %; (c) the films' 0.93 keV peak: where the Cu is. S4 (.12): (a) a plain NavCam image fitted to its sockets;
+(b) moves picked on it land on the feature (hole edges measured under the SEM); (c) `beam_on_s` in results, status, the
+usage line and CSV.
+
+**S1-S4 results, 2026-12-07 evening (.12, the bare holder):** S1 (a) **pass** (run_20261207_215403_ce6288 a00_eds: the
+SEM selected first, a spectrum counted); (b) **pass** ("the stage to (0, 0) µm from the start, then an SEM image ...");
+(c) not tried (needs a featureless field). S2 (a) **pass** (run_20261207_214041_6028fe, 5 kV, spot Point, on NiP:
+`3_raster5` scanned, Imaging at scale 0.1, 7 175-7 213 cps; `4_parked5` 7 208-7 293 cps: within 1 %); every spectrum
+had `pileup` (C + C 0.2 cps here); (b) not tried (no insulator loaded). S3 (a) **pass**: NiP read Ni 73-80, C 14-20,
+P 3-5 wt % at 5 and 15 kV (C from contamination). Found: at 5 kV O Ka (0.513 keV as read) was named V La, O the
+alternative (V K not excited, nothing to rule V out); at 15 kV it was O: fixed in .13 (C, N, O K win over an L or M line
+nothing confirms). (b) not tried (no Kapton or melamine). (c) **settled**: no Cu on the holder or anything the 15 kV
+spectrum reached (no Cu Ka at 8.05 keV; Cu L at 5 kV would hide under Ni L), so the films' Cu La is theirs: they hold
+copper phthalocyanine (Nicola). S4 (a) **pass**: run_20261207_214407_f162e8, the empty holder at 912 px, 46 sockets,
+rms 0.204 mm, the worst 0.416 mm (27, 28, p, 32-35 left out: glass or debris in them). (b) **pass, to ~0.15-0.6 mm**:
+run_20261207_215403_ce6288 moved to the points 1.5 mm E, W, N, S of holes i, 1 and 36 picked on it, an 800 µm image at
+each; the bore edges fitted with a circle (radius 1.60 mm, rms 13 µm on hole 36): hole 36 0.14 mm from where it was
+aimed, hole i ~0.4 mm (its north image too dark to use), hole 1 ~0.55 mm (its east and north edges outside their
+images). The holder map is the nominal xl-36 grid: the holes measured lie up to ~0.4 mm from it and the corners ~1 %
+further apart, which the fit takes as truth: recording i, 1 and 36 as the map's references (`holder_grid` with
+references: i (0.06, 0.04), 1 (-38.72, 38.49), 36 (38.79, -38.59) mm) should remove most of it. (c) **partly**: the runs
+wrote `beam_on_s` but `study_status` did not show it (fixed in .13); no facility here, so no usage line to check.
+
 **M7 A whole holder, unattended.** Three or more stubs, unsupervised: true, Claude choosing regions from each stub's
 contact sheet, images at two fields, EDS where planned, then the report. Pass: every stub done or said why not, the
 time within ~30 % of the estimate, nothing outside the survey, everything put back at the end.
@@ -708,6 +748,11 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| E4 | 2026-12-07 | 2026.12.07.12 | **pass** | (a)-(c) pass, (d) recorded: see E4 results (the bare holder); the question's distance from the NavCam's reading and image moves without mm: fixed in .13 |
+| S1 | 2026-12-07 | 2026.12.07.12 | pass (a, b) | `eds.at_um` first under the NavCam, and named in the question; (c) not tried |
+| S2 | 2026-12-07 | 2026.12.07.12 | pass (a) | raster on NiP: scale 0.1, the count rate within 1 % of a parked beam's; (b) not tried (no insulator) |
+| S3 | 2026-12-07 | 2026.12.07.12 | pass (a, c) | composition in every spectrum; O Ka named V La at 5 kV (fixed in .13); no Cu on the holder: the films' Cu is copper phthalocyanine; (b) not tried (no Kapton) |
+| S4 | 2026-12-07 | 2026.12.07.12 | **pass** (a, b) | 46 sockets, rms 0.20 mm; moves from the NavCam image land 0.14-0.6 mm from the holes (the nominal holder map the main part); `beam_on_s` not in study_status (fixed in .13) |
 | T0 | 2026-11-23 | 2026.11.23.1 | pass | Python 3.12.2, PyPhenom 2.1.0 found by plain import (`C:\Program Files\Python312\DLLs`), mcp 2.3.0; installed from the GitHub zip; run as `python`. Venv not tried |
 | T1 | 2026-11-23 | 2026.11.23.3 | not observed | no Standby during the watch: rerun with .5 |
 | T2 | 2026-11-23 | 2026.11.23.1 | pass | live SEM, 15 kV, spot 5.1, WD 3.9 mm, HFW 620.75 µm; no read errors; `can_image`, `eds_ready` true. Found: vacuum not stable (target Off, 12.9 Pa) and SED NotAllowed without a warning; holder name `XL Manual Height` (fixed in .2) |

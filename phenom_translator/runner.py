@@ -78,6 +78,17 @@ from .runner_lock import (
 )
 
 
+def _image_point_mm(m: dict) -> str:
+    """', stage (X, Y) mm' for a move to a point of an image (the question named only the fractions: at the XL,
+    2026-12-07); '' when the image's geometry cannot be read."""
+    try:
+        from . import images
+        X, Y = images.point_mm(images.geometry(*str(m["image"]).split("/", 1)), m["at"])
+        return f", stage ({X:.3f}, {Y:.3f}) mm"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def note(self, warning: str):
         """A warning for the study now running, put in its result's warnings at its end (and in the log): what the
@@ -267,9 +278,16 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def _offsets(self, s: dict) -> list:
         origin = None
         if s.get("kind") == "move" and (s.get("move") or {}).get("image"):
+            # from the start: under the SEM the stage as read; elsewhere its last position under the SEM (the
+            # NavCam's reading is a fixed position: at the XL, 2026-12-07, the question said "up to 55.7 mm" for
+            # moves up to ~62 mm from the start)
             try:
-                st = self.a.stage()
-                origin = (st["x_m"], st["y_m"])
+                if self.a.operational_mode() not in SEM_MODES:
+                    mem = sem_stage(self._holder_id())
+                    origin = (mem["x_m"], mem["y_m"]) if mem else None
+                if origin is None:
+                    st = self.a.stage()
+                    origin = (st["x_m"], st["y_m"])
             except Exception:  # noqa: BLE001
                 origin = None
         return study_offsets(s, self.prof, origin)
@@ -302,7 +320,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             m = s.get("move") or {}
             what = ("the stage back to the start" if m.get("to_home") else
                     f"the stage to the point ({m['at'][0]:.3f}, {m['at'][1]:.3f}) of image {m['image']}"
-                    if m.get("image") else
+                    + _image_point_mm(m) if m.get("image") else
                     f"the stage to ({m.get('x_um', 0)}, {m.get('y_um', 0)}) µm from the start"
                     + (", which becomes the new start" if m.get("stay") else ""))
             if m.get("mode") in ("auto", "raw"):

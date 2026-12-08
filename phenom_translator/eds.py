@@ -387,6 +387,18 @@ def _heavier_missing(el: str, fam: str, kv: float, e_top: float, mn: float, near
     return None
 
 
+def _confirmable(el: str, fam: str, kv: float, e_top: float) -> bool:
+    """A heavier family of el (K before L before M) excited (overvoltage >= 1.5) with its main line inside the
+    spectrum: there to confirm (or rule out) el's fam line."""
+    fams = lines_for(el)
+    order = ["K", "L", "M"]
+    for hf in order[:order.index(fam)]:
+        hd = fams.get(hf)
+        if hd and hd["lines"][0][1] < e_top * 0.98 and _excited(hd["edge_ev"], kv) >= 1.5:
+            return True
+    return False
+
+
 def _is_sum(p, big, mn, share):
     """p at the energy of two of the large peaks big added (a pile-up), and under share of the smaller one's area.
     A sum peak is broader than a line there, and a large peak's centroid may blend two lines (W Ma and Mb)."""
@@ -450,7 +462,8 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
                 confirm = sum(1 for nm, le, w in d["lines"][1:] if w >= 0.3 and le < e_top and
                               abs(le - main[1]) > fm and [j for j in near(le, _tol(le, mn)) if j != i])
                 score = -min(abs(main[1] - e), abs(ref - e)) / tol + (0.3 if el in COMMON else 0.0) + 0.3 * confirm
-                options.append((score, el, fam, main, confirm))
+                unconf = fam != "K" and not confirm and not _confirmable(el, fam, kv, e_top)
+                options.append((score, el, fam, main, confirm, unconf))
         if not options:
             continue
         # a small peak where two large ones add up, with no other line of its element to confirm it, is their sum
@@ -459,7 +472,16 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
             explained[i] = "sum peak"
             continue
         options.sort(key=lambda o: -o[0])
-        score, el, fam, main, _ = options[0]
+        # an L or M line that nothing can confirm (its heavier family not excited inside the spectrum, no other line
+        # of it seen) gives way to C, N or O K about as close: they are in nearly every sample (at the XL, 2026-12-07,
+        # 5 kV on NiP: O Ka named V La, 14 eV apart; at 15 kV, V K excited and missing, it was O). Not to any K line:
+        # Fe L at 5 kV is not F K
+        if options[0][5]:
+            light = [o for o in options if o[1] in ("C", "N", "O") and o[2] == "K" and o[0] > options[0][0] - 0.35]
+            if light:
+                options.remove(light[0])
+                options.insert(0, light[0])
+        score, el, fam, main = options[0][:4]
         alts = [f"{o[1]} {o[3][0]}" for o in options[1:] if o[0] > score - 0.6]
         chosen.append({"element": el, "family": fam, "line": main[0], "line_ev": main[1], "peak_ev": e,
                        "alternatives": alts})
