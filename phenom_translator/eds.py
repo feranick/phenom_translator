@@ -174,10 +174,56 @@ CHARGING_RATE_SPREAD = 0.15     # the count rate between repeats varying more th
 CHARGING_RATE_DRIFT = 0.10      # or its last repeat this far from its first (a steady fall), well beyond counting
 
 
-def continuum_end_kev(spec: dict, kv: float, bin_kev: float = 0.2) -> float | None:
-    """Where the spectrum's counts end (the Duane-Hunt limit, roughly): the highest 0.2 keV bin below the beam energy
-    whose counts stand clear of what lies above the beam energy (pile-up and noise only). A line counts as well as the
-    continuum: either means electrons landed with at least that energy. None when there are too few counts."""
+def continuum_end_kev(spec: dict, kv: float) -> float | None:
+    """The beam's landing energy from the continuum (the Duane-Hunt limit): Kramers' bremsstrahlung, counts x E, falls
+    linearly to zero at the landing energy; fitted (weighted, the lines left out by clipping) over 0.45-1.0 of it and
+    extrapolated to zero, iterated from the threshold estimate below. Unbiased whatever the counts (simulated: within
+    0.1 keV from 28 000 to 360 000 counts, C or NiP, 5 and 15 kV). 2026-12-08: the threshold estimate alone read 4.0-4.4
+    keV on sound carbon films with 27 000-100 000 counts (4.6-5.0 with 360 000): their continuum near the beam energy is
+    a few counts a bin. None with too few counts; the threshold estimate when the fit cannot be made."""
+    rough = _continuum_end_threshold(spec, kv)
+    if rough is None:
+        return None
+    if rough < 1.5:     # below ~1.5 keV the fit range holds C/N/O/Cu L and the window's edge: the fit reads high
+        return rough
+    fit = _duane_hunt_fit(spec, kv, rough)
+    return fit if fit is not None else rough
+
+
+def _duane_hunt_fit(spec: dict, kv: float, rough: float, bin_kev: float = 0.1) -> float | None:
+    c = np.asarray(spec["counts"], dtype=float)
+    e = energies(spec) / 1000.0
+    edges = np.arange(0.2, kv + 1.5 + bin_kev, bin_kev)
+    y, _ = np.histogram(e, bins=edges, weights=c)
+    m = (edges[:-1] + edges[1:]) / 2
+    e0 = min(kv, rough + 0.3)
+    for _ in range(8):
+        sel = (m >= 0.45 * e0) & (m <= e0 + 0.2)
+        if sel.sum() < 5 or y[sel].sum() < 200:
+            return None
+        Y, X = y[sel] * m[sel], m[sel]
+        w = 1.0 / (y[sel] * m[sel] ** 2 + m[sel] ** 2)
+        keep = np.ones(sel.sum(), bool)
+        a = b = 0.0
+        for _ in range(3):
+            W = np.sqrt(w[keep])
+            (a, b), *_ = np.linalg.lstsq(np.c_[X[keep], np.ones(keep.sum())] * W[:, None], Y[keep] * W, rcond=None)
+            keep = (Y - (a * X + b)) * np.sqrt(w) < 3.0         # a characteristic line stands above: left out
+            if keep.sum() < 5:
+                return None
+        if a >= 0:
+            return None
+        new = min(kv + 0.5, -b / a)
+        if abs(new - e0) < 0.01:
+            e0 = new
+            break
+        e0 = new
+    return round(float(e0), 2)
+
+
+def _continuum_end_threshold(spec: dict, kv: float, bin_kev: float = 0.2) -> float | None:
+    """Where the spectrum's counts end, roughly: the highest 0.2 keV bin below the beam energy whose counts stand clear
+    of what lies above the beam energy (pile-up and noise only). Reads low with few counts on a light matrix."""
     c = np.asarray(spec["counts"], dtype=float)
     if c.sum() < CHARGING_MIN_COUNTS:
         return None
@@ -963,7 +1009,9 @@ def suggest_line(e_ev: float, kv: float, mn: float = 130.0, exclude=()) -> str |
             if _excited(d["edge_ev"], kv) < 1.05:
                 continue
             for nm, le, w in d["lines"]:
-                if nm in ("Ka", "Kb", "La", "Lb", "Ma") and w >= 0.3 and abs(le - e_ev) <= tol:
+                # main lines only: a Kb or Lb alone, its stronger Ka or La not seen, is not what a peak is (2026-12-08:
+                # 1.03 keV on Kapton hinted Zn Lb, Zn La at 1.01 keV stronger; Na Ka 1.04 the likelier)
+                if nm in ("Ka", "La", "Ma") and abs(le - e_ev) <= tol:
                     sc = -abs(le - e_ev) / tol + (0.3 if el in COMMON else 0.0)
                     if best is None or sc > best[0]:
                         best = (sc, el, nm)

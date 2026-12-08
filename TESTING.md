@@ -785,6 +785,7 @@ stays.
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
 | S1 | 2026-12-08 | 2026.12.07.13 | pass (c) | featureless Kapton: the autofocus and a flat sweep both said so; a falling sweep set 15.43 mm (fixed in 2026.12.08.1) |
+| S2 | 2026-12-08 | 2026.12.08.3 | false flag (b), fixed in 2026.12.08.4 | the films reloaded, 5 kV spot Image: a pilot of 27 000 counts (run_20261208_121636_6fa50c) read the spectrum's end at 4.2 keV and was flagged; the 12 field spectra after it (150 000-200 000 counts each, run_20261208_121943_d02441) read 4.8-5.0 and were not. The threshold estimate falls with the counts on a light matrix: 2026.12.08.4 fits the continuum. The pilot's record then named the next request's overlapping field (as designed) |
 | S2 | 2026-12-08 | 2026.12.08.1 | **pass** (b) | at spot Map the film charged parked and under a 20 µm raster (all flagged); a later request on that field named it (run_20261208_112955_eef201) and flagged 4.2 keV of 5 |
 | S2 | 2026-12-08 | 2026.12.07.13 | not reached (b) | the S1 film at spot Point did not charge, parked or raster; the parked beam took O and N out of the film; redo at spot Map |
 | S3 | 2026-12-08 | 2026.12.08.1 | refusal **pass** (b) | uncoated Kapton landing at 3.0 keV of 5: the calibration refused with the coating advice, nothing kept; the calibration itself waits for coated Kapton |

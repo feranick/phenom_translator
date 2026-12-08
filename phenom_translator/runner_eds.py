@@ -290,7 +290,8 @@ class _EdsMixin:
         out["_result"] = r
         return out
 
-    CHARGED = "charged_fields.json"      # per holder: fields whose spectra showed charging (newest last, 200 kept)
+    CHARGED = "charged_fields.json"
+    CHARGED_KEEP_S = 8 * 3600.0     # a charged field is named for 8 h (2026-12-08: a reload moved the slides)      # per holder: fields whose spectra showed charging (newest last, 200 kept)
 
     def _field_here(self, hfw_um=None):
         st = self.a.stage()
@@ -319,12 +320,15 @@ class _EdsMixin:
             x, y, w = self._field_here(hfw_um)
         except Exception:  # noqa: BLE001
             return
+        now = time.time()
         for r in reversed(store.read(self.CHARGED).get(self._holder_id()) or []):
+            if now - float(r.get("time") or 0) > self.CHARGED_KEEP_S:
+                continue        # phnt does not see a sample exchange between requests: old records are let go
             reach = ((w or 0.0) + (r.get("hfw_um") or 0.0)) / 2 * 1e-6
             if abs(r["x_m"] - x) <= reach and abs(r["y_m"] - y) <= reach and r.get("request") != self.id:
                 self.note(f"this field overlaps one where a spectrum charged ({r['spectrum']}, request "
                           f"{r['request']}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(r['time']))}): trapped "
-                          "charge can remain; a fresh area is safer")
+                          "charge can remain; a fresh area is safer (unless the sample was moved or exchanged since)")
                 return
 
     def _spots_image(self, name: str, s: dict, set_: dict, acq: dict):
