@@ -910,7 +910,7 @@ From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot r
    either end of its sweep (S1 left place a: 6.1 mm, the lower end; the 100 µm image out of focus) came back with no
    word: warn, and say that the focus is not found.
 2. **EDS on charging samples:** the section above (done in 2026.12.07.10: raster round spots, `sample.insulating`, the pile-up estimate, charged fields remembered; eds_grid and particles still park the beam).
-3. **Light-element quantification.** (a) phnt's approximate weight % (`eds.approx_composition`, 2026.12.07.6) has no
+3. **Light-element quantification** (done in 2026.12.07.11: (a) the absorption with `mac_table.json`, an approximate composition in every spectrum; (b) `calibration.target: light_elements`, Kapton or melamine; (c) the 0.93 keV peak is most likely Cu La, now hinted; whether the Cu is in the films or the chamber is for the XL). (a) phnt's approximate weight % (`eds.approx_composition`, 2026.12.07.6) has no
    matrix correction; for C, N, O in carbon at 5 kV absorption decides it (N Ka and O Ka just above carbon's K edge:
    mu/rho 24 000 and 12 000 cm2/g, against 2 600 for C Ka; the absorption factors f ~ 0.28 N, 0.47 O, 0.81 C). Add a
    Philibert-Duncumb-Heinrich absorption correction, iterated, with a small table of mass absorption coefficients for

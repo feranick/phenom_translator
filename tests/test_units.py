@@ -85,11 +85,38 @@ def test_a_montages_page_has_its_point_index_and_a_redraw_reads_the_kv_from_its_
     assert q["kv"] == pytest.approx(15.0) and q["live_s"] == 0.5
 
 
-def test_the_page_computes_the_weight_percent_as_the_model():
-    # the page's own arithmetic, done here as the page does it: k = net / sens, weight % = 100 k / sum k
-    pts = {"Mo": {"sens": eds.sensitivity("Mo", "L", 15.0), "A": eds.ATOMIC_WEIGHT["Mo"], "v": [197.59]},
-           "S": {"sens": eds.sensitivity("S", "K", 15.0), "A": eds.ATOMIC_WEIGHT["S"], "v": [392.75]}}
-    k = {el: d["v"][0] / d["sens"] for el, d in pts.items()}
-    wt = {el: 100 * v / sum(k.values()) for el, v in k.items()}
-    ref, _ = eds.approx_composition({"Mo": 197.59, "S": 392.75}, {"Mo": "L", "S": "K"}, 15.0)
-    assert wt == pytest.approx(ref)
+def _page_wt(pt, p=0):
+    """The page's own arithmetic (relief.py), done here as the page does it: k = net / sens; then, with the
+    absorption terms, w = k / f(chi) normalised, iterated (2026.12.07.11)."""
+    E = pt["elements"]
+    k = {el: max(d["v"][p], 0) / d["sens"] for el, d in E.items() if d["sens"] > 0}
+    w = {el: v / sum(k.values()) for el, v in k.items()}
+    if pt.get("csc"):
+        for _ in range(60):
+            h = sum(w[j] * E[j]["ab"]["hA"] for j in w)
+            nw = {}
+            for el in k:
+                a, f = E[el]["ab"], 0.0
+                for wl, mu in a["lines"]:
+                    x = pt["csc"] * sum(w[j] * mu.get(j, 0) for j in w) / a["sigma"]
+                    f += wl / ((1 + x) * (1 + h / (1 + h) * x))
+                nw[el] = k[el] / f
+            t = sum(nw.values())
+            nw = {el: v / t for el, v in nw.items()}
+            d = max(abs(nw[el] - w[el]) for el in w)
+            w = nw
+            if d < 1e-8:
+                break
+    return {el: 100 * v for el, v in w.items()}
+
+
+@pytest.mark.parametrize("kv, maps, fams", [
+    (15.0, {"Mo": 197.59, "S": 392.75}, {"Mo": "L", "S": "K"}),
+    (5.0, {"C": 2949.67, "N": 187.2, "O": 169.87}, {"C": "K", "N": "K", "O": "K"}),     # a carbon film, 2026-12-07
+    (15.0, {"Si": 900.0, "O": 300.0, "Fe": 120.0}, {"Si": "K", "O": "K", "Fe": "K"})])
+def test_the_page_computes_the_weight_percent_as_the_model(kv, maps, fams):
+    pt = overlay.point_values({el: np.array([[v]]) for el, v in maps.items()},
+                              {"kv": kv, "families": fams, "live_s": 1.0})
+    assert pt["csc"] and all("ab" in d for d in pt["elements"].values())
+    ref, _ = eds.approx_composition(maps, fams, kv)
+    assert _page_wt(pt) == pytest.approx(ref, abs=0.02)

@@ -322,6 +322,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     "eds_energy": f"an EDS energy calibration on {', '.join(c.get('elements') or [])} "
                                   f"({(s.get('eds') or {}).get('repeats', 3)} x "
                                   f"{(s.get('eds') or {}).get('live_s', 10):g} s over the field; kept for this kV)",
+                    "light_elements": f"an EDS light-element calibration on {c.get('reference')} "
+                                      f"({(s.get('eds') or {}).get('repeats', 3)} x "
+                                      f"{(s.get('eds') or {}).get('live_s', 10):g} s over the field; N and O against "
+                                      "C, kept for this kV)",
                     "navcam_offset": f"the NavCam overview mapped to the stage from {len(c.get('sockets') or {})} "
                                      "sockets picked on it (nothing moves; kept for this holder type)"}.get(
                 c.get("target"), f"calibration {c.get('target')}")

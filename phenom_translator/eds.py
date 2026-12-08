@@ -12,6 +12,9 @@ Spectroscopy license; Thermo's identify and quantify are refused, so phnt does n
                            shared out by the other lines
   calibrate(spec, elems)   the energy axis' offset (and gain) from known lines: applied to phnt's peak positions,
                            never to the raw spectrum
+  approx_composition(...)  an approximate weight and atomic % (standardless): family sensitivities, the absorption in
+                           the sample (Philibert-Duncumb-Heinrich, mac_table.json), a light_elements calibration's
+                           detector efficiency where one is kept; spectrum_composition(...) from a fit, pile-up off
   write_msa / read_msa     EMSA/MAS 1.0 files (what Spectroscopy.WriteMsaFile writes; phnt writes its own so that
                            summed repeats are files too)
   plot(spec, result)       a PNG of the spectrum with its background, fit and labels
@@ -631,9 +634,15 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
     if elements:
         idn = {"elements": [{"element": el, "given": True} for el in elements], "peaks": pk, "notes": []}
         names = list(elements)
+        kv0 = float(spec.get("kv") or 15.0)
         for p in pk:
             p["is"] = next((f"{el} {nm}" for el in names for d in lines_for(el).values() for nm, le, w in d["lines"]
                             if abs(le - p["energy_ev"]) <= _tol(le, mn)), "unexplained")
+            if p["is"] == "unexplained" and p["energy_ev"] >= 500.0:
+                # what it may be, said (2026-12-07: the films' 0.93 keV peak, Cu La, only "unexplained")
+                maybe = suggest_line(p["energy_ev"], kv0, mn, exclude=names)
+                if maybe:
+                    p["maybe"] = maybe
     else:
         idn = identify(spec, pk, corr=corr, z_min=z_min)
         names = [c["element"] for c in idn["elements"]]
@@ -711,7 +720,7 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
                      else None), "_bg": bg, "_model": f["model"]}
 
 
-# ---- approximate composition (2026.12.07.6; no matrix correction) -------------------------------------------------
+# ---- approximate composition (2026.12.07.6; the absorption in the sample since 2026.12.07.11) ---------------------------------------------
 
 # standard atomic weights (IUPAC, abridged), for every element of the line table
 ATOMIC_WEIGHT = {
@@ -754,22 +763,188 @@ def sensitivity(el: str, fam: str, kv: float) -> float:
     return SHELL_ELECTRONS[fam] / 2.0 * fluorescence_yield(Z[el], fam) * q * eff / ATOMIC_WEIGHT[el]
 
 
-def approx_composition(net: dict, families: dict, kv: float) -> tuple[dict, dict]:
-    """({element: weight %}, {element: atomic %}) from net counts by family sensitivity, normalised to 100 over the
-    elements given (hydrogen and anything not fitted are left out). Approximate: no matrix correction, so light
-    elements in a heavy matrix (or under a thick absorber) read low."""
-    k = {}
+TAKEOFF_DEG = 28.5      # the XL's EDS take-off angle (PyPhenom EDX.TakeOffAngle; the profile's edx.takeoff_deg)
+MATRIX_ONLY = {"H": (1, 1.008)}     # (Z, A) of what a reference holds and EDS does not see: its matrix only
+MAC_FILE = Path(__file__).with_name("mac_table.json")
+
+
+@lru_cache(maxsize=1)
+def _mac_table() -> dict:
+    import json
+    d = json.loads(MAC_FILE.read_text(encoding="utf-8"))
+    return {el: [(np.log(np.asarray(e, float)), np.log(np.asarray(m, float)), e[0], e[-1]) for e, m in segs]
+            for el, segs in d["segments"].items()}
+
+
+def mac(absorber: str, e_kev: float) -> float | None:
+    """Mass absorption coefficient mu/rho (cm2/g) of absorber at e_kev: xraylib 4.3.0's photoionisation cross
+    section, tabulated (mac_table.json, log-log within 1.4 %; tools/make_mac_table.py makes it). None outside the
+    table (0.1-30 keV, H and the elements of ATOMIC_WEIGHT). On an edge's jump (a few eV) the nearer side is taken.
+    Checked: N Ka 24 040, O Ka 11 930, C Ka 2 630 cm2/g in carbon (xraylib: 24 041, 11 931, 2 631)."""
+    segs = _mac_table().get(absorber)
+    if not segs or not 0.1 <= e_kev <= 30.0:
+        return None
+    for lx, lm, lo, hi in segs:
+        if lo <= e_kev <= hi:
+            return float(np.exp(np.interp(math.log(e_kev), lx, lm)))
+    lx, lm, lo, hi = min(segs, key=lambda s: min(abs(e_kev - s[2]), abs(e_kev - s[3])))
+    return float(np.exp(lm[0] if abs(e_kev - lo) < abs(e_kev - hi) else lm[-1]))
+
+
+def _za(el: str):
+    return MATRIX_ONLY[el] if el in MATRIX_ONLY else (Z[el], ATOMIC_WEIGHT[el])
+
+
+def absorption(el: str, fam: str, kv: float, comp: dict, takeoff_deg: float = TAKEOFF_DEG) -> float:
+    """The share of a family's X-rays made in the sample that leave it toward the detector, f(chi), by
+    Philibert-Duncumb-Heinrich: f = 1 / ((1 + chi/sigma)(1 + h/(1+h) chi/sigma)), with chi = the sample's mu/rho at
+    the line / sin(take-off), sigma = 4.5e5 / (E0^1.65 - Ec^1.65) (keV), h = 1.2 A / Z^2 by weight. comp: the
+    sample's weight fractions (MATRIX_ONLY elements allowed; normalised here). Over the family's lines, weighted as the
+    detector sees them. 1 where nothing can be said (no such family, not excited, an absorber not in the table).
+    Carbon at 5 kV: C 0.81, N 0.28, O 0.47 (2026-12-07, the carbon films)."""
+    d = lines_for(el).get(fam)
+    if not d:
+        return 1.0
+    ec = d["edge_ev"] / 1000.0
+    if kv <= ec:
+        return 1.0
+    c = {k: float(v) for k, v in comp.items() if v and v > 0 and (k in MATRIX_ONLY or k in ATOMIC_WEIGHT)}
+    tot = sum(c.values())
+    if tot <= 0:
+        return 1.0
+    c = {k: v / tot for k, v in c.items()}
+    sigma = 4.5e5 / (kv ** 1.65 - ec ** 1.65)
+    h = sum(w * 1.2 * _za(k)[1] / _za(k)[0] ** 2 for k, w in c.items())
+    csc = 1.0 / math.sin(math.radians(takeoff_deg))
+    num = den = 0.0
+    for _, le, w in d["lines"]:
+        mus = [mac(k, le / 1000.0) for k in c]
+        if any(m is None for m in mus):
+            return 1.0
+        x = sum(c[k] * m for k, m in zip(c, mus)) * csc / sigma
+        wd = w * float(detector_eff(le / 1000.0))
+        num += wd / ((1.0 + x) * (1.0 + h / (1.0 + h) * x))
+        den += wd
+    return num / den if den else 1.0
+
+
+def approx_composition(net: dict, families: dict, kv: float, absorb: bool = True, efficiency: dict | None = None,
+                       takeoff_deg: float = TAKEOFF_DEG) -> tuple[dict, dict]:
+    """({element: weight %}, {element: atomic %}) from net counts (or rates) by family sensitivity, times the
+    detector-efficiency factor a light_elements calibration keeps for the element (efficiency, relative to C; 1 for
+    the rest), divided by the absorption in the sample (absorb; PDH, iterated with the composition to convergence),
+    normalised to 100 over the elements given (hydrogen and anything not fitted are left out). Approximate:
+    standardless, and no atomic-number or fluorescence correction. Without the absorption, N and O in carbon at 5 kV
+    read about 3x and 1.7x low (2026-12-07)."""
+    s = {}
     for el, v in net.items():
-        s = sensitivity(el, families.get(el, "K"), kv)
-        if s > 0:
-            k[el] = max(float(v), 0.0) / s
+        sv = sensitivity(el, families.get(el, "K"), kv) * float((efficiency or {}).get(el, 1.0))
+        if sv > 0:
+            s[el] = sv
+    k = {el: max(float(net[el]), 0.0) / s[el] for el in s}
     tot = sum(k.values())
     if tot <= 0:
         return {el: 0.0 for el in net}, {el: 0.0 for el in net}
-    wt = {el: 100.0 * v / tot for el, v in k.items()}
+    w = {el: v / tot for el, v in k.items()}
+    if absorb:
+        for _ in range(60):
+            new = {el: k[el] / absorption(el, families.get(el, "K"), kv, w, takeoff_deg) for el in k}
+            t = sum(new.values())
+            new = {el: v / t for el, v in new.items()}
+            done = max(abs(new[el] - w[el]) for el in w) < 1e-8
+            w = new
+            if done:
+                break
+    wt = {el: 100.0 * v for el, v in w.items()}
     n = {el: wt[el] / ATOMIC_WEIGHT[el] for el in wt}
     nt = sum(n.values()) or 1.0
     return wt, {el: 100.0 * v / nt for el, v in n.items()}
+
+
+def spectrum_composition(families, kv: float, pileup_res: dict | None = None, efficiency: dict | None = None,
+                         absorb: bool = True) -> dict | None:
+    """An approximate composition from a fit's families (fit()["families"]): each detected element by its strongest
+    family's rate, less the rate of a sum peak (pileup()) expected on that line. None with no element detected.
+    {"wt": {el: %}, "at": {el: %}, "families": {el: fam}, "pileup_removed_cps"?: {el: cps}}."""
+    best = {}
+    for f in families or []:
+        if f.get("detected") and (f.get("cps") or 0) > 0:
+            if f["element"] not in best or f["cps"] > best[f["element"]]["cps"]:
+                best[f["element"]] = f
+    if not best:
+        return None
+    net = {el: float(f["cps"]) for el, f in best.items()}
+    fams = {el: f["family"] for el, f in best.items()}
+    removed = {}
+    for row in (pileup_res or {}).get("sums", []):
+        on = row.get("on")
+        if on:
+            el, fam = on.split()
+            if fams.get(el) == fam:
+                cut = min(float(row["est_cps"]), net[el])
+                net[el] -= cut
+                removed[el] = round(removed.get(el, 0.0) + cut, 2)
+    wt, at = approx_composition(net, fams, kv, absorb=absorb, efficiency=efficiency)
+    out = {"wt": {el: round(v, 2) for el, v in sorted(wt.items(), key=lambda kv_: -kv_[1])},
+           "at": {el: round(v, 2) for el, v in sorted(at.items(), key=lambda kv_: -kv_[1])}, "families": fams}
+    if removed:
+        out["pileup_removed_cps"] = removed
+    return out
+
+
+# reference materials for the light_elements calibration: atoms in the formula
+LIGHT_REFERENCES = {
+    "kapton": ("Kapton (PMDA-ODA polyimide, C22H10N2O5)", {"C": 22, "H": 10, "N": 2, "O": 5}),
+    "melamine": ("melamine (C3H6N6)", {"C": 3, "H": 6, "N": 6}),
+}
+
+
+def reference_wt(name: str) -> dict:
+    """A reference's weight fractions (H included) from its formula."""
+    atoms = LIGHT_REFERENCES[name][1]
+    m = {el: n * _za(el)[1] for el, n in atoms.items()}
+    t = sum(m.values())
+    return {el: v / t for el, v in m.items()}
+
+
+def light_efficiency(net: dict, kv: float, reference: str, live_s: float | None = None) -> dict:
+    """The detector's efficiency for N and O relative to C, from a reference's rates (net: {el: cps}, pile-up already
+    off): the measured ratio to C over the model's (weight fraction x sensitivity x absorption in the reference, H in
+    its matrix). {el: {"factor", "rel_sigma"?}}; rel_sigma from counting (live_s: the spectrum's live time)."""
+    comp = reference_wt(reference)
+    pred = {el: comp[el] * sensitivity(el, "K", kv) * absorption(el, "K", kv, comp) for el in ("C", "N", "O")
+            if comp.get(el)}
+    out = {}
+    if (net.get("C") or 0) <= 0:
+        return out
+    for el in pred:
+        if el == "C" or (net.get(el) or 0) <= 0:
+            continue
+        row = {"factor": round((net[el] / net["C"]) / (pred[el] / pred["C"]), 4)}
+        if live_s:
+            row["rel_sigma"] = round(math.sqrt(1.0 / (net[el] * live_s) + 1.0 / (net["C"] * live_s)), 4)
+        out[el] = row
+    return out
+
+
+def suggest_line(e_ev: float, kv: float, mn: float = 130.0, exclude=()) -> str | None:
+    """The line most likely under a peak no given element explains: the main lines (Ka, Kb, La, Lb, Ma; weight >=
+    0.3) the kV excites within the identification's tolerance, common elements preferred. 'Cu La', or None.
+    (2026-12-07: the carbon films' peak near 0.93 keV, fitted with C, N, O, Si, Na, Mg given, was only "unexplained";
+    phnt's own identification names it Cu La.)"""
+    tol, best = _tol(e_ev, mn), None
+    for el in SYMBOLS:
+        if el in exclude or el in NOT_PROPOSED:
+            continue
+        for fam, d in lines_for(el).items():
+            if _excited(d["edge_ev"], kv) < 1.05:
+                continue
+            for nm, le, w in d["lines"]:
+                if nm in ("Ka", "Kb", "La", "Lb", "Ma") and w >= 0.3 and abs(le - e_ev) <= tol:
+                    sc = -abs(le - e_ev) / tol + (0.3 if el in COMMON else 0.0)
+                    if best is None or sc > best[0]:
+                        best = (sc, el, nm)
+    return f"{best[1]} {best[2]}" if best else None
 
 
 def main_family(el: str, kv: float, families=None) -> str:
@@ -1108,7 +1283,7 @@ def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200,
             elif p["is"] in ("sum peak", "Si escape"):
                 lab = "sum" if p["is"] == "sum peak" else "esc"
             else:
-                lab = p["is"]
+                lab = p["is"] + (f" ({p['maybe']}?)" if p.get("maybe") else "")
             x = int(X(p["energy_ev"]))
             yy = int(Y(float(np.interp(p["energy_ev"], e, y)))) - 22
             tw = render.text_size(lab)[0]

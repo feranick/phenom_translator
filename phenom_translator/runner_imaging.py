@@ -663,6 +663,8 @@ class _ImagingMixin:
         t = c.get("target")
         if t == "eds_energy":
             return self.run_eds_energy(name, s)
+        if t == "light_elements":
+            return self.run_light_elements(name, s)
         if t == "navcam_offset":
             return self.run_navcam_offset(name, s)
         set_, acq = self._prepare(s)

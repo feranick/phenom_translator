@@ -14,6 +14,7 @@ class _EdsMixin:
 
     # ---- phase 4: EDS ------------------------------------------------------------------------------------------
     CALIBRATION = "eds_calibration.json"     # the energy axis' correction per kV (an eds_energy calibration)
+    LIGHT = "eds_light.json"                 # per kV: N and O detector efficiency vs C (a light_elements calibration)
 
     BUSY = "the EDS detector is in use by another application (the Phenom UI's EDS?): stop it there, then run again"
 
@@ -138,6 +139,11 @@ class _EdsMixin:
         c = store.read(self.CALIBRATION).get(f"{float(kv):.1f}")
         return {"offset_ev": c["offset_ev"], "gain": c["gain"]} if c else None
 
+    def light_eff(self, kv: float) -> dict:
+        """The detector-efficiency factors (vs C) a light_elements calibration kept for this kV: {el: factor}."""
+        c = (store.read(self.LIGHT) or {}).get(f"{float(kv):.1f}") or {}
+        return {el: float(d["factor"]) for el, d in c.items() if isinstance(d, dict) and d.get("factor")}
+
     def eds_count(self, live_s: float, repeats: int, method: str = "phenom") -> dict:
         """repeats spectra of live_s each (clear, start, wait, get), summed; each checked to be a fresh spectrum
         (its real time about the live time asked: a running total would be a multiple, Q21). STOP is acted on when
@@ -226,6 +232,10 @@ class _EdsMixin:
                "counts": r["counts"], "live_s": r["live_s"], "real_s": round(float(sp.get("real_s") or 0.0), 3),
                "dead_time": r["dead_time"],
                "unidentified_kev": [round(p["energy_ev"] / 1000, 3) for p in r["peaks"] if p.get("is") == "unidentified"],
+               **({"unexplained": [{"kev": round(p["energy_ev"] / 1000, 3), **({"maybe": p["maybe"]} if p.get("maybe")
+                                                                               else {})}
+                                   for p in r["peaks"] if p.get("is") == "unexplained"]}
+                  if any(p.get("is") == "unexplained" for p in r["peaks"]) else {}),
                **({"short": True} if any(p.get("short") for p in sp.get("parts") or []) else {}),
                **({"read_again": sum(p.get("read_again", 0) for p in sp.get("parts") or [])}
                   if any(p.get("read_again") for p in sp.get("parts") or []) else {}),
@@ -263,6 +273,19 @@ class _EdsMixin:
                      f"{pu['total_cps_for_5pct']:,} cps in all")
                 out.setdefault("warnings", []).append(w)
                 self.note(f"{tag}: {w}")
+        kv_sp = float(sp.get("kv") or kv)
+        eff = self.light_eff(kv_sp)
+        comp = eds.spectrum_composition(r["families"], kv_sp, pu, eff)
+        if comp:
+            cal = (store.read(self.LIGHT) or {}).get(f"{kv_sp:.1f}") or {}
+            comp["note"] = ("approximate, standardless: normalised over the elements detected (H is not seen); "
+                            "absorption in the sample corrected (PDH); a sum peak's expected rate taken off its line; "
+                            + (f"N and O detector efficiency from the light_elements calibration ("
+                               + ", ".join(f"{el} {d['factor']:g}, {d.get('reference')} {d.get('when', '')[:10]}"
+                                           for el, d in cal.items() if isinstance(d, dict)) + ")"
+                               if eff else "detector efficiency from phnt's model (no light_elements calibration at "
+                                           f"{kv_sp:g} kV)"))
+            out["approx_composition"] = comp
         out["_result"] = r
         return out
 
@@ -652,6 +675,88 @@ class _EdsMixin:
             out["kept"] = f"{self.CALIBRATION} at {float(sp['kv']):.1f} kV"
         else:
             out["error"] = cal.get("error")
+        store.write_json(self.folder / f"{name}.json", {"study": name, **out})
+        out["files"] = {"json": f"{name}.json", **o["files"]}
+        if focus:
+            out["focus"] = focus
+        return out
+
+    def run_light_elements(self, name: str, s: dict) -> dict:
+        """The detector's efficiency for N and O against C from a reference of known formula (Kapton C22H10N2O5,
+        melamine C3H6N6): a spectrum over the field (scanned, as polymers charge under a parked beam), C, N, O
+        fitted, the C + C sum peak's expected rate taken off O, then measured N/C and O/C over the model's (with the
+        absorption in the reference, its H in the matrix). Kept per kV (eds_light.json) when the counts give each
+        factor to 10 %; every approximate composition at that kV uses them from then on."""
+        from . import eds
+        self._eds_ready()
+        self._eds_go(s)
+        c = s.get("calibration") or {}
+        ref = c.get("reference")
+        set_, acq = self._prepare(s)
+        f = s.get("focus") if "focus" in s else None
+        focus = self.focus(f, s) if f else None
+        e = dict(self._eds_settings(s), elements=["C", "N", "O"])
+        e["live_s"] = float((s.get("eds") or {}).get("live_s", 10.0))
+        e["repeats"] = int((s.get("eds") or {}).get("repeats", 3))
+        kv = self.a.high_tension()["kv"]
+        self._eds_view()
+        try:
+            self.a.eds_scan([0.0, 0.0], acq["size_px"])
+            sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
+        finally:
+            try:
+                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"scan mode: {ex}")
+        sp["kv"] = sp.get("kv") or kv
+        kvs = float(sp["kv"])
+        o = self._spectrum_out(f"{name}_spectrum", sp, kv, e, f"{name}: {ref} {kv:g} kV")
+        r = o.pop("_result")
+        best = {fa["element"]: fa for fa in r["families"] if fa["detected"] and fa["family"] == "K"}
+        net = {el: float(fa["cps"]) for el, fa in best.items()}
+        for row in (o.get("pileup") or {}).get("sums", []):
+            if row.get("on") in [f"{el} K" for el in net]:
+                el = row["on"].split()[0]
+                net[el] = max(net[el] - float(row["est_cps"]), 0.0)
+        live = float(r.get("live_s") or 0.0) or None
+        eff = eds.light_efficiency(net, kvs, ref, live_s=live)
+        true = {el: v for el, v in eds.reference_wt(ref).items() if el in ("C", "N", "O")}
+        tt = sum(true.values())
+        fams = {el: "K" for el in net}
+        model, _ = eds.approx_composition(net, fams, kvs)
+        calib, _ = eds.approx_composition(net, fams, kvs, efficiency={el: d["factor"] for el, d in eff.items()})
+        want = [el for el in ("N", "O") if true.get(el)]
+        problems = []
+        if o.get("charging"):
+            problems.append("the reference charged (see the spectrum's charging signs): ground it (carbon tape to the "
+                            "holder round its edge) or lower the current")
+        for el in want:
+            if el not in eff:
+                problems.append(f"{el} K not detected")
+            elif eff[el].get("rel_sigma") and eff[el]["rel_sigma"] > 0.10:
+                problems.append(f"{el}/C known to {100 * eff[el]['rel_sigma']:.0f} % only (counts): count longer "
+                                "(eds.live_s, eds.repeats)")
+        out = {"ok": not problems, "kind": "calibration", "target": "light_elements", "reference":
+               eds.LIGHT_REFERENCES[ref][0], "setup": set_, "kv": kv, "efficiency": eff,
+               "reads_wt": {"true": {el: round(100 * v / tt, 2) for el, v in true.items()},
+                            "model_efficiency": {el: round(v, 2) for el, v in model.items()},
+                            "calibrated": {el: round(v, 2) for el, v in calib.items()}},
+               "spectrum": o}
+        if net.get("O") and not true.get("O"):
+            out.setdefault("warnings", []).append(f"O K on {ref} ({net['O']:g} cps): oxidised or a contaminated "
+                                                  "surface; its N factor may be off")
+        if problems:
+            out["error"] = "; ".join(problems)
+            out["kept"] = None
+        else:
+            keep = store.read(self.LIGHT) or {}
+            row = dict(keep.get(f"{kvs:.1f}") or {})
+            when = time.strftime("%Y-%m-%d %H:%M:%S")
+            for el in want:
+                row[el] = {**eff[el], "reference": ref, "request": self.id, "when": when}
+            keep[f"{kvs:.1f}"] = row
+            store.write(self.LIGHT, keep)
+            out["kept"] = f"{self.LIGHT} at {kvs:.1f} kV: " + ", ".join(f"{el} {eff[el]['factor']:g}" for el in want)
         store.write_json(self.folder / f"{name}.json", {"study": name, **out})
         out["files"] = {"json": f"{name}.json", **o["files"]}
         if focus:

@@ -886,10 +886,16 @@ def test_the_sensitivity_matches_the_xls_mos2():
 def test_approx_composition_inverts_its_own_sensitivities(comp):
     fams = {el: eds.main_family(el, 15.0) for el in comp}
     net = {el: c * eds.sensitivity(el, fams[el], 15.0) * 1e7 for el, c in comp.items()}
-    wt, at = eds.approx_composition(net, fams, 15.0)
+    wt, at = eds.approx_composition(net, fams, 15.0, absorb=False)
     for el, c in comp.items():
         assert wt[el] == pytest.approx(c, abs=0.01)
     assert sum(at.values()) == pytest.approx(100.0)
+    # with the absorption (2026.12.07.11): rates the model gives for the composition, absorbed, come back to it
+    w = {el: c / 100.0 for el, c in comp.items()}
+    net = {el: w[el] * eds.sensitivity(el, fams[el], 15.0) * eds.absorption(el, fams[el], 15.0, w) * 1e7 for el in w}
+    wt, _ = eds.approx_composition(net, fams, 15.0)
+    for el, c in comp.items():
+        assert wt[el] == pytest.approx(c, abs=0.01)
 
 
 def test_nothing_counted_gives_zeros_and_an_unexcited_family_is_left_out():

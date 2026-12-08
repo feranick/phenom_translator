@@ -27,7 +27,7 @@ phnt-mcp = "phenom_translator.mcp_server:main"
 packages = ["phenom_translator"]
 
 [tool.setuptools.package-data]
-phenom_translator = ["client_tools.json"]   # the session's tools, shipped with the client (listed before pairing)
+phenom_translator = ["client_tools.json", "mac_table.json"]   # the session's tools, shipped with the client (listed before pairing)
 
 [tool.setuptools.dynamic]
 version = { attr = "phenom_translator.__version__" }

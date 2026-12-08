@@ -24,7 +24,7 @@ def _uses_eds(s: dict) -> bool:
     """A study that counts EDS spectra."""
     k = s.get("kind")
     return k in ("eds_point", "eds_grid") or (k == "calibration" and (s.get("calibration") or {}).get("target")
-                                              == "eds_energy") or (k == "particles" and bool(s.get("eds"))) or \
+                                              in ("eds_energy", "light_elements")) or (k == "particles" and bool(s.get("eds"))) or \
         (k == "montage" and bool((s.get("montage") or {}).get("eds_grid")))
 
 

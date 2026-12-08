@@ -21,6 +21,8 @@ numpy and render.py; write and again also relief.py and the run's files.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from . import render
@@ -173,13 +175,58 @@ def point_values(maps: dict, quant: dict | None) -> dict | None:
     from . import eds
     kv = float(quant.get("kv") or 15.0)
     fams = quant.get("families") or {}
+    eff = light_eff(kv)
     out = {"kv": kv, "live_s": float(quant.get("live_s") or 0.0) or None, "elements": {}}
     for el, m in maps.items():
         fam = fams.get(el) or eds.main_family(el, kv)
-        out["elements"][el] = {"family": fam, "sens": eds.sensitivity(el, fam, kv),
+        out["elements"][el] = {"family": fam, "sens": eds.sensitivity(el, fam, kv) * eff.get(el, 1.0),
                                "A": eds.ATOMIC_WEIGHT.get(el),
                                "v": [round(float(v), 1) for v in np.asarray(m, float).reshape(-1)]}
+    # the absorption in the sample (2026.12.07.11), for the page to iterate as eds.approx_composition does: per
+    # element, sigma (Lenard), 1.2 A / Z^2, and its family's lines (weight as the detector sees them, mu/rho in each
+    # element mapped)
+    ab = {el: absorption_terms(el, d["family"], kv, list(maps)) for el, d in out["elements"].items()}
+    if all(ab.values()):
+        for el, a in ab.items():
+            out["elements"][el]["ab"] = a
+        out["csc"] = round(1.0 / math.sin(math.radians(eds.TAKEOFF_DEG)), 6)
+    if eff:
+        out["efficiency"] = eff
     return out
+
+
+def light_eff(kv: float) -> dict:
+    """The light_elements calibration's factors at this kV ({el: factor}), where this machine keeps one."""
+    try:
+        from . import store
+        c = (store.read("eds_light.json") or {}).get(f"{float(kv):.1f}") or {}
+        return {el: float(d["factor"]) for el, d in c.items() if isinstance(d, dict) and d.get("factor")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def absorption_terms(el: str, fam: str, kv: float, absorbers) -> dict | None:
+    """What eds.absorption needs for el's family, for a page to compute it: {"sigma", "hA", "lines": [[w, {absorber:
+    mu/rho}]]} (w normalised); None when the family is not excited or an absorber is not in the table."""
+    from . import eds
+    d = eds.lines_for(el).get(fam)
+    if not d or el not in eds.ATOMIC_WEIGHT:
+        return None
+    ec = d["edge_ev"] / 1000.0
+    if kv <= ec:
+        return None
+    lines, tot = [], 0.0
+    for _, le, w in d["lines"]:
+        mus = {ab: eds.mac(ab, le / 1000.0) for ab in absorbers}
+        if any(v is None for v in mus.values()):
+            return None
+        wd = w * float(eds.detector_eff(le / 1000.0))
+        tot += wd
+        lines.append([wd, {ab: round(v, 2) for ab, v in mus.items()}])
+    for ln in lines:
+        ln[0] = round(ln[0] / tot, 6)
+    return {"sigma": round(4.5e5 / (kv ** 1.65 - ec ** 1.65), 2),
+            "hA": round(1.2 * eds.ATOMIC_WEIGHT[el] / eds.Z[el] ** 2, 6), "lines": lines}
 
 
 def layers(maps: dict, info: dict, xs, ys, aw, ah, image_hw, quant: dict | None = None) -> dict:

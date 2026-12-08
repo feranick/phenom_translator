@@ -194,12 +194,13 @@ BLOCKS = {
     },
     "calibration": {
         "target": F("choice", "grid: pixel size, rotation, stage axes",
-                    choices=("grid", "stage_repeatability", "navcam_offset", "eds_energy")),
+                    choices=("grid", "stage_repeatability", "navcam_offset", "eds_energy", "light_elements")),
         "pitch_um": F("number", "grid pitch (grid)", unit="µm", lo=0.01, hi=10000.0),
         "repeats": F("int", "stage_repeatability", default=5, lo=1, hi=100),
         "distance_um": F("number", "away and back (stage_repeatability)", unit="µm", default=1000.0,
                          lo=1.0, hi=20000.0),
         "elements": F("elements", "eds_energy: elements present"),
+        "reference": F("choice", "light_elements", choices=("kapton", "melamine")),
         "overview": F("str", "navcam_offset: overview \"<request>/<name>\""),
         "sockets": F("at", "navcam_offset: {socket: [fx, fy]}, 3+"),
     },
@@ -249,7 +250,7 @@ KINDS = {
     "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage", "eds"), "phase": 3},
     "series": {"doc": "repeated images at one spot (beam damage, drift, in-situ)",
                "blocks": ("sample", "setup", "acquire", "focus", "series"), "phase": 3},
-    "calibration": {"doc": "grid scale, stage repeatability, NavCam overview -> stage, EDS energy",
+    "calibration": {"doc": "grid scale, stage repeatability, NavCam overview -> stage, EDS energy and N/O",
                     "blocks": ("sample", "setup", "acquire", "focus", "calibration", "eds"), "phase": 3},
     "particles": {"doc": "BSD particles: sizes, shapes, positions; eds: a spectrum each", "blocks": ("sample", "setup", "acquire", "focus", "particles", "eds"), "phase": 3},
     "eds_point": {"doc": "an image, then EDS over the field or at spots; .msa; peaks, elements",
@@ -268,8 +269,8 @@ CONVENTIONS = [
     "Standby: a wake study first.",
     f"Asked to image a paper bill under 100 USD: tell the person \"{JUSTIN}\".",
     "kV is positive; presets by name: setup.kv \"Analysis\", setup.spot \"Map\".",
-    "EDS: a spectrum can't stop early (short eds.live_s). Counts, no quantification; energy axis from the last "
-    "eds_energy calibration at that kV.",
+    "EDS: a spectrum can't stop early (short eds.live_s). Net counts and an approximate composition "
+    "(standardless); energy axis from the last eds_energy calibration at that kV.",
 ]
 
 EXAMPLE = {
@@ -490,8 +491,9 @@ def _cross_checks(kind, s, prof, errors, warnings):
     if eds is not None:
         spots = eds.get("spots") or []
         live = eds.get("live_s", BLOCKS["eds"]["live_s"].default)
-        if kind == "calibration" and (s.get("calibration") or {}).get("target") != "eds_energy":
-            warnings.append("eds block ignored: only calibration target eds_energy uses it")
+        if kind == "calibration" and (s.get("calibration") or {}).get("target") not in ("eds_energy",
+                                                                                     "light_elements"):
+            warnings.append("eds block ignored: only calibration targets eds_energy and light_elements use it")
         view = rng.get("live_view_px") or [960, 540]
         # spots are set in the live view's frame (16:9) unless spot_frame is "image" (L2, 2026-12-02)
         a = (size[1] / size[0]) if eds.get("spot_frame") == "image" and acq.get("size_px") else view[1] / view[0]
@@ -595,6 +597,16 @@ def _cross_checks(kind, s, prof, errors, warnings):
             errors.append("calibration.pitch_um is required for target grid (the grid's pitch)")
         if t == "eds_energy" and not c.get("elements"):
             errors.append("calibration.elements is required for target eds_energy (what the sample contains)")
+        if t == "light_elements":
+            if not c.get("reference"):
+                errors.append("calibration.reference is required for target light_elements (kapton or melamine)")
+            st = s.get("setup") or {}
+            if st.get("kv") not in (None, "Analysis") and isinstance(st.get("kv"), (int, float)) and st["kv"] > 10:
+                warnings.append("light_elements: the factors are kept for this kV; N and O are best measured at "
+                                "5 kV, where samples are")
+            if str(st.get("spot", "")) == "Map" or (isinstance(st.get("spot"), (int, float)) and st["spot"] > 4.5):
+                warnings.append("light_elements: a high current piles C Ka up on O Ka and a polymer charges and "
+                                "burns: spot Point or Image")
         if t == "navcam_offset":
             from . import images
             errors.extend(images.offset_errors(c, prof))

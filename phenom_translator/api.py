@@ -71,6 +71,9 @@ def study_format() -> dict:
     allowed = (fr["effective"] or {}).get("kinds") if fr["mode"] == "user" else None
     if allowed is not None and isinstance(out.get("kinds"), dict):
         out["kinds"] = {k: v for k, v in out["kinds"].items() if k in allowed}    # what this account may run
+        used = {b for v in out["kinds"].values() for b in (v.get("blocks") or ())}
+        if used and isinstance(out.get("blocks"), dict):
+            out["blocks"] = {b: v for b, v in out["blocks"].items() if b in used}    # and only the blocks they use
     return out
 
 

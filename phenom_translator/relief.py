@@ -223,8 +223,8 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "", layers:
                  '<button data-u="pct" aria-pressed="false" title="Where each point lies in its element\'s colour '
                  'range">% of range</button><button data-u="cps" aria-pressed="false">Counts/s</button>'
                  '<button data-u="wt" aria-pressed="false" title="An estimate from the counts by each line\'s '
-                 'sensitivity, normalised over the elements mapped; no matrix correction: light elements in a heavy '
-                 'matrix read low">≈ wt %</button></div>') if cfg["layers"].get("points") else ""
+                 'sensitivity, normalised over the elements mapped, the absorption in the sample corrected (PDH); '
+                 'standardless, no atomic-number or fluorescence correction">≈ wt %</button></div>') if cfg["layers"].get("points") else ""
         panel = ('<div class="els"><label id="elh">Elements (net counts per point)</label>' + units + rows
                  + '<label>Opacity <output id="opo"></output></label>'
                  '<input type="range" id="op" min="0" max="100" value="'
@@ -342,10 +342,15 @@ function fmt(x){return x===0?'0':Math.abs(x)>=100?x.toFixed(0):Math.abs(x)>=10?x
 if(PT){const E=PT.elements,els=Object.keys(E);NP=E[els[0]].v.length;WT={};AT={};
 els.forEach(e=>{WT[e]=new Float64Array(NP);AT[e]=new Float64Array(NP)});
 for(let p=0;p<NP;p++){let tk=0;const k={};for(const e of els){if(E[e].sens>0){k[e]=Math.max(E[e].v[p],0)/E[e].sens;tk+=k[e]}}
-if(tk>0){let tn=0;const n={};for(const e in k){WT[e][p]=100*k[e]/tk;n[e]=WT[e][p]/E[e].A;tn+=n[e]}for(const e in n)AT[e][p]=100*n[e]/tn}}}
+if(tk>0){let w={};for(const e in k)w[e]=k[e]/tk;
+// the absorption in the sample (2026.12.07.11): Philibert-Duncumb-Heinrich, iterated as eds.approx_composition does
+if(PT.csc){for(let it=0;it<60;it++){let h=0;for(const j in w)h+=w[j]*E[j].ab.hA;const nw={};let t=0;
+for(const e in k){const a=E[e].ab;let f=0;for(const [wl,mu] of a.lines){let s=0;for(const j in w)s+=w[j]*(mu[j]||0);const x=PT.csc*s/a.sigma;f+=wl/((1+x)*(1+h/(1+h)*x))}
+nw[e]=k[e]/(f>0?f:1);t+=nw[e]}let d=0;for(const e in nw){nw[e]/=t;d=Math.max(d,Math.abs(nw[e]-w[e]))}w=nw;if(d<1e-8)break}}
+let tn=0;const n={};for(const e in w){WT[e][p]=100*w[e];n[e]=WT[e][p]/E[e].A;tn+=n[e]}for(const e in n)AT[e][p]=100*n[e]/tn}}}
 function upload(b){gl.activeTexture(gl.TEXTURE1);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,LY.nx,LY.ny,0,gl.RGBA,gl.UNSIGNED_BYTE,b);gl.activeTexture(gl.TEXTURE0)}
 function setUnit(u){unit=u;document.querySelectorAll('[data-u]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.u===u?'true':'false'));
-const live=PT.live_s||1;$('elh').textContent={counts:'Elements (net counts per point)',pct:'Elements (% of each colour range)',cps:'Elements (net counts per second)',wt:'Elements (≈ weight %, no matrix correction)'}[u];
+const live=PT.live_s||1;$('elh').textContent={counts:'Elements (net counts per point)',pct:'Elements (% of each colour range)',cps:'Elements (net counts per second)',wt:'Elements (≈ weight %, absorption corrected)'}[u];
 if(u==='wt'){const pk=new Uint8Array(LY.nx*LY.ny*4);
 LY.names.forEach((e,k)=>{const a=WT[e]||new Float64Array(NP),lo=qtl(a,.02),hi=qtl(a,.98),d=hi>lo?hi-lo:1;OUT[k].textContent=fmt(lo)+'-'+fmt(hi)+' %';
 for(let x=0;x<LY.nx*LY.ny;x++){const p=IX?IX[x]:x;if(p>=NP)continue;pk[x*4+k]=Math.round(255*Math.min(1,Math.max(0,(a[p]-lo)/d)))}});upload(pk)}
