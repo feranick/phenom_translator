@@ -45,6 +45,10 @@ class _EdsMixin:
             raise RuntimeError(f"the EDS detector is not cold yet ({t} K; it works at ~235 K)")
 
     EDS_SETTLE_S = 0.5      # after parking the beam, before counting (the Phenom UI waits ~0.5 s, 2026-11-23)
+    # after a kV or spot change, before a spectrum counts (2026-12-08, the first spectrum of both film runs, 5.1 ->
+    # spot 3.3: its first 10 s counted 5-8 % below the rest, which held within 1 %)
+    BEAM_SETTLE_S = 30.0
+    FIRST_LOW = 0.02        # a first repeat this share under the rest's mean (and 3 sigma of counting): said
     EDS_SETTLE_GRID_S = 0.1  # a grid's later points
 
     def _spot_frame(self, s: dict, acq: dict):
@@ -150,6 +154,13 @@ class _EdsMixin:
         (its real time about the live time asked: a running total would be a multiple, Q21). STOP is acted on when
         the spectrum in progress ends (nothing stops one early, Q19)."""
         total, parts = None, []
+        wait = self.BEAM_SETTLE_S - (time.time() - getattr(self, "_beam_changed_at", 0.0))
+        if wait > 0:
+            self.state(message=f"the beam settling after the kV or spot change: {wait:.0f} s before counting")
+            end = time.time() + wait
+            while time.time() < end:
+                self.check()
+                time.sleep(min(0.5, max(0.0, end - time.time())))
         for _ in range(int(repeats)):
             self.check()
             self.a.keep_awake()
@@ -206,6 +217,13 @@ class _EdsMixin:
             expect = float(np.sqrt(np.mean([p["counts"] for p in parts]))) / float(np.mean([p["live_s"] for p in parts]))
             total["stability"] = {"cps": [round(float(x), 1) for x in r], "spread_cps": round(float(r.std()), 1),
                                   "poisson_cps": round(expect, 1)}
+            if len(r) >= 3:
+                rest = float(r[1:].mean())
+                if rest - r[0] > max(self.FIRST_LOW * rest, 3.0 * expect):
+                    total["stability"]["first_low"] = round(1.0 - float(r[0]) / rest, 3)
+                    self.note(f"the first {parts[0]['live_s']:g} s counted {100 * (1 - r[0] / rest):.0f} % below the "
+                              "rest: the beam was still settling (its share of the summed spectrum is small; a "
+                              "longer settle before counting, or one repeat more, leaves it out)")
         total["parts"] = parts
         return total
 

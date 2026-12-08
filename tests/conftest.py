@@ -17,6 +17,7 @@ def env(tmp_path, monkeypatch):
     adapter._PPI.clear()
     from phenom_translator import runner
     monkeypatch.setattr(runner.Run, "SED_SETTLE_S", 0.01)      # 5 s on the XL
+    monkeypatch.setattr(runner.Run, "BEAM_SETTLE_S", 0.0)      # 30 s on the XL
     yield
     adapter._PPI.clear()
     sys.modules.pop("PyPhenom", None)

@@ -631,6 +631,12 @@ class _FocusMixin:
                                                            else "")
                 + ": focus at a smaller field on an edge or a feature, or give the WD (focus.mode fixed_wd)")
 
+    def _spot_words(self) -> str:
+        try:
+            return f" at spot {float(self.a.spot()['value']):g}"
+        except Exception:  # noqa: BLE001
+            return ""
+
     def _field_now_um(self):
         try:
             return round(self.a.hfw()["hfw_m"] * 1e6, 1)
@@ -672,7 +678,7 @@ class _FocusMixin:
         lo, hi = (v * 1e-3 for v in self.prof["ranges"]["wd_mm"])
         wds = [min(hi, max(lo, wd0 - r + 2 * r * i / (n - 1))) for i in range(n)]
         acq = {"size_px": [256, 256], "frames": 1, "detector": (s.get("setup") or {}).get("detector", "All")}
-        scores = []
+        scores, imgs = [], []
         for wd in wds:
             self.check()
             self.a.set_wd(wd)
@@ -683,6 +689,7 @@ class _FocusMixin:
             if a.ndim == 3:
                 a = a.mean(axis=-1)
             scores.append(_runner_mod().sharpness(a))
+            imgs.append(a)
         i = int(np.argmax(scores))
         toward = None
         if r >= 1e-3 and n >= 9 and min(i, n - 1 - i) <= 1:
@@ -717,8 +724,24 @@ class _FocusMixin:
         if lo_s > 0 and hi_s / lo_s - 1 < self.FLAT_CURVE:
             # 2026-12-04, stub h at 100-500 µm: curves within 2-4 % end to end, no peak; the trench: 40 %
             out["featureless"] = True
-            out["warning"] = (f"the focus curve is flat ({100 * (hi_s / lo_s - 1):.0f} % from its worst to its best): "
-                              + self.featureless_hint(self._field_now_um()))
+            snr = None
+            try:
+                from . import analysis
+                snr = round(float(analysis.tile_metrics(imgs[int(np.argmax(scores))]).get("snr", 99.0)), 1)
+            except Exception:  # noqa: BLE001 - the plain warning then
+                pass
+            if snr is not None and snr < self.NOISE_SNR:
+                # 2026-12-08: flat curves on carbon films at spot Image, both on the film and at its edge: the images
+                # were noise; at spot Point (7 Dec) the same films focused
+                out["noise_only"] = snr
+                out["warning"] = (f"the focus curve is flat ({100 * (hi_s / lo_s - 1):.0f} % from its worst to its "
+                                  f"best) and its images are noise only (snr {snr:g}; pure noise ~4.6): the signal is "
+                                  f"too low here{self._spot_words()}: a larger spot (more current) first; if the "
+                                  "images then show the surface and the curve is still flat, focus on an edge or a "
+                                  "feature, or give the WD (focus.mode fixed_wd)")
+            else:
+                out["warning"] = (f"the focus curve is flat ({100 * (hi_s / lo_s - 1):.0f} % from its worst to its "
+                                  "best): " + self.featureless_hint(self._field_now_um()))
         elif edge:
             out["not_found"] = True
             end = toward if toward is not None else best

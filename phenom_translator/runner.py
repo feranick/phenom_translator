@@ -816,8 +816,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             try:
                 if abs(float(self.a.high_tension()["kv"]) - want) > 0.05:
                     self._view_changed = True      # 2026-12-03: 10 -> 5.3 kV with the contrast kept: black
+                    self._beam_changed_at = time.time()
             except Exception:  # noqa: BLE001
                 self._view_changed = True
+                self._beam_changed_at = time.time()
             got = self.a.set_kv(want)
             self.changed.add("kv")
             if abs(got - want) > max(0.05, 0.01 * want):
@@ -828,8 +830,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             try:
                 if abs(float(self.a.spot()["value"]) - want) > 0.05:
                     self._view_changed = True
+                    self._beam_changed_at = time.time()
             except Exception:  # noqa: BLE001
                 self._view_changed = True
+                self._beam_changed_at = time.time()
             got = self.a.set_spot(want)
             self.changed.add("spot")
             if abs(got - want) > 0.05:
@@ -922,9 +926,36 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return done
 
     # ---- the kinds ---------------------------------------------------------------------------------------------
+    NOISE_SNR = 6.0     # an image under this snr is noise only (pure noise reads ~4.6; tile_metrics)
+
+    def _spot_now(self):
+        try:
+            return float(self.a.spot()["value"])
+        except Exception:  # noqa: BLE001 - only for a message
+            return None
+
+    def noise_hint(self, snr: float) -> str:
+        """The words for an image with no detail above its noise (2026-12-08: carbon films at 5 kV, spot Image: every
+        image was noise, and the focus curves were flat; 'featureless' pointed at the surface, the cause was the
+        signal)."""
+        sp = self._spot_now()
+        at = f" at spot {sp:g}" if sp is not None else ""
+        return (f"the image is noise only (snr {snr:g}; pure noise reads ~4.6): no detail above the noise{at}: the "
+                "signal is too low for an image of this sample at this beam current (a spectrum does not depend on "
+                "it); a larger spot (more current) or more frames for an image")
+
     def _save(self, name: str, acq: dict, extra: dict) -> dict:
         from . import render
         files = {}
+        if acq.get("array") is not None and getattr(acq["array"], "ndim", 0) == 2:
+            try:
+                from . import analysis
+                snr = float(analysis.tile_metrics(acq["array"]).get("snr", 99.0))
+                if snr < self.NOISE_SNR:
+                    extra["noise_only"] = round(snr, 1)
+                    self.note(f"{name}: " + self.noise_hint(round(snr, 1)))
+            except Exception as e:  # noqa: BLE001 - a check for people, never a failure
+                self.log(f"noise check: {e}")
         tif = self.folder / f"{name}.tiff"
         try:
             self.a.save(acq, tif)

@@ -525,6 +525,11 @@ def identify(spec: dict, found: list | None = None, corr=None, z_min: float = 6.
         # Fe L at 5 kV is not F K
         if options[0][5]:
             light = [o for o in options if o[1] in ("C", "N", "O") and o[2] == "K" and o[0] > options[0][0] - 0.35]
+            # ... and an uncommon element's unconfirmed L or M line to a common element's K line within the
+            # alternatives' reach (2026-12-08, samples 3 and 4 at 5 kV: 4 cps at 1.72 keV named Rb La, 46 eV from Si
+            # Ka; the film lay on glass). Fe L (Fe is common) still stays Fe L
+            if not light and options[0][1] not in COMMON:
+                light = [o for o in options if o[1] in COMMON and o[2] == "K" and o[0] > options[0][0] - 0.6]
             if light:
                 options.remove(light[0])
                 options.insert(0, light[0])
