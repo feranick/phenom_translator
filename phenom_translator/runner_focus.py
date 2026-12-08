@@ -605,6 +605,9 @@ class _FocusMixin:
         if not lo <= got * 1000.0 <= hi:
             raise RuntimeError(f"the focus ended at WD {got * 1000:.3f} mm, outside {lo}-{hi} mm")
         out.update(wd_mm=round(got * 1000.0, 4), seconds=round(time.time() - t0, 2))
+        if out.get("warning") and getattr(self, "note", None):
+            # 2026-12-07: a focus warning stayed inside the image's focus block, not in the study's warnings
+            self.note(f"focus ({mode}): {out['warning']}")
         if out.get("warning") and "fallback" not in out:
             return out                 # not remembered as "last in focus" (M11: a false 3.3 mm was, 2026-12-04)
         try:
@@ -683,6 +686,15 @@ class _FocusMixin:
             i, _ = trend_peak([w for w in wds], scores)
         else:
             i = int(np.argmax(scores))
+        if max(scores) <= 0.0:
+            # 2026-12-07, S1 left place a: every image of the sweep scored 0 (no detail: white, black or no signal);
+            # argmax took the first WD, the sweep's lower end, and left it there with the image out of focus
+            got = self.a.set_wd(wd0)
+            return got, {"mode": "curve", "curve": [[round(w * 1000, 4), round(v, 3)] for w, v in zip(wds, scores)],
+                         "not_found": True,
+                         "warning": (f"focus not found: no image of the sweep ({wds[0] * 1e3:.2f}-{wds[-1] * 1e3:.2f} "
+                                     f"mm) had any detail (blank, white or black: no signal, or a charging sample); the "
+                                     f"WD put back to {wd0 * 1e3:.2f} mm")}
         best = wds[i]
         if 0 < i < n - 1:
             y0, y1, y2 = scores[i - 1], scores[i], scores[i + 1]
@@ -699,7 +711,9 @@ class _FocusMixin:
             out["warning"] = (f"the focus curve is flat ({100 * (hi_s / lo_s - 1):.0f} % from its worst to its best): "
                               + self.featureless_hint(self._field_now_um()))
         elif edge:
-            out["warning"] = "the sharpest image was at the edge of the range: widen range_mm"
+            out["not_found"] = True
+            out["warning"] = (f"focus not found: the sharpest image was at the end of the sweep "
+                              f"({best * 1e3:.2f} mm, range {wds[0] * 1e3:.2f}-{wds[-1] * 1e3:.2f} mm): widen range_mm")
         return got, out
 
     # ---- the kinds ---------------------------------------------------------------------------------------------

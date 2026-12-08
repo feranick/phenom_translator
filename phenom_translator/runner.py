@@ -353,6 +353,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     "an SEM image at the current spot")
             if "focus" in s and focus:
                 what += f", {focus}" + (f" every {f['every_n']} points" if f.get("every_n") else "")
+        at = (s.get("eds") or {}).get("at_um")
+        if at and k in ("eds_point", "eds_grid", "calibration", "particles"):
+            # 2026-12-07: eds.at_um moves were left out of the question (only the farthest distance was said)
+            what = f"the stage to ({float(at[0]):.0f}, {float(at[1]):.0f}) µm from the start, then " + what
         els = (s.get("eds") or {}).get("elements")
         if els and k != "calibration" and (k in ("eds_point", "eds_grid") or s.get("eds") is not None):
             # 2026-12-07: the elements given (Mo with S) were not in the question

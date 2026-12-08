@@ -253,7 +253,12 @@ class _EdsMixin:
     def _eds_go(self, s: dict):
         """eds.at_um: the stage to that offset from home first (2026-12-03: spots elsewhere needed a move study)."""
         at = (s.get("eds") or {}).get("at_um")
-        return self.goto(float(at[0]), float(at[1])) if at else None
+        if not at:
+            return None
+        # under the SEM first: the start is taken there (2026-12-07: a request's first study, sent under the NavCam,
+        # failed "no start position yet" because this move came before _prepare's switch)
+        self.need_device("Sem")
+        return self.goto(float(at[0]), float(at[1]))
 
     def run_eds_point(self, name: str, s: dict) -> dict:
         from . import render

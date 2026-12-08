@@ -877,3 +877,51 @@ entries at its end).
      - M12 passes across the two PCs (2026-12-04): the Pure's PC on the simulator paired as `phnt-pure` next to the
        XL, each named in its answers.
      - To do with the license: the probe again on the Pure (its instrument part), then `instrument discover`.
+
+## Future: EDS on charging samples (noted 2026-12-07, Nicola: a note now, no code yet)
+
+From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot run_20261207_180520_4eecd3):
+
+- **Parked beam vs scanned field.** Spot spectra (the beam parked) charged the film at once: the count rate fell
+  51 000 -> 9 000 cps within a spectrum, the continuum ended near 1.2-2.8 keV at 5 kV (the beam landing slower), the
+  images white or streaked. A field-scanned spectrum (`eds_point` with no spots) over 700 µm at the same 5 kV and
+  spot Map stayed usable (91 000 -> 86 000 cps, continuum past 3 keV, the image with detail): the charge spreads over
+  the scanned area instead of building up under one point.
+- **Pile-up decides the current, not charging alone.** At spot Map (~90 000 cps, 11.5 % dead time) O/C came out
+  0.117 against 0.042 at spot Image (~3 100 cps) on the same film, N/C equal: C+C pile-up (0.554 keV) lands on O Ka
+  (0.525 keV); the fit marked "unexplained" peaks near 0.55 and 0.8 keV (C+C, C+O). Light-element ratios need a low
+  count rate.
+- **What phnt could do** (to design): (1) when a sample charges (`charging` signs, or `sample.sensitive` /
+  a new `sample.insulating`), suggest or default to field-scanned spectra over a wide field, with `eds.spots`
+  replaced by small scanned sub-fields (`scan_center` / `scan_scale`, a raster around each spot instead of a parked
+  beam) so spot-level positions keep working; (2) a pile-up check in `eds.analyse`: the sum peaks (2 x the strongest
+  line, its sum with the next) fitted or at least flagged, and a warning when the input rate is high enough for them
+  to touch a light element's line (C+C on O, O+O on Na...); (3) a suggested spot / current for a target count rate
+  (from the first repeat's cps), for light-element work ~5-20 kcps; (4) record the stage frame of each field
+  (`sem_stage`) so a charged area is not measured again by mistake; (5) TESTING rows on a known insulator (glass,
+  a polymer) and a grounded reference.
+
+## Next steps from the 7 Dec session (agreed with Nicola, 2026-12-07 evening; in this order, a commit each)
+
+1. **Bugs** (done in 2026.12.07.9). (a) `eds_point` / `eds_grid` with `eds.at_um` as a request's first SEM study, sent under the NavCam,
+   failed with "no start position yet": `_eds_go` moved before `_prepare` put the sample under the SEM. Select the SEM
+   first. (b) The question does not name `eds.at_um` moves (it gave only "up to N mm from the start" from move and
+   points studies): name each with its position in mm, as move studies are. (c) A focus curve whose best WD sits at
+   either end of its sweep (S1 left place a: 6.1 mm, the lower end; the 100 µm image out of focus) came back with no
+   word: warn, and say that the focus is not found.
+2. **EDS on charging samples:** the section above.
+3. **Light-element quantification.** (a) phnt's approximate weight % (`eds.approx_composition`, 2026.12.07.6) has no
+   matrix correction; for C, N, O in carbon at 5 kV absorption decides it (N Ka and O Ka just above carbon's K edge:
+   mu/rho 24 000 and 12 000 cm2/g, against 2 600 for C Ka; the absorption factors f ~ 0.28 N, 0.47 O, 0.81 C). Add a
+   Philibert-Duncumb-Heinrich absorption correction, iterated, with a small table of mass absorption coefficients for
+   the common elements' lines (xraylib is not on the instrument PC; the table taken from it, its source said). This
+   chat's report (the carbon films) used exactly that. (b) The detector efficiency (`eds.detector_eff`) is a rough
+   form; one spectrum of a C-N-O reference (Kapton or melamine) at 5 kV would calibrate it: a calibration target
+   `light_elements`. (c) A peak near 0.93 keV, "unexplained", in every spectrum of the films: find what it is (Cu L
+   from the chamber, a sum peak) and fit or name it.
+4. **Usage and navigation.** (a) Beam-on time in the usage line and CSV (ls6t has the same open): the time the sample
+   is under the SEM during a request (Nicola, 2026-12-07); phnt cannot blank the beam on the XL. (b) Move targets on
+   a plain NavCam image (`move.image` refuses one now): the holder's sockets visible in it give the mapping (an affine
+   fit; by hand on 2026-12-07, 31 sockets, rms 0.3 mm).
+5. **At the XL.** E4 (2026.12.07.8's start in the question, status under the NavCam: shown right in
+   run_20261207_183943_8a974c's question), and TESTING rows for 1-4.
