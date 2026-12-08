@@ -35,6 +35,13 @@ PT = {"kind": "eds_point", "setup": {"kv": 5, "charge_reduction": "Low"},
       "acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 100}, "eds": {"live_s": 0.3}}
 
 
+def test_the_request_gate_lets_charge_reduction_through():
+    # 2026-12-08 at the XL with .6: "setup.charge_reduction is not run yet (later in phase 2)": the runner ran it,
+    # the gate before it did not let it through
+    assert api.runnable("pt", PT) == []
+    assert api.runnable("pt", dict(PT, setup={"kv": 5, "emission": "x"}))
+
+
 def test_charge_reduction_is_applied_and_put_back():
     res, _ = _run({"pt": PT})
     st = res["studies"]["pt"]

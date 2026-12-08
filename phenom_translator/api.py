@@ -333,7 +333,8 @@ def runnable(name: str, s: dict) -> list:
             errs.append(f"{name}: calibration grid needs calibration.pitch_um (the grid's pitch)")
     if kind in ("image", "focus", "montage", "series", "calibration", "particles", "eds_point", "eds_grid"):
         setup = s.get("setup") or {}
-        for k in ("emission", "charge_reduction"):
+        # charge_reduction runs from 2026.12.08.7 (the runner from .6; this gate still refused it at the XL, 15:50)
+        for k in ("emission",):
             if k in setup:
                 errs.append(f"{name}: setup.{k} is not run yet (later in phase 2): leave it to the Phenom UI")
     return errs
