@@ -58,7 +58,7 @@ def test_study_format_describes_every_kind_and_block():
     ({"kind": "series", "series": {"interval_s": 5}}, "series.count is required"),
     ({"kind": "calibration", "calibration": {"target": "grid"}}, "pitch_um is required"),
     ({"kind": "calibration", "calibration": {"target": "eds_energy"}}, "elements is required"),
-    ({"kind": "eds_point", "eds": {"live_s": 60}}, "eds.live_s is 60 s, above the maximum 10.0 s"),
+    ({"kind": "eds_point", "eds": {"live_s": 60}}, "eds.live_s is 60 s, above limits.eds_live_s_max = 10.0 s"),
     ({"kind": "eds_point", "eds": {"spots": [[0, 0.4]]}}, "outside the field"),
     ({"kind": "eds_point", "eds": {"elements": ["Ni", "Xx"]}}, "unknown element symbol(s): Xx"),
     ({"kind": "eds_point", "setup": {"wd_mm": 20}}, "outside the EDX-acceptable"),

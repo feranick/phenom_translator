@@ -21,6 +21,17 @@ ELEMENTS = ("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe
 DETECTORS = ("All", "A", "B", "C", "D", "NorthSouth", "EastWest", "Sed", "Mix")
 
 
+class _Lim:
+    """A bound that is a profile limit: its message names it (`limits.frames_max`), so a facility user's refusal is
+    said in the policy's words (2026-12-09: "above the maximum 4" did not say it was the facility's cap)."""
+
+    def __init__(self, key: str):
+        self.key = key
+
+    def __call__(self, prof):
+        return prof["limits"][self.key]
+
+
 class F:
     """One field: its type, unit, default, range or choices, and what it means. lo/hi/choices may be functions of
     the profile (ranges that come from the instrument)."""
@@ -58,7 +69,11 @@ class F:
                 return None if v in (ch or ()) else f"must be a number or a preset: {', '.join(ch or ())}"
             if not _num(v) or (t == "int" and not isinstance(v, int)):
                 return "must be " + ("an integer" if t == "int" else "a number")
-            return _range(v, lo, hi, self.unit)
+            e = _range(v, lo, hi, self.unit)
+            if e and "above" in e and isinstance(self.hi, _Lim):
+                u = f" {self.unit}" if self.unit else ""
+                e = f"is {v}{u}, above limits.{self.hi.key} = {hi}{u}"
+            return e
         if t in ("pair", "pair_int"):
             if not (isinstance(v, (list, tuple)) and len(v) == 2 and all(_num(x) for x in v)):
                 return "must be two numbers [x, y]" if t == "pair" else "must be two integers [x, y]"
@@ -137,9 +152,9 @@ BLOCKS = {
     "acquire": {
         "size_px": F("pair_int", "image size [width, height]", unit="px", default=[1024, 1024], lo=16,
                      hi=lambda p: p["ranges"]["image_px_max"]),
-        "frames": F("int", "frames averaged", default=2, lo=1, hi=lambda p: p["limits"]["frames_max"]),
+        "frames": F("int", "frames averaged", default=2, lo=1, hi=_Lim("frames_max")),
         "dwell_us": F("number", "dwell time per pixel (default: the Phenom's)", unit="µs", lo=0.05,
-                      hi=lambda p: p["limits"]["dwell_us_max"]),
+                      hi=_Lim("dwell_us_max")),
         "hdr": F("bool", "16-bit raw image without contrast/brightness", default=False),
         "drift_correction": F("bool", "drift correction while averaging", default=False),
         "hfw_um": F("number", "field width (or pixel_um); the largest depends on the WD", unit="µm",
@@ -188,7 +203,7 @@ BLOCKS = {
         "eds_grid": F("pair_int", "EDS points [nx, ny] per tile", lo=2, hi=64),
     },
     "series": {
-        "count": F("int", "number of images", lo=1, hi=lambda p: p["limits"]["series_count_max"]),
+        "count": F("int", "number of images", lo=1, hi=_Lim("series_count_max")),
         "interval_s": F("number", "between image starts (0: back to back)", unit="s", default=0.0, lo=0.0,
                         hi=86400.0),
     },
@@ -212,7 +227,7 @@ BLOCKS = {
         "split": F("bool", "touching particles split apart (watershed)", default=True),
     },
     "eds": {
-        "live_s": F("number", "live time per spectrum (keep short)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),
+        "live_s": F("number", "live time per spectrum (keep short)", unit="s", default=2.0, lo=0.1, hi=_Lim("eds_live_s_max")),
         "repeats": F("int", "spectra per point, summed", default=1, lo=1, hi=100),
         "elements": F("elements", "elements to look for (default: identified)"),
         "spots": F("pairs", "fractions of the field width, +x right, +y down (none: the field)"),

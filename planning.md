@@ -974,3 +974,7 @@ holds without the wrappers.
 (9), `test_lifecycle.py` (5, labt's part), most of `test_session.py` (15); phnt's use of it (kept, rewritten):
 `test_facility.py` (14), `test_session.py`'s window and tools parts, `test_webpanel.py` (9, on `labt.web`),
 `test_panel_window.py` (2), `test_machine_install.py` (3), `test_install.py` (8).
+
+### Steps 1-3 (2026.12.09.7-.8)
+
+Step 1 in .7 (pinned .16). Steps 2-3 in .8, pinned .17: `facility.py` is the Instrument, `FAC` and a facade with every name the rest of phnt and the tests used. To send labt's chat (section 6 of the white paper): `spot_max` lowers `spot_max_sensitive` as `kv_max` lowers `kv_max_sensitive`; phnt's title is 'the Phenom' (its refusals said so); its live names include `point_times.json`.
