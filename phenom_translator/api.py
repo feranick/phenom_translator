@@ -62,6 +62,37 @@ def _labt_version() -> str | None:
         return None
 
 
+def _session():
+    """labt's facility session in this process (`phnt session`), or None."""
+    try:
+        from lab_translator import sessions
+        return sessions.active()
+    except ImportError:
+        return None
+
+
+PANEL_HINT = ("start it there with phnt panel --web --network (or Start > phnt > phnt panel (network), or the "
+              "installer's log-in option); from the Mac without it: phnt panel --web --ssh USER@PC")
+
+
+def panel_access() -> dict:
+    """The operator panel in the person's own browser: a one-time link (5 minutes, one use) and the certificate's
+    fingerprint. In a facility session, its own port serves the panel (`phnt session`); otherwise the network panel
+    (`phnt panel --web --network`), through labt's netpanel."""
+    from lab_translator import codes, netpanel
+    s = _session()
+    if s is not None and getattr(s, "server", None) is not None and getattr(s.server, "panel", None) is not None:
+        code = s.server.codes.new()            # the session's server keeps its codes in its process
+        return {"ok": True, "link": f"{s.server.url}?code={code}", "url": s.server.url,
+                "link_valid_s": codes.TTL_S, "fingerprint": s.fingerprint,
+                "note": "open the link once (one browser, within 5 minutes); the first time, the browser warns about "
+                        "a certificate it does not know: accept it only if its SHA-256 fingerprint is this one"}
+    out = netpanel.access(facility.panel_dir(), facility.panel_code_file())
+    if not out.get("ok"):
+        out["error"] = f"{out.get('error')}: {PANEL_HINT}"
+    return out
+
+
 def _version_of(dist: str):
     try:
         return importlib.metadata.version(dist)
@@ -416,8 +447,7 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     holder = runner.lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}
-    from . import sessions
-    sess = sessions.ACTIVE
+    sess = _session()
     if sess is not None:
         why = sess.check_request(round(sum(r["estimate"]["minutes"] for r in v.values()), 2))
         if why:
@@ -540,8 +570,7 @@ def start_survey(sv: dict) -> dict:
     holder = runner.lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}
-    from . import sessions
-    sess = sessions.ACTIVE
+    sess = _session()
     if sess is not None and not sess.unsupervised:
         why = sess.check_request(v["estimate"]["minutes"])
         if why:

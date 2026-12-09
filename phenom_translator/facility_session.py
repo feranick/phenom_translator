@@ -1,0 +1,64 @@
+"""facility_session.py: `phnt session` on a facility PC, through labt's session and its window.
+
+labt's window shows whose session it is and until when, the line to pair a chat (with its QR code), the instrument
+now and the request with its question (Yes after 3 s, No) and STOP; phnt gives the instrument's part through
+`Panel`: the same reads, request line and question as the operator panel (panel.Local), and its page for the browser
+panel on the session's port (the one-time link from the chat's panel_access).
+
+End session: the chat loses access at once; a running request runs on in its own runner process (nothing the runner
+needs lives in the session's process), puts the instrument back and ends by itself.
+
+phnt opens no windows of its own during a request (the operator panel is a separate program a person starts), so
+the session window is the only one with STOP and the question (ADOPTING_LABT.md step 5.7).
+"""
+from __future__ import annotations
+
+from . import panel, webpanel
+from .facility import FAC, ensure_cert, with_instructions
+
+WHERE = "the session window at the PC"
+
+
+class Panel(webpanel.NetPanel):
+    """What labt's session window and its browser panel show of phnt (view, stop, answer, close; page)."""
+
+    def __init__(self, every_s: float = 1.0):
+        super().__init__(panel.Local(every_s), where="this PC")
+
+    def view(self) -> dict:
+        v = super().view()
+        v["rows"] = [[r[0], r[1]] for r in v.get("rows") or [] if len(r) >= 2]
+        return v
+
+    def stop(self, request):
+        from . import api, runner
+        runner.write_stop(request or "*", by=WHERE)
+        if request:
+            api.cancel(request, by=WHERE)
+
+    def answer(self, request, yes: bool):
+        from . import api
+        api.confirm(request, "yes" if yes else "no", by=WHERE)
+
+    def close(self):
+        self.src.close()
+
+
+def main(port: int | None = None, network_host: str | None = None, console: bool = False) -> int:
+    """`phnt session` (the window) or `phnt session --no-window` (the line printed)."""
+    from lab_translator import sessions
+    from . import lifecycle
+    lifecycle.watch_exit()             # the installer's request to end (it may not see this process)
+    try:
+        ensure_cert()                  # phnt's own certificate (cert.pem) adopted first: its fingerprint stays
+    except Exception:  # noqa: BLE001 - labt makes one if it must; the window says what failed
+        pass
+    with_instructions()
+    p = Panel(1.0)
+    if console:
+        try:
+            return sessions.run_console(FAC, port, network_host, p)
+        finally:
+            p.close()
+    from lab_translator import sessionui
+    return sessionui.main(lambda: sessions.Session(FAC, port=port, network_host=network_host, panel=p), p)

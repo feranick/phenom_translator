@@ -142,7 +142,7 @@ def with_instructions() -> Instrument:
     """INSTRUMENT with the MCP server's instructions (imported only where a session serves them)."""
     if not INSTRUMENT.instructions:
         from . import mcp_server
-        INSTRUMENT.instructions = mcp_server.INSTRUCTIONS
+        INSTRUMENT.instructions = mcp_server.SESSION_INSTRUCTIONS     # as phnt's own session sent them
     return INSTRUMENT
 
 
@@ -178,13 +178,34 @@ def migrate_live() -> list:
     return moved
 
 
+def ensure_cert(folder: Path | None = None) -> dict:
+    """The session's and the network panel's certificate, labt's (phnt-cert.pem in the facility folder's tls\\, or
+    this account's panel\\tls). phnt's own self-made one, kept as cert.pem / key.pem before labt (the names labt
+    keeps for a person's own certificate, never renewed), is adopted first: renamed to phnt-cert.pem, so labt keeps
+    it up to date and its fingerprint stays (users' clients pinned it). ADOPTING_LABT.md step 9."""
+    from lab_translator import tls
+    d = Path(folder or FAC.tls_dir())
+    try:
+        tls.adopt_self_made(d, "phnt")
+    except OSError:
+        pass                                   # a user cannot rename in the facility's tls\: the admin's init does
+    return tls.ensure_cert(d, "phnt")
+
+
+def panel_dir() -> Path:
+    """Where the network panel says it runs (web.json) and keeps its one-time codes."""
+    from . import runner
+    return runner.panel_dir()
+
+
+def panel_code_file() -> Path:
+    """The network panel's one-time codes, shared between the panel's process and the MCP server's panel_access."""
+    return panel_dir() / "panel_code.json"
+
+
 def init(from_dir=None) -> dict:
-    """`phnt admin init` (an elevated Administrator): labt's, with phnt's certificate (its own until step 9 moves it
-    to labt's names)."""
-    def cert(_d):
-        from . import netpanel
-        return netpanel.ensure_cert()
-    out = FAC.init(from_dir, make_cert=cert)
+    """`phnt admin init` (an elevated Administrator): labt's, with the certificate adopted (ensure_cert)."""
+    out = FAC.init(from_dir, make_cert=lambda d: ensure_cert(d))
     migrate_live()
     return out
 

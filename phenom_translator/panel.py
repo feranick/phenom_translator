@@ -157,8 +157,9 @@ def context() -> dict:
     st = current_request()
     sess = {}
     if config.facility_active():
-        from . import sessions
-        sess = store.read_json(sessions.session_path())
+        from lab_translator.sessions import Files
+        from .facility import FAC
+        sess = store.read_json(Files(FAC).session_path())
     req_meta = store.read_json(Path(st["folder"]) / "request.json") if st.get("folder") else {}
     return {"request": st, "request_meta": req_meta, "holder": runner.lock_holder(), "session": sess,
             "facility": config.facility_active(), "eds": store.read(runner.Run.CALIBRATION),

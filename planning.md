@@ -978,3 +978,28 @@ holds without the wrappers.
 ### Steps 1-3 (2026.12.09.7-.8)
 
 Step 1 in .7 (pinned .16). Steps 2-3 in .8, pinned .17: `facility.py` is the Instrument, `FAC` and a facade with every name the rest of phnt and the tests used. To send labt's chat (section 6 of the white paper): `spot_max` lowers `spot_max_sensitive` as `kv_max` lowers `kv_max_sensitive`; phnt's title is 'the Phenom' (its refusals said so); its live names include `point_times.json`.
+
+### Steps 4-7 and 9.1 (2026.12.09.9)
+
+Step 4: the session is labt's `Session(FAC, ...)` with phnt's MCP server's tools (`MCPTools(mcp_server.server,
+USER_TOOLS)`, loaded lazily); the wrappers' extras are in the tools themselves: `wait_cap` (40 s in a session),
+`by` "chat (session)", `panel_access` through the session's own server. Step 5: the window is labt's sessionui with
+`facility_session.Panel` (phnt's panel.Local behind labt's view/stop/answer); 5.7 holds (no other window). Step 6.1:
+`phnt panel --web --network` is labt's netpanel with phnt's page (`webpanel.NetPanel`); the local `--web` server is
+still phnt's (6.2 next, with http_util). Step 7: labt's admin page and feed. Step 9.1: `facility.ensure_cert` adopts
+phnt's own cert.pem/key.pem (labt's `tls.adopt_self_made`) at `admin init` and at a session's start.
+
+**For labt's chat** (found here; labt not changed):
+1. `Session` calls `netpanel.make_server` without `code_file`, so `netpanel.access(status_dir, code_file)` (the SSH
+   chat's `panel_access`) cannot mint a code that a session's server takes. phnt works round it in-process
+   (`s.server.codes.new()`, the MCP tool runs inside the session). A `code_file` in the live folder for a session, or a
+   `Session.panel_link()`, would let a tool outside the session's process do it.
+2. The panel's `view()` is called with no query, so a page cannot say what it already has: phnt's page sent
+   `?have=<key>` to skip resending the latest picture (a PNG, tens of kB, every second). `view(query)` or a
+   `view(have=...)` would keep that.
+3. From .8 (section 6.1): `spot_max` lowers `spot_max_sensitive` as `kv_max` lowers `kv_max_sensitive`; phnt's title is
+   'the Phenom'; its live names include `point_times.json`.
+
+Next: 6.2 (webpanel's local server on `labt.web`, http_util removed), 8 (lifecycle on labt's `Lifecycle("phnt")`),
+9 (docs; `admin init` again on the PC), 10 (phnt's client, .mcpb and client installers removed for labt's client;
+`client_tools/phnt.json` for labt), 11-13.

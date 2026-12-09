@@ -87,15 +87,23 @@ def test_a_request_reports_its_beam_on_time_and_the_usage_line_carries_it(monkey
 
 
 def test_a_session_line_adds_up_its_requests_beam_time(monkeypatch):
-    from phenom_translator import sessions
+    """labt sums phnt's usage column (beam_on_s) over the session's requests (2026.12.09.9: labt's Files.usage)."""
+    import datetime
+    from lab_translator import sessions
     rows = [{"type": "request", "user": "u", "start": "2026-12-07 10:05:00", "beam_on_s": 30.5},
             {"type": "request", "user": "u", "start": "2026-12-07 10:20:00", "beam_on_s": 12.0},
             {"type": "request", "user": "u", "start": "2026-12-07 11:30:00", "beam_on_s": 99.0},     # after it
             {"type": "request", "user": "u", "start": "2026-12-07 10:40:00"}]                        # not measured
-    monkeypatch.setattr(facility, "read_usage", lambda *a, **k: rows)
-    assert sessions._beam_on("u", "2026-12-07 10:00:00", "2026-12-07 11:00:00") == 42.5
-    monkeypatch.setattr(facility, "read_usage", lambda *a, **k: [])
-    assert sessions._beam_on("u", "2026-12-07 10:00:00", "2026-12-07 11:00:00") is None
+    t0 = datetime.datetime(2026, 12, 7, 10, 0).timestamp()
+    t1 = datetime.datetime(2026, 12, 7, 11, 0).timestamp()
+    got = []
+    monkeypatch.setattr(facility.FAC, "record_usage", got.append)
+    monkeypatch.setattr(facility.FAC, "read_usage", lambda *a, **k: rows)
+    sessions.Files(facility.FAC).usage({"user": "u", "started_at": t0, "requests": 3}, "ended", t1)
+    assert got[-1]["type"] == "session" and got[-1]["beam_on_s"] == 42.5
+    monkeypatch.setattr(facility.FAC, "read_usage", lambda *a, **k: [])
+    sessions.Files(facility.FAC).usage({"user": "u", "started_at": t0}, "ended", t1)
+    assert got[-1]["beam_on_s"] is None
 
 
 # ---- a plain NavCam image's sockets ------------------------------------------------------------------------------

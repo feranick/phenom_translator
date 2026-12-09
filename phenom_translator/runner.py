@@ -1186,8 +1186,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         ses = self.req.get("session")
         if not ses or not config.facility_active():
             return None
-        from . import sessions
-        e = sessions.ended_info(ses.get("started_at"), ses.get("id"))
+        from lab_translator.sessions import Files
+        from .facility import FAC
+        e = Files(FAC).ended_info(ses.get("started_at"), ses.get("id"))
         if e is None:
             return None
         how = e.get("how") or "the session ended"

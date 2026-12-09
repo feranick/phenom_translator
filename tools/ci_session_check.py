@@ -1,6 +1,6 @@
 """CI on the Windows runner (2026.12.03.17), with the INSTALLED phnt (C:\\Program Files\\phnt\\python\\python.exe) on the
-fake XL: a facility session on a test port; the Python client pairs over HTTPS (a wrong fingerprint refused first,
-the code not sent), runs one image through the session, waits for it, ends the session; the usage log has the
+fake XL: a facility session (labt's, from 2026.12.09.9) on a test port; phnt's own Python client pairs over HTTPS (a
+wrong fingerprint refused first, the code not sent), runs one image through the session, waits for it, ends the session; the usage log has the
 session's line. As ls6t's tools/ci_session_check.py.
 
     python tools\\ci_session_check.py [PORT]
@@ -18,7 +18,8 @@ os.environ.setdefault("PHNT_MODE", "fake")
 os.environ.setdefault("PHNT_CONFIRM", "never")
 os.environ.setdefault("PHNT_CLIENT_DIR", tempfile.mkdtemp(prefix="phnt-client-"))
 
-from phenom_translator import client, config, facility, sessions  # noqa: E402
+from lab_translator import sessions  # noqa: E402
+from phenom_translator import client, config, facility  # noqa: E402
 
 IMG = {"kind": "image", "acquire": {"size_px": [256, 256], "frames": 1}}
 
@@ -36,8 +37,9 @@ def main() -> int:
     if not config.facility_active():
         print("FAIL: no facility folder")
         return 1
-    s = sessions.Session(port=port, network_host="127.0.0.1")
-    threading.Thread(target=s.server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+    facility.with_instructions()
+    s = sessions.Session(facility.FAC, port=port, network_host="127.0.0.1")     # labt's session (2026.12.09.9)
+    s.serve_in_background()
     stop = threading.Event()
 
     def tick():

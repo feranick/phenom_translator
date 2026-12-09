@@ -201,6 +201,28 @@ def make_server(src, port: int = 0) -> ThreadingHTTPServer:
     return httpd
 
 
+class NetPanel:
+    """The operator panel for other computers, served by labt's netpanel (a session's port, or `panel --web
+    --network`): the same page and view as on 127.0.0.1, STOP and Yes/No (labt: page, view, stop, answer)."""
+
+    def __init__(self, src, where: str = "this PC, from the network"):
+        self.src, self.where = src, where
+
+    def page(self) -> str:
+        return PAGE.replace("__KEY__", "")
+
+    def view(self) -> dict:
+        v = dict(self.src.view())
+        v["where"] = self.where
+        return v
+
+    def stop(self, request):
+        self.src.stop(request)
+
+    def answer(self, request, yes: bool):
+        self.src.answer(request, yes)
+
+
 def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | None = None,
          network: bool = False, network_port: int | None = None) -> int:
     from . import lifecycle
@@ -210,17 +232,21 @@ def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | N
           flush=True)
     net = None
     if network:
-        from . import netpanel
+        from lab_translator import netpanel, tls
+        from . import facility
         try:
-            net = netpanel.make_server(src, network_port or netpanel.PORT)
+            facility.ensure_cert()                     # phnt's own cert.pem adopted first: its fingerprint stays
+            net = netpanel.make_server("phnt", facility.FAC.tls_dir(), facility.panel_dir(),
+                                       network_port or facility.INSTRUMENT.port, panel=NetPanel(src),
+                                       code_file=facility.panel_code_file())
         except Exception as e:  # noqa: BLE001 - the local panel goes on
             print(f"\nthe panel could not be opened to the network ({type(e).__name__}: {e})", flush=True)
         else:
             threading.Thread(target=net.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
-            print(f"\nfrom other computers: {net.url}\n  certificate SHA-256 fingerprint: {net.tls['fingerprint']}"
+            print(f"\nfrom other computers: {net.url}\n  certificate SHA-256 fingerprint: {net.cert['fingerprint']}"
                   f"\n  access: a one-time link from the chat (ask Claude for panel access) or phnt panel-code here"
                   f"\n  if other computers cannot reach it, allow the port once, as an administrator:"
-                  f"\n    {netpanel.firewall_command(net.port)}", flush=True)
+                  f"\n    {tls.firewall_command(f'phnt panel ({net.port})', net.port)}", flush=True)
     if open_browser:
         try:
             webbrowser.open(httpd.url)
@@ -237,7 +263,7 @@ def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | N
         if net is not None:
             net.shutdown()
             net.server_close()
-            netpanel.clear_status()
+            netpanel.clear_status(facility.panel_dir())
         src.close()
         time.sleep(0.1)
     return 0

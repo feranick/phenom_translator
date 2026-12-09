@@ -179,9 +179,10 @@ jobs:
           $hold = Start-Process "$dir\python\python.exe" -ArgumentList "-c", "import time; time.sleep(600)" -PassThru
           @(
             "import threading, time",
-            "from phenom_translator import sessions",
-            "s = sessions.Session(port=18775, network_host='127.0.0.1')",
-            "threading.Thread(target=s.server.serve_forever, daemon=True).start()",
+            "from lab_translator import sessions",
+            "from phenom_translator.facility import FAC",
+            "s = sessions.Session(FAC, port=18775, network_host='127.0.0.1')",
+            "s.serve_in_background()",
             "while not s.tick():",
             "    time.sleep(0.5)",
             "time.sleep(60)"

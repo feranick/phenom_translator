@@ -8,7 +8,9 @@ import urllib.request
 
 import pytest
 
-from phenom_translator import adminpanel, api, config, facility, fake, profile, runner, store
+from lab_translator import adminpanel
+
+from phenom_translator import api, config, facility, fake, profile, runner, store
 
 IMG = {"kind": "image", "acquire": {"size_px": [128, 128], "frames": 1}}
 
@@ -169,10 +171,11 @@ def test_usage_filters_and_csv(fac):
     assert (fac / "usage" / "WIN_a.jsonl").exists()
 
 
-# ---- the admin page -------------------------------------------------------------------------------------------------
+# ---- the admin page: labt's, on phnt's facility (2026.12.09.9; the page itself is tested in labt) -------------------------------------------------------------------------------------------------
 def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
-    src = adminpanel.Local()
+    src = adminpanel.Local(facility.FAC)
     st = src.state()
+    assert st["tool"] == "phnt" and st["labels"]["kv_max"] == ["highest kV", "kV"]
     assert st["who"]["write"] and "kv_max" in st["instrument_max"]
     src.act("set_user", {"user": "WIN\\jdoe", "row": {"allowed": True, "kinds": ["image"], "limits": {"kv_max": 8},
                                                      "email": "jdoe@example.edu"}})
@@ -188,11 +191,6 @@ def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
                            "end": "2026-12-04 00:33:14", "minutes": 1.8, "requests": 0, "outcome": "ended"})
     rows = {facility.norm(u["user"]): u for u in src.state()["users"]}
     assert rows[facility.norm(facility.current_user())]["admin"] is True
-    assert "<b>admin</b>" in adminpanel.PAGE and "every kind" in adminpanel.PAGE
-    # an admin's own row is shown beside "admin", and Edit starts allowed for a row that never set it, an unticked
-    # allowed said beside it (2026-12-04, U2 on the Pure)
-    assert "its own row (used with --access user" in adminpanel.PAGE
-    assert '(r.allowed??true)?"checked"' in adminpanel.PAGE and "this account may run nothing" in adminpanel.PAGE
     _as_user(monkeypatch)
     assert not src.who()["ok"]
     with pytest.raises(adminpanel.Refused):
@@ -200,7 +198,7 @@ def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
 
 
 def test_admin_page_over_http_checks_its_callers(fac):
-    httpd = adminpanel.make_server(adminpanel.Local())
+    httpd = adminpanel.make_server(adminpanel.Local(facility.FAC), "phnt", facility.INSTRUMENT.title)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
@@ -235,7 +233,7 @@ def test_admin_page_over_http_checks_its_callers(fac):
 
 def test_admin_page_fed_over_a_pipe_as_over_ssh(fac, monkeypatch, tmp_path):
     cmd = [sys.executable, "-m", "phenom_translator.cli", "admin-feed"]
-    src = adminpanel.Ssh("pc", remote=cmd)
+    src = adminpanel.Ssh("pc", remote=cmd)              # phnt admin-feed: labt's feed on phnt's facility
     st = src.state()
     assert st["who"]["write"] and st["where"] == "the PC, over SSH"
     src.act("set_user", {"user": "WIN\\remote", "row": {"allowed": False}})

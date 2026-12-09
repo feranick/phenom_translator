@@ -228,8 +228,7 @@ def main(argv=None) -> int:
                                  network=a.network and not a.ssh, network_port=a.network_port)
         return panel.main(every_s=a.every, close_after_s=a.close_after, ssh=a.ssh, python=a.python)
     elif a.cmd == "panel-code":
-        from . import netpanel
-        out = netpanel.access()
+        out = api.panel_access()
     elif a.cmd == "panel-feed":
         from . import panel
         return panel.feed(every_s=a.every)
@@ -237,7 +236,8 @@ def main(argv=None) -> int:
         from . import runner
         return runner.main(a.folder)
     elif a.cmd == "admin":
-        from . import adminpanel, facility
+        from lab_translator import adminpanel
+        from . import facility
         if a.action == "init":
             try:
                 out = facility.init()
@@ -248,17 +248,15 @@ def main(argv=None) -> int:
             if a.ssh:
                 from . import panel
                 remote = panel.remote_cli(a.python, "admin-feed")
-            return adminpanel.main(ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
-                                   **({"remote": remote} if remote else {}))
+            return adminpanel.main(facility.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
+                                   remote=remote)
     elif a.cmd == "session":
-        from . import netpanel, sessions
-        if a.no_window:
-            return sessions.run_console(a.port or netpanel.PORT, a.network_host)
-        from . import sessionui
-        return sessionui.main(a.port, a.network_host)
+        from . import facility_session
+        return facility_session.main(a.port, a.network_host, console=a.no_window)
     elif a.cmd == "admin-feed":
-        from . import adminpanel
-        return adminpanel.feed()
+        from lab_translator import adminpanel
+        from . import facility
+        return adminpanel.feed(adminpanel.Local(facility.FAC))
     elif a.cmd == "connect":
         from . import connect
         if a.action == "check":

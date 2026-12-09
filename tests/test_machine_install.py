@@ -31,5 +31,5 @@ def test_facility_setup_adds_the_admins_once(tmp_path, monkeypatch):
     assert winsetup.facility_setup(["win\\SECOND"], log)                 # again: nothing added twice
     pol, _ = facility.load_policy()
     assert len(pol["admins"]) == 2
-    assert (tmp_path / "f" / "live").is_dir() and (tmp_path / "f" / "tls" / "cert.pem").exists()
+    assert (tmp_path / "f" / "live").is_dir() and (tmp_path / "f" / "tls" / "phnt-cert.pem").exists()   # labt's name
     assert not log.warnings, log.warnings

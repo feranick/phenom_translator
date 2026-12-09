@@ -5,7 +5,10 @@ The Node client (mcpb/server/index.js, as Claude Desktop runs it: stdio) and the
 fingerprint sends no code; pairing; forwarding; the token kept across a restart; a changed certificate refused; a 401
 drops the token; an ended session says "pair again"; plain messages for an unreachable PC, a name that does not
 resolve and a silent PC; `check ADDRESS`; the network panel answering instead of a session. Then the .mcpb and the
-standalone .js built from it (manifest, the shipped tool list, the version)."""
+standalone .js built from it (manifest, the shipped tool list, the version).
+
+2026.12.09.9: the session is labt's (ADOPTING_LABT.md step 10.2: phnt's clients still pair with it until step 10
+removes them for labt's client)."""
 import json
 import os
 import shutil
@@ -17,7 +20,9 @@ from pathlib import Path
 
 import pytest
 
-from phenom_translator import facility, netpanel, sessions
+from lab_translator import netpanel, sessions, tls
+
+from phenom_translator import facility, panel, webpanel
 from test_session import fac, paired, sess  # noqa: F401 - fixtures
 
 NODE = shutil.which("node")
@@ -89,12 +94,16 @@ def test_initialize_and_the_tools_before_pairing(tmp_path, node):
         x.close()
 
 
+def shipped():
+    return [sessions.PAIR_TOOL] + [t for t in facility.INSTRUMENT.tools.list() if t.get("name") != "pair"]
+
+
 def test_the_shipped_tool_list_is_the_sessions():
-    """client_tools.json is what the clients list before pairing: keep it equal to sessions.tool_list()."""
+    """client_tools.json is what the clients list before pairing: keep it equal to what labt's session lists."""
     from phenom_translator import client as CL
-    assert json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8")) == sessions.tool_list(), \
-        "run: python -c \"import json; from phenom_translator import sessions; json.dump(sessions.tool_list(), " \
-        "open('phenom_translator/client_tools.json','w'), indent=1)\""
+    assert json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8")) == shipped(), \
+        "run: python -c \"import json, sys; sys.path.insert(0, 'tests'); from test_mcpb import shipped; " \
+        "json.dump(shipped(), open('phenom_translator/client_tools.json','w'), indent=1)\""
 
 
 @pytest.mark.parametrize("node", FORMS)
@@ -109,7 +118,7 @@ def test_the_client_pairs_and_forwards(sess, tmp_path, node):  # noqa: F811
         assert not r["ok"] and "NOT sent" in r["error"] and sess.code_state()["live"]       # the code still unused
         assert not (cdir / "session.json").exists()
         r = x.call("pair", {"address": host, "code": "AAAA-AAAA", "fingerprint": fp})
-        assert not r["ok"] and "wrong code" in r["error"], r                                # the PC's own sentence
+        assert not r["ok"] and "not the code in the session window" in r["error"], r     # labt's sentence
         r = x.call("pair", {"address": f"https://{host}/", "code": code.lower(), "fingerprint": fp})
         assert r["ok"] and r["user"] == me and "token" not in r and r["paired_with"] == f"https://{host}/", r
         assert any(n.get("method") == "notifications/tools/list_changed" for n in x.notes)
@@ -179,10 +188,12 @@ def test_an_ended_session_says_pair_again(sess, tmp_path, node):  # noqa: F811
 
 @pytest.mark.parametrize("node", FORMS)
 def test_the_network_panel_alone_is_named(fac, tmp_path, node):  # noqa: F811
-    httpd = netpanel.make_server(sessions._NoPanel(), 0)
+    src = panel.Local(0.5)
+    httpd = netpanel.make_server("phnt", facility.FAC.tls_dir(), facility.panel_dir(), 0, bind="127.0.0.1",
+                                 panel=webpanel.NetPanel(src), code_file=facility.panel_code_file())
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        fp = sessions.fingerprint16(httpd.tls["fingerprint"])
+        fp = tls.short_fingerprint(httpd.cert["fingerprint"])
         x = Ext(tmp_path / "c", node)
         try:
             r = x.call("pair", {"address": f"127.0.0.1:{httpd.port}", "code": "K7QM-3XRA", "fingerprint": fp})
@@ -192,6 +203,8 @@ def test_the_network_panel_alone_is_named(fac, tmp_path, node):  # noqa: F811
     finally:
         httpd.shutdown()
         httpd.server_close()
+        netpanel.clear_status(facility.panel_dir())
+        src.close()
 
 
 @pytest.mark.parametrize("node", FORMS)
@@ -249,11 +262,9 @@ def test_the_mcpb(tmp_path):
     import build_mcpb as B
     from phenom_translator import __version__
     from phenom_translator import client as CL
-    from phenom_translator import sessionui
     p = B.build(tmp_path)
     assert p.name == "phnt-client.mcpb"
     assert (B.LINK, B.SCRIPT_LINK) == (CL.MCPB_LINK, CL.SCRIPT_LINK)
-    assert CL.MCPB_LINK in sessionui.CLIENT_LINKS or "releases/latest" in sessionui.CLIENT_LINKS
     with zipfile.ZipFile(p) as z:
         names = set(z.namelist())
         m = json.loads(z.read("manifest.json"))

@@ -153,7 +153,7 @@ on this instrument; benchmarks with known answers come with each phase.
 | `render.py` | PNG previews (Pillow) and the fake XL's TIFFs (tifffile); text and lines for plots (Pillow) |
 | `eds.py` | EDS without Thermo's licensed analysis: the line table, SNIP background, peaks, identification (a heavier family that should show must), a least-squares fit of each element's lines (net counts, errors), the energy calibration, `.msa` files, the spectrum and map PNGs |
 | `webpanel.py` | The panel in a web browser: a local web server (127.0.0.1, a random key) over the same sources as `panel.py` |
-| `netpanel.py` | The browser panel on the network: HTTPS with phnt's (or a given) certificate, one-time codes from the chat, sessions |
+| `facility.py`, `facility_session.py` | phnt on labt (lab_translator): the instrument's limits, kinds and live files for labt's facility layer (policy, usage, admin page, network panel, certificate); `phnt session` as labt's session and window, with phnt's part of it |
 | `connect.py`, `winsetup.py` | The Claude app's entry for another computer; the installer's setup step |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
 | `config.py`, `store.py` | Settings; the small JSON files phnt keeps, written atomically |

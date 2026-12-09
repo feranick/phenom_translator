@@ -56,46 +56,49 @@ def test_a_running_or_finished_request_is_left_alone():
 
 
 def test_the_next_session_says_which_requests_were_cut_short(fac):
-    from phenom_translator import sessions
+    from lab_translator import sessions
     name = _cut_request({"1_a": IMG}, {}, "1_a")
-    s = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    s = sessions.Session(facility.FAC, port=0, network_host="127.0.0.1", serve=False)
     try:
-        out = s.pair(s._code)
+        out = s.pair(s.code)
         assert out["ok"] and [r["request"] for r in out["interrupted"]] == [name]
         assert "cut short" in out["next"]
     finally:
         s.end("test")
+        s.close(wait=False)
 
 
 def test_the_session_checks_at_start_that_this_account_reaches_the_phenom(fac, monkeypatch):
-    from phenom_translator import sessions
+    from lab_translator import sessions
     monkeypatch.setattr(api, "instrument", lambda action="status": {"ok": False, "error": "Exclusive access held"})
-    s = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    s = sessions.Session(facility.FAC, port=0, network_host="127.0.0.1", serve=False)
     try:
         for _ in range(100):
-            if store.read_json(sessions.session_path()).get("instrument_reached") is not None:
+            if store.read_json(sessions.Files(facility.FAC).session_path()).get("instrument_reached") is not None:
                 break
             time.sleep(0.05)
         assert s.reach["ok"] is False and "another account" in s.reach["note"]
-        assert store.read_json(sessions.session_path())["instrument_reached"]["ok"] is False
-        out = s.pair(s._code)
+        assert store.read_json(sessions.Files(facility.FAC).session_path())["instrument_reached"]["ok"] is False
+        out = s.pair(s.code)
         assert out["ok"] and "cannot reach the Phenom" in out["instrument"] and out["next"].startswith("tell the person")
     finally:
         s.end("test")
+        s.close(wait=False)
 
 
 def test_the_start_check_passes_on_the_fake_xl(fac):
-    from phenom_translator import sessions
-    s = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    from lab_translator import sessions
+    s = sessions.Session(facility.FAC, port=0, network_host="127.0.0.1", serve=False)
     try:
         for _ in range(100):
             if s.reach is not None:
                 break
             time.sleep(0.05)
         assert s.reach and s.reach["ok"], s.reach
-        assert "instrument" not in s.pair(s._code)
+        assert "instrument" not in s.pair(s.code)
     finally:
         s.end("test")
+        s.close(wait=False)
 
 
 def test_a_request_waits_for_the_phenom_to_finish_selecting_the_sem(monkeypatch):
@@ -131,7 +134,8 @@ def test_a_request_waits_for_the_phenom_to_finish_selecting_the_sem(monkeypatch)
 
 def test_the_instrument_is_named_in_the_question_the_status_and_the_pairing(fac, monkeypatch):
     # 2026.12.04.11: several instruments, one phnt each: each says which it is
-    from phenom_translator import profile, sessions
+    from lab_translator import sessions
+    from phenom_translator import profile
     monkeypatch.setenv("PHNT_CONFIRM", "request")
     assert profile.instrument_name() == "Phenom XL"
     assert api.instrument()["name"] == "Phenom XL" and api.study_format()["status"]["instrument"] == "Phenom XL"
@@ -142,10 +146,11 @@ def test_the_instrument_is_named_in_the_question_the_status_and_the_pairing(fac,
         "size_px": [64, 64], "frames": 1}}}})
     r = runner.Run(f)
     assert r.question(["a"]).startswith(f"phnt request {f.name} on the Phenom Pure: ")
-    s = sessions.Session(port=0, network_host="127.0.0.1", serve=False)
+    s = sessions.Session(facility.FAC, port=0, network_host="127.0.0.1", serve=False)
     try:
-        assert s.pair(s._code)["instrument_name"] == "Phenom Pure"
+        assert s.pair(s.code)["instrument_name"] == "Phenom Pure"
     finally:
         s.end("test")
+        s.close(wait=False)
     profile.set_value("instrument.name", None)
     assert profile.instrument_name() == "Phenom XL"

@@ -72,7 +72,44 @@ Facility PC: study_format's status.facility says whom you act for. As a facility
 kinds and caps: a refusal that names the facility's policy or ends "ask the instrument's admin" means tell the person
 to ask the instrument's admin (never try to get round it); only this account's own requests are reachable."""
 
+# A facility user's session (labt's, `phnt session`): what its chat reads, and the tools it serves
+SESSION_INSTRUCTIONS = """phnt session: a Thermo Phenom SEM (its name: pair's instrument_name) at a shared facility, through a session the person started at
+the microscope with their own account. Pairing: call pair only with the line the person gives you from the session
+window (address, code, fingerprint); never guess, reuse or invent a code. Then study_format once (this account's
+kinds and caps), instrument, validate_studies, run_studies, study_status until final, get_image to look. A refusal
+that names the facility's policy or ends "ask the instrument's admin": tell the person to ask the instrument's admin,
+never try to get round it. When study_status says awaiting_confirmation, show its question to the person word for
+word and call confirm only with their own answer. STOP: cancel. Only this account's requests are reachable.
+panel_access only when the person asks, and never open the link yourself. Read warnings and checks before numbers.
+Every tool answers within 40 s; poll study_status with wait_s rather than often (each call costs tokens). A running
+request goes on after the session ends; a new session and jobs / study_status reach it."""
+USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "holder_map", "survey_format",
+              "validate_survey", "start_survey", "survey_status", "end_survey", "study_status", "confirm", "cancel",
+              "jobs", "panel_access", "get_image", "overlay", "element_colors")
+
 server = _Server("phenom-translator", instructions=INSTRUCTIONS)
+
+
+def _session():
+    """labt's session in this process (`phnt session`), or None (the admin's SSH entry)."""
+    try:
+        from lab_translator import sessions
+        return sessions.active()
+    except ImportError:
+        return None
+
+
+def wait_cap(limit: float) -> float:
+    """In a facility session a tool answers within labt's TOOL_WAIT_S (40 s: labt-client gives up after 70 s); over
+    SSH, phnt's own limit (as dsxt's)."""
+    if _session() is None:
+        return limit
+    from lab_translator import sessions
+    return min(limit, sessions.TOOL_WAIT_S)
+
+
+def _by() -> str:
+    return "chat (session)" if _session() is not None else "chat"
 
 
 def _errors_said(fn):
@@ -182,21 +219,21 @@ def study_status(request: str = "", wait_s: float = 0) -> dict:
     what was put back at the end. The newest request when none is given. wait_s (up to 50): wait until the request
     is final or asks a new question; use it after showing the question (the person may answer in the panel) and
     while it runs, instead of calling again and again."""
-    return api.study_status(request or None, wait_s)
+    return api.study_status(request or None, wait_cap(float(wait_s or 0)))
 
 
 @server.tool()
 def confirm(request: str, answer: str) -> dict:
     """The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer
     for them."""
-    return api.confirm(request, answer, by="chat")
+    return api.confirm(request, answer, by=_by())
 
 
 @server.tool()
 def cancel(request: str = "") -> dict:
     """STOP a request (the newest when none is given): the runner stops within about a second, puts the settings
     back and releases the instrument."""
-    return api.cancel(request or None, by="chat")
+    return api.cancel(request or None, by=_by())
 
 
 @server.tool()
@@ -210,8 +247,7 @@ def panel_access() -> dict:
     """Only when the person asks to open the operator panel from their own computer's browser: a one-time link to the
     panel running on the PC for the network (5 minutes, one use, one browser) and the certificate's SHA-256
     fingerprint to check the first time. Give both to the person."""
-    from . import netpanel
-    return netpanel.access()
+    return api.panel_access()
 
 
 @server.tool()

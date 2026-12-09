@@ -1,149 +1,7 @@
 [
  {
-  "name": "cancel",
-  "description": "STOP a request of this account (the newest when none is given).",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "request": {
-     "type": "string"
-    }
-   },
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "confirm",
-  "description": "The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer for them.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "request": {
-     "type": "string"
-    },
-    "answer": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "request",
-    "answer"
-   ],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "element_colors",
-  "description": "The colour each element gets in this account's overlays and 3D pages: the defaults with the person's own. colors {element: \"#rrggbb\" or a name} when the person asks; reset \"O,N\" or \"all\"; neither: the table.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "colors": {
-     "type": "object"
-    },
-    "reset": {
-     "type": "string"
-    }
-   },
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "end_survey",
-  "description": "End this account's active survey: what was found at its start is put back.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "get_image",
-  "description": "A study's image (its preview PNG) of this account's request, with where it lies on the stage: to go to a point on it, a move study with image \"<request>/<name>\" and at [fx, fy] (fractions of its width and height).",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "request": {
-     "type": "string"
-    },
-    "name": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "request",
-    "name"
-   ],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "holder_map",
-  "description": "The holder's sockets as a person recorded them (codes, centres, stub sizes).",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "instrument",
-  "description": "The instrument now, read only: mode, door, holder, stage, kV, spot, WD, field, SED, vacuum, health; with a summary (can_image) and warnings.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "jobs",
-  "description": "This account's latest requests, and whether the instrument is busy.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "overlay",
-  "description": "An eds_grid's overlays and 3D page drawn again from its saved maps (this account's request), other choices; no instrument. target \"<request>/<study>\"; elements up to four, comma separated; colors {element: \"#rrggbb\"}; opacity 0.05-1; cells blocks or smooth; relief brightness or topography.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "target": {
-     "type": "string"
-    },
-    "elements": {
-     "type": "string"
-    },
-    "colors": {
-     "type": "object"
-    },
-    "opacity": {
-     "type": "number"
-    },
-    "cells": {
-     "type": "string"
-    },
-    "relief": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "target"
-   ],
-   "additionalProperties": false
-  }
- },
- {
   "name": "pair",
-  "description": "Pair this chat with the session: the code from the line the session window shows (the client checks the certificate against the line's fingerprint before it sends this).",
+  "description": "Pair this chat with the facility session the person started at the instrument: code is the one-time code from the line the session window shows (8 characters; dashes and case do not matter). The client checks the PC's certificate against the line's fingerprint before it sends this. Only with the person's own line.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -158,127 +16,315 @@
   }
  },
  {
-  "name": "panel_access",
-  "description": "Only when the person asks to open the operator panel in their own browser: a one-time link (5 minutes, one use) and the certificate's fingerprint. Give both to the person; never open the link yourself.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "run_studies",
-  "description": "Validate and start {name: study} (with survey: inside the active survey of this account). Returns at once with the request; follow it with study_status. The runner asks the operator first (awaiting_confirmation).",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "studies": {
-     "type": "object"
-    },
-    "survey": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "studies"
-   ],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "start_survey",
-  "description": "Ask the operator once for a whole survey (study_status on the request it returns, confirm with the person's own answer).",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "survey": {
-     "type": "object"
-    }
-   },
-   "required": [
-    "survey"
-   ],
-   "additionalProperties": false
-  }
- },
- {
   "name": "study_format",
-  "description": "The study template for this account: its kinds, blocks, units, ranges and caps; status.facility says whom phnt acts for.",
+  "description": "The study format (kinds with the phase that runs them, blocks with types, units, ranges and defaults,\nconventions, an example), this instrument's ranges, presets, limits and licenses from its profile, and phnt's\nstatus (version, phase, mode, whether the profile is reviewed).",
   "inputSchema": {
-   "type": "object",
    "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "study_status",
-  "description": "A request's state and results (this account's own; the newest when none is given). wait_s (up to 40): wait until it is final or asks a question.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "request": {
-     "type": "string"
-    },
-    "wait_s": {
-     "type": "number"
-    }
-   },
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "survey_format",
-  "description": "The survey format (the stubs in a holder, approved once), the workflow and an example.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
-  }
- },
- {
-  "name": "survey_status",
-  "description": "The active survey: per stub the studies done, the time used and left.",
-  "inputSchema": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": false
+   "title": "study_formatArguments",
+   "type": "object"
   }
  },
  {
   "name": "validate_studies",
-  "description": "Check {name: study} against this account's caps without running: each error says the fix.",
+  "description": "Static checks of {name: study}: {name: {ok, kind, errors (each says the fix), warnings, estimate (minutes,\nparts, which timings are still assumed), runs_from_phase}}.",
   "inputSchema": {
-   "type": "object",
    "properties": {
     "studies": {
+     "additionalProperties": true,
+     "title": "Studies",
      "type": "object"
     }
    },
    "required": [
     "studies"
    ],
-   "additionalProperties": false
+   "title": "validate_studiesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "instrument",
+  "description": "status: the instrument now, read only: instrument and operational mode, door, sample holder, stage position\nand stroke, kV, spot, emission, WD, HFW, SED, vacuum / charge reduction, exclusive access, EDS detector\ntemperature, health, PPI licenses; with a summary (can_image, eds_ready) and warnings. discover: the same plus\nthe instrument's properties (presets, EDX geometry), saved, and a profile proposal for a person to review\n(it does not change the profile in use).",
+  "inputSchema": {
+   "properties": {
+    "action": {
+     "default": "status",
+     "title": "Action",
+     "type": "string"
+    }
+   },
+   "title": "instrumentArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "run_studies",
+  "description": "Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake): validated, then a request folder and a runner in the background.\nReturns at once with the request id; follow it with study_status. The runner asks the operator first\n(study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub\n(\"stub\": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs\nwithout a new question (the survey's Yes); anything outside the survey is refused.",
+  "inputSchema": {
+   "properties": {
+    "studies": {
+     "additionalProperties": true,
+     "title": "Studies",
+     "type": "object"
+    },
+    "survey": {
+     "default": "",
+     "title": "Survey",
+     "type": "string"
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "title": "run_studiesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "holder_map",
+  "description": "The holder's sockets (codes, stage centres in mm, stub diameters, sockets that exclude each other), as a\nperson recorded them. Read only.",
+  "inputSchema": {
+   "properties": {},
+   "title": "holder_mapArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "survey_format",
+  "description": "The survey format (phase 5: go through the stubs in a holder, approved once), the workflow and an example.",
+  "inputSchema": {
+   "properties": {},
+   "title": "survey_formatArguments",
+   "type": "object"
   }
  },
  {
   "name": "validate_survey",
-  "description": "Check a survey and its time estimate per stub.",
+  "description": "Static checks of a survey (each error says the fix) and its time estimate per stub.",
   "inputSchema": {
-   "type": "object",
    "properties": {
     "survey": {
+     "additionalProperties": true,
+     "title": "Survey",
      "type": "object"
     }
    },
    "required": [
     "survey"
    ],
-   "additionalProperties": false
+   "title": "validate_surveyArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "start_survey",
+  "description": "Ask the operator once for a whole survey. Returns a request: follow it with study_status, show the question\nword for word and confirm only with the person's own answer. A Yes makes it the active survey.",
+  "inputSchema": {
+   "properties": {
+    "survey": {
+     "additionalProperties": true,
+     "title": "Survey",
+     "type": "object"
+    }
+   },
+   "required": [
+    "survey"
+   ],
+   "title": "start_surveyArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "survey_status",
+  "description": "The active survey: its state, per stub the studies done and minutes used against the estimate, the time left\nand the expected end.",
+  "inputSchema": {
+   "properties": {},
+   "title": "survey_statusArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "end_survey",
+  "description": "End the active survey: a short request puts back what was found at its start (stage, kV, spot, WD, charge\nreduction) and writes its summary. Follow it with study_status.",
+  "inputSchema": {
+   "properties": {},
+   "title": "end_surveyArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "study_status",
+  "description": "A request's state (queued, starting, awaiting_confirmation with its question, running with the study,\ndone, stopped, failed, refused, not_confirmed), its results per study (files, settings read back, seconds),\nwhat was put back at the end. The newest request when none is given. wait_s (up to 50): wait until the request\nis final or asks a new question; use it after showing the question (the person may answer in the panel) and\nwhile it runs, instead of calling again and again.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "default": "",
+     "title": "Request",
+     "type": "string"
+    },
+    "wait_s": {
+     "default": 0,
+     "title": "Wait S",
+     "type": "number"
+    }
+   },
+   "title": "study_statusArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "confirm",
+  "description": "The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer\nfor them.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "answer": {
+     "title": "Answer",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "answer"
+   ],
+   "title": "confirmArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "cancel",
+  "description": "STOP a request (the newest when none is given): the runner stops within about a second, puts the settings\nback and releases the instrument.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "default": "",
+     "title": "Request",
+     "type": "string"
+    }
+   },
+   "title": "cancelArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "jobs",
+  "description": "The latest requests and their states, which request holds the instrument, whether the panel runs on the PC.",
+  "inputSchema": {
+   "properties": {},
+   "title": "jobsArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "panel_access",
+  "description": "Only when the person asks to open the operator panel from their own computer's browser: a one-time link to the\npanel running on the PC for the network (5 minutes, one use, one browser) and the certificate's SHA-256\nfingerprint to check the first time. Give both to the person.",
+  "inputSchema": {
+   "properties": {},
+   "title": "panel_accessArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "get_image",
+  "description": "A study's image (its preview PNG) to look at: request id and study name. With it, where it lies on the\nstage: to go to a point seen on it, a move study with image \"<request>/<name>\" and at [fx, fy], the point's\nfractions of the image's width and height (not pixels: the image may reach you smaller).",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "name"
+   ],
+   "title": "get_imageArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "overlay",
+  "description": "An eds_grid's element overlays and 3D page drawn again from its saved maps, with other choices; no\ninstrument, no question. target \"<request>/<study>\"; elements up to four of its maps, comma separated (default:\nthose that change most); colors {element: \"#rrggbb\" or an Okabe-Ito name}; opacity 0.05-1 (0: 0.6); cells blocks\nor smooth; relief brightness or topography (default: as the run had). Writes <study>_r<N>_... beside the run's.",
+  "inputSchema": {
+   "properties": {
+    "target": {
+     "title": "Target",
+     "type": "string"
+    },
+    "elements": {
+     "default": "",
+     "title": "Elements",
+     "type": "string"
+    },
+    "colors": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Colors"
+    },
+    "opacity": {
+     "default": 0.0,
+     "title": "Opacity",
+     "type": "number"
+    },
+    "cells": {
+     "default": "",
+     "title": "Cells",
+     "type": "string"
+    },
+    "relief": {
+     "default": "",
+     "title": "Relief",
+     "type": "string"
+    }
+   },
+   "required": [
+    "target"
+   ],
+   "title": "overlayArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "element_colors",
+  "description": "The colour each element gets in the overlays and 3D pages (the same in every picture): phnt's defaults with\nthe person's own. To change them when the person asks (\"oxygen red, nitrogen blue\"): colors {element: \"#rrggbb\"\nor a name}; reset \"O,N\" (or \"all\") puts the defaults back. With neither: the table, to show or check.",
+  "inputSchema": {
+   "properties": {
+    "colors": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Colors"
+    },
+    "reset": {
+     "default": "",
+     "title": "Reset",
+     "type": "string"
+    }
+   },
+   "title": "element_colorsArguments",
+   "type": "object"
   }
  }
 ]

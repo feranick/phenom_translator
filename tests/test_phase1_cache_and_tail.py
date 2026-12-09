@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from phenom_translator import adminpanel, config, facility, panel, profile, store
+from lab_translator import adminpanel
+
+from phenom_translator import config, facility, panel, profile, store
 
 
 def test_store_stat_cache_hits_and_isolates_mutations(tmp_path, monkeypatch):
@@ -218,16 +220,16 @@ def test_adminpanel_state_reads_usage_once_and_tails_policy_log(tmp_path, monkey
     facility.record_usage({"type": "request", "user": "WIN\\u2", "start": "2026-12-05 09:00:00", "kinds": ["navcam"]})
 
     usage_calls = 0
-    orig_read_usage = facility.read_usage
+    orig_read_usage = facility.FAC.read_usage                 # labt's admin page reads through the Facility
 
     def spy_read_usage(*args, **kwargs):
         nonlocal usage_calls
         usage_calls += 1
         return orig_read_usage(*args, **kwargs)
 
-    monkeypatch.setattr(facility, "read_usage", spy_read_usage)
+    monkeypatch.setattr(facility.FAC, "read_usage", spy_read_usage)
 
-    st = adminpanel.Local().state(since="2026-12-03")
+    st = adminpanel.Local(facility.FAC).state(since="2026-12-03")
     assert usage_calls == 1
     assert len(st["usage"]) == 1 and st["usage"][0]["user"] == "WIN\\u2"
     assert len(st["changes"]) == 100
