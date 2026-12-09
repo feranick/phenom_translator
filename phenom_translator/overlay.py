@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy import ndimage
 
 from . import render
 
@@ -104,12 +105,8 @@ def _smooth(v, xs, ys, fx, fy):
     """The map's values at each pixel by bilinear interpolation between the spots (edges held)."""
     gx = np.interp(fx, xs, np.arange(len(xs)))
     gy = np.interp(fy, ys, np.arange(len(ys)))
-    x0 = np.clip(np.floor(gx).astype(int), 0, len(xs) - 1)
-    y0 = np.clip(np.floor(gy).astype(int), 0, len(ys) - 1)
-    x1, y1 = np.clip(x0 + 1, 0, len(xs) - 1), np.clip(y0 + 1, 0, len(ys) - 1)
-    tx, ty = (gx - x0)[None, :], (gy - y0)[:, None]
-    return ((v[y0][:, x0] * (1 - tx) + v[y0][:, x1] * tx) * (1 - ty)
-            + (v[y1][:, x0] * (1 - tx) + v[y1][:, x1] * tx) * ty)
+    yy, xx = np.meshgrid(gy, gx, indexing="ij")
+    return ndimage.map_coordinates(np.asarray(v, dtype=float), [yy, xx], order=1, mode="nearest")
 
 
 def _paint(out, norm: dict, names, cols: dict, mode: str, opacity: float):
@@ -434,23 +431,15 @@ def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_
 
 
 def _read_image(p):
-    """An image file as a grey array: phnt's own PNGs with render.read_png (phnt installs no Pillow: O4 at the XL,
-    2026-12-05, "No module named 'PIL'"); a TIFF only where Pillow happens to be there."""
-    if p.suffix.lower() == ".png":
-        a = render.read_png(p.read_bytes())
-    else:
-        try:
-            a = render.read_tiff(p.read_bytes())       # uncompressed: phnt's own and others (2026.12.05.5)
-        except ValueError:
-            from PIL import Image    # ImportError where Pillow is not installed: the caller takes the PNG
-            with Image.open(p) as im:
-                a = np.asarray(im)
+    """An image file as a grey array: PNG with Pillow, TIFF with tifffile (render.read_png / read_tiff), whatever
+    their compression."""
+    data = p.read_bytes()
+    a = render.read_png(data) if p.suffix.lower() == ".png" else render.read_tiff(data)
     return a if a.ndim == 2 else a[..., :3].mean(axis=-1)
 
 
 def _base_image(folder, files: dict):
-    """The grid's image: its TIFF (full size) where phnt's reader (uncompressed) or Pillow can read it, else its
-    preview PNG (up to 1024 px, as the pictures and the 3D page's texture are drawn anyway)."""
+    """The grid's image: its TIFF (full size) where it can be read, else its preview PNG (up to 1024 px, as the pictures and the 3D page's texture are drawn anyway)."""
     for key in ("tiff", "png"):
         p = folder / files[key] if files.get(key) else None
         if p is not None and p.exists():

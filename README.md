@@ -150,7 +150,7 @@ on this instrument; benchmarks with known answers come with each phase.
 | `plan.py` | Time estimates from the measured timings |
 | `runner.py` | A request in its own process: the lock, the operator's Yes, exclusive access, the studies, the watchdog (STOP, door, mode, Standby), the settings put back, results |
 | `panel.py` | The operator panel (tkinter): the SEM's state on its own connection, the request, STOP, Yes/No |
-| `render.py` | PNG previews and the fake XL's TIFFs (numpy and the standard library only); a bitmap font and lines for plots |
+| `render.py` | PNG previews (Pillow) and the fake XL's TIFFs (tifffile); text and lines for plots (Pillow) |
 | `eds.py` | EDS without Thermo's licensed analysis: the line table, SNIP background, peaks, identification (a heavier family that should show must), a least-squares fit of each element's lines (net counts, errors), the energy calibration, `.msa` files, the spectrum and map PNGs |
 | `webpanel.py` | The panel in a web browser: a local web server (127.0.0.1, a random key) over the same sources as `panel.py` |
 | `netpanel.py` | The browser panel on the network: HTTPS with phnt's (or a given) certificate, one-time codes from the chat, sessions |

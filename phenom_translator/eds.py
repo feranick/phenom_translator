@@ -1,4 +1,4 @@
-"""eds.py — phnt's own EDS analysis, numpy only (case 1 of planning.md: raw spectra work on this XL without the
+"""eds.py — phnt's own EDS analysis, on numpy and scipy (case 1 of planning.md: raw spectra work on this XL without the
 Spectroscopy license; Thermo's identify and quantify are refused, so phnt does not quantify).
 
   LINES, lines_for(el)     the line table: K, L, M families with their main lines (eV) and relative weights
@@ -17,7 +17,7 @@ Spectroscopy license; Thermo's identify and quantify are refused, so phnt does n
                            detector efficiency where one is kept; spectrum_composition(...) from a fit, pile-up off
   write_msa / read_msa     EMSA/MAS 1.0 files (what Spectroscopy.WriteMsaFile writes; phnt writes its own so that
                            summed repeats are files too)
-  plot(spec, result)       a PNG of the spectrum with its background, fit and labels
+  plot(spec, result)       a picture of the spectrum with its background, fit and labels (matplotlib)
 
 A spectrum is {"counts": array, "offset_ev": float, "ev_per_ch": float, "live_s", "real_s", "kv", "mn_fwhm_ev",
 "meta": {...}}. Energies are in eV throughout.
@@ -30,6 +30,8 @@ import time
 from pathlib import Path
 
 import numpy as np
+from scipy import ndimage
+from scipy.optimize import nnls
 
 # ---- the line table ---------------------------------------------------------------------------------------------
 # symbol: (Z, Ka1, Kb1, La1, Lb1, Ma1) in eV (Bearden's values, rounded); None where the line is out of an SEM's
@@ -320,8 +322,7 @@ def pileup(families, total_cps=None, tau_s=PILEUP_TAU_S):
 def _smooth(y, k=3):
     if k <= 1:
         return y
-    ker = np.ones(k) / k
-    return np.convolve(np.pad(y, k // 2, mode="edge"), ker, mode="valid")
+    return ndimage.uniform_filter1d(np.asarray(y, dtype=float), k, mode="nearest")
 
 
 def background(y, e, mn_fwhm_ev: float = 130.0, width: float = 1.5) -> np.ndarray:
@@ -593,27 +594,20 @@ def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr
 
 
 def _nnls_active(G: np.ndarray, t: np.ndarray, wts: np.ndarray, *, need_cov: bool = True):
-    """Weighted non-negative linear least squares by dropping negative families and refitting."""
+    """Weighted non-negative linear least squares (scipy.optimize.nnls, Lawson-Hanson: the exact solution; until
+    2026.12.08.7 negative families were dropped and the rest refitted). The covariance is the unconstrained one of
+    the families left above zero."""
     ncols = G.shape[1]
-    active = list(range(ncols))
-    coef = np.zeros(ncols)
+    A = G * wts[:, None]
+    coef, _ = nnls(A, t * wts, maxiter=50 * max(ncols, 1))
+    active = [k for k in range(ncols) if coef[k] > 0]
     cov = None
-    tw = t * wts
-    for _ in range(ncols):
-        A = G[:, active] * wts[:, None]
-        c, *_ = np.linalg.lstsq(A, tw, rcond=None)
-        if (c >= 0).all():
-            coef[:] = 0.0
-            coef[active] = c
-            if need_cov:
-                try:
-                    cov = np.linalg.inv(A.T @ A)
-                except np.linalg.LinAlgError:
-                    cov = None
-            break
-        active = [a for a, ci in zip(active, c) if ci > 0] or []
-        if not active:
-            break
+    if need_cov and active:
+        Aa = A[:, active]
+        try:
+            cov = np.linalg.inv(Aa.T @ Aa)
+        except np.linalg.LinAlgError:
+            cov = None
     return coef, active, cov
 
 
@@ -1313,44 +1307,47 @@ def read_msa(path) -> dict:
 
 # ---- plots ----------------------------------------------------------------------------------------------------------
 
+def _figure(w: int, h: int):
+    """A matplotlib figure of w x h pixels, drawn without pyplot (no global state: safe in the runner's threads)."""
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    fig = Figure(figsize=(w / 100.0, h / 100.0), dpi=100)
+    FigureCanvasAgg(fig)
+    return fig
+
+
+def _pixels(fig) -> np.ndarray:
+    fig.canvas.draw()
+    return np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
+
+
 def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200, h: int = 520) -> np.ndarray:
-    """An RGB image: the spectrum (grey), its background (blue) and fit (red), the peaks labelled."""
-    from . import render
-    img = np.full((h, w, 3), 255, np.uint8)
-    L, R, T, B = 70, 20, 40, 50
-    pw, ph = w - L - R, h - T - B
+    """An RGB image (h x w): the spectrum (grey), its background (blue) and fit (red), the peaks labelled
+    (matplotlib from 2026.12.08.8)."""
     y = np.asarray(spec["counts"], dtype=float)
     e = energies(spec)
     kv = float(spec.get("kv") or 15.0)
     e_hi = min(float(e[-1]), kv * 1000.0 + 500.0)
     sel = (e >= 0) & (e <= e_hi)
-    top = float(y[(e >= 150) & (e <= e_hi)].max()) if ((e >= 150) & (e <= e_hi)).any() else 1.0
+    quiet = (e >= 150) & (e <= e_hi)
+    top = float(y[quiet].max()) if quiet.any() else 1.0
     top = max(top * 1.12, 1.0)
-
-    def X(ev):
-        return L + ev / e_hi * pw
-
-    def Y(c):
-        return T + ph - np.clip(c, 0.0, top) / top * ph
-    xs, ys = X(e[sel]), Y(y[sel])
-    for x0, y0 in zip(xs.astype(int), ys.astype(int)):
-        img[y0:T + ph, max(L, x0):x0 + 1] = (205, 205, 205)
-    render.polyline(img, xs, ys, (90, 90, 90))
+    ek = e[sel] / 1000.0
+    fig = _figure(w, h)
+    ax = fig.add_axes((80 / w, 50 / h, 1 - 100 / w, 1 - 90 / h))
+    ax.fill_between(ek, 0, np.clip(y[sel], 0, top), color=(0.80, 0.80, 0.80), step="mid", lw=0)
+    ax.plot(ek, y[sel], color=(0.35, 0.35, 0.35), lw=0.8)
     if result is not None and result.get("_bg") is not None:
-        render.polyline(img, xs, Y(np.asarray(result["_bg"])[sel]), (40, 90, 200))
+        ax.plot(ek, np.asarray(result["_bg"])[sel], color=(0.16, 0.35, 0.78), lw=1.0)
     if result is not None and result.get("_model") is not None:
-        render.polyline(img, xs, Y(np.asarray(result["_model"])[sel]), (200, 40, 40))
-    render.line(img, L, T + ph, L + pw, T + ph)
-    render.line(img, L, T, L, T + ph)
-    step = 1000 if e_hi <= 12000 else 2000
-    for k in range(0, int(e_hi) + 1, step):
-        x = X(k)
-        render.line(img, x, T + ph, x, T + ph + 6)
-        s = f"{k // 1000}"
-        render.text(img, int(x - render.text_size(s)[0] / 2), T + ph + 10, s)
-    render.text(img, L + pw - render.text_size("keV")[0], T + ph + 30, "keV")
-    render.text(img, 5, T - 25, f"{int(top / 1.12)}")
-    render.text(img, L, 8, title[:90])
+        ax.plot(ek, np.asarray(result["_model"])[sel], color=(0.78, 0.16, 0.16), lw=1.0)
+    ax.set_xlim(0, e_hi / 1000.0)
+    ax.set_ylim(0, top)
+    ax.set_xlabel("keV")
+    ax.set_ylabel("counts")
+    ax.set_title(title[:90], loc="left", fontsize=10)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
     if result is not None:
         used = []
         for p in result.get("peaks", [])[:24]:
@@ -1360,37 +1357,36 @@ def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200,
                 lab = "sum" if p["is"] == "sum peak" else "esc"
             else:
                 lab = p["is"] + (f" ({p['maybe']}?)" if p.get("maybe") else "")
-            x = int(X(p["energy_ev"]))
-            yy = int(Y(float(np.interp(p["energy_ev"], e, y)))) - 22
-            tw = render.text_size(lab)[0]
-            while any(abs(x - ux) < (tw + uw) / 2 + 4 and abs(yy - uy) < 18 for ux, uy, uw in used):
-                yy -= 18
-            yy = max(T, yy)
-            render.text(img, x - tw // 2, yy, lab, (150, 20, 20) if lab not in ("?", "sum", "esc") else (90, 90, 90))
-            used.append((x, yy, tw))
-    return img
+            x = p["energy_ev"] / 1000.0
+            yy = float(np.interp(p["energy_ev"], e, y)) + 0.04 * top
+            width = 0.012 * len(lab) * e_hi / 1000.0
+            while any(abs(x - ux) < (width + uw) / 2 and abs(yy - uy) < 0.06 * top for ux, uy, uw in used):
+                yy += 0.06 * top
+            yy = min(yy, 0.97 * top)
+            ax.text(x, yy, lab, ha="center", va="bottom", fontsize=8,
+                    color=(0.35, 0.35, 0.35) if lab in ("?", "sum", "esc") else (0.6, 0.08, 0.08))
+            used.append((x, yy, width))
+    return _pixels(fig)
 
 
 def map_panel(maps: dict, title: str = "", cell: int = 256) -> np.ndarray:
-    """Element maps side by side (each scaled to its own range), labelled: an RGB image."""
-    from . import render
+    """Element maps side by side (each scaled to its own range), labelled: an RGB image (matplotlib)."""
     names = list(maps)
     if not names:
         return np.full((40, 200, 3), 255, np.uint8)
     cols = min(4, len(names))
     rows = math.ceil(len(names) / cols)
     pad, lab = 10, 26
-    img = np.full((rows * (cell + lab + pad) + 30, cols * (cell + pad) + pad, 3), 255, np.uint8)
-    render.text(img, pad, 8, title[:80])
+    H, W = rows * (cell + lab + pad) + 30, cols * (cell + pad) + pad
+    fig = _figure(W, H)
+    fig.text(pad / W, 1 - 8 / H, title[:80], va="top", fontsize=9)
     for k, n in enumerate(names):
         m = np.asarray(maps[n], dtype=float)
-        lo, hi = float(np.nanmin(m)), float(np.nanmax(m))
-        g = np.clip((m - lo) / (hi - lo if hi > lo else 1.0), 0, 1)
-        ry, rx = max(1, cell // m.shape[0]), max(1, cell // m.shape[1])
-        g = np.repeat(np.repeat(g, ry, axis=0), rx, axis=1)
+        hi = float(np.nanmax(m))
         r, c = divmod(k, cols)
         y0, x0 = 30 + r * (cell + lab + pad) + lab, pad + c * (cell + pad)
-        gh, gw = min(g.shape[0], cell), min(g.shape[1], cell)
-        img[y0:y0 + gh, x0:x0 + gw] = (g[:gh, :gw, None] * 255).astype(np.uint8)
-        render.text(img, x0, y0 - lab + 4, f"{n} (max {hi:.0f})")
-    return img
+        ax = fig.add_axes((x0 / W, 1 - (y0 + cell) / H, cell / W, cell / H))
+        ax.imshow(m, cmap="gray", interpolation="nearest", aspect="auto")
+        ax.set_axis_off()
+        fig.text(x0 / W, 1 - (y0 - lab + 4) / H, f"{n} (max {hi:.0f})", va="top", fontsize=9)
+    return _pixels(fig)

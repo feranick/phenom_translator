@@ -1,4 +1,4 @@
-"""analysis.py — phnt's own image analysis, numpy only (the installer carries no scipy).
+"""analysis.py — image analysis: phnt's methods on scipy and scikit-image (from 2026.12.08.8; numpy only before).
 
   phase_corr   the shift between two images (phase correlation, refined to a fraction of a pixel)
   stitch       a montage's tiles placed by their measured overlaps (pairwise shifts, then least squares) and
@@ -15,6 +15,10 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy import ndimage
+from skimage.filters import threshold_otsu
+from skimage.measure import block_reduce, regionprops_table
+from skimage.registration import phase_cross_correlation
 
 
 def gray(a) -> np.ndarray:
@@ -30,36 +34,25 @@ def _window(h, w):
 
 def phase_corr(a, b) -> dict:
     """The shift (dx, dy) in pixels that moves image a onto image b (b(x) ≈ a(x - d)), and the peak's strength:
-    its height over the correlation surface's spread (a z-score: ~4-5 for unrelated images, >10 for a match)."""
+    its height over the correlation surface's spread (a z-score: ~4-5 for unrelated images, >10 for a match).
+    The shift is scikit-image's phase correlation, refined to 1/20 pixel by upsampling (until 2026.12.08.7 a
+    parabola through the peak); the strength is phnt's own, from the same windowed phase-correlation surface."""
     a, b = gray(a), gray(b)
     h, w = a.shape
     win = _window(h, w)
-    A = np.fft.rfft2((a - a.mean()) * win)
-    B = np.fft.rfft2((b - b.mean()) * win)
-    R = B * np.conj(A)
+    aw, bw = (a - a.mean()) * win, (b - b.mean()) * win
+    shift, _, _ = phase_cross_correlation(bw, aw, upsample_factor=20, normalization="phase")
+    dy, dx = float(shift[0]), float(shift[1])
+    R = np.fft.rfft2(bw) * np.conj(np.fft.rfft2(aw))
     R /= np.abs(R) + 1e-12
     r = np.fft.irfft2(R, s=(h, w))
-    iy, ix = np.unravel_index(int(np.argmax(r)), r.shape)
-
-    def sub(c, m, p):           # parabolic refinement along one axis
-        return 0.0 if m == p == c else 0.5 * (m - p) / (m - 2 * c + p) if (m - 2 * c + p) != 0 else 0.0
-    c = r[iy, ix]
-    fy = sub(c, r[(iy - 1) % h, ix], r[(iy + 1) % h, ix])
-    fx = sub(c, r[iy, (ix - 1) % w], r[iy, (ix + 1) % w])
-    dy = iy + fy
-    dx = ix + fx
-    if dy > h / 2:
-        dy -= h
-    if dx > w / 2:
-        dx -= w
-    strength = float((c - r.mean()) / (r.std() + 1e-12))
-    return {"dx": float(dx), "dy": float(dy), "strength": strength}
+    strength = float((r.max() - r.mean()) / (r.std() + 1e-12))
+    return {"dx": dx, "dy": dy, "strength": strength}
 
 
 def _bin(a, f):
     h, w = a.shape
-    hh, ww = h // f, w // f
-    return a[:hh * f, :ww * f].reshape(hh, f, ww, f).mean(axis=(1, 3))
+    return block_reduce(a[:(h // f) * f, :(w // f) * f], (f, f), np.mean)
 
 
 def _cross_spectrum(a, b, p):
@@ -447,9 +440,7 @@ def flatten(tiles: dict) -> dict:
 
 def shrink(a, f: int) -> np.ndarray:
     """An image f times smaller (block means)."""
-    a = gray(a)
-    h, w = (a.shape[0] // f) * f, (a.shape[1] // f) * f
-    return a[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
+    return _bin(gray(a), f)
 
 
 def blend(tiles: dict, pos: dict, tile_hw: tuple) -> np.ndarray:
@@ -477,116 +468,46 @@ def blend(tiles: dict, pos: dict, tile_hw: tuple) -> np.ndarray:
 # ----------------------------------------------------------------------------------------------------- particles
 
 def otsu(a) -> float:
-    """Otsu's threshold of an image (in its own units)."""
-    a = gray(a).ravel()
-    hist, edges = np.histogram(a, bins=256)
-    p = hist.astype(float) / max(hist.sum(), 1)
-    centres = 0.5 * (edges[:-1] + edges[1:])
-    w0 = np.cumsum(p)
-    m0 = np.cumsum(p * centres)
-    mt = m0[-1]
-    w1 = 1.0 - w0
-    between = (mt * w0 - m0) ** 2 / np.maximum(w0 * w1, 1e-12)
-    return float(centres[int(np.argmax(between))])
+    """Otsu's threshold of an image (in its own units): scikit-image's, on 256 bins."""
+    a = gray(a)
+    if float(a.max()) == float(a.min()):
+        return float(a.flat[0])
+    return float(threshold_otsu(a, nbins=256))
 
 
 def smooth(a, k: int = 3) -> np.ndarray:
-    """A k x k box average (k odd)."""
-    a = gray(a)
-    r = k // 2
-    p = np.pad(a, r, mode="edge")
-    c = np.cumsum(np.cumsum(p, axis=0), axis=1)
-    c = np.pad(c, ((1, 0), (1, 0)))
-    s = c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
-    return s / (k * k)
+    """A k x k box average (k odd), edges held."""
+    return ndimage.uniform_filter(gray(a), size=k, mode="nearest")
 
 
 def label(mask) -> tuple[np.ndarray, int]:
     """Connected components of a boolean mask (4-neighbours): labels 1..n in raster order of each component's first
-    pixel, 0 for background. Runs of each row are joined to the overlapping runs of the next by union-find: one pass
-    whatever the shapes (L5 at the XL, 2026-12-02: the old label spreading, a pass per pixel-step, took minutes on a
-    dense powder's winding background in a 2048 px image)."""
-    mask = np.asarray(mask, dtype=bool)
-    h, w = mask.shape
-    if not mask.any():
-        return np.zeros((h, w), dtype=np.int64), 0
-    pad = np.zeros((h, w + 2), dtype=np.int8)
-    pad[:, 1:-1] = mask
-    d = np.diff(pad, axis=1)
-    rs, cs = np.nonzero(d == 1)            # run starts (row, col), in raster order
-    _, ce = np.nonzero(d == -1)            # run ends (exclusive), same order
-    nr = len(rs)
-    parent = list(range(nr))
-
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-    # the runs of each row: [first, last) indices
-    row_first = np.searchsorted(rs, np.arange(h + 1))
-    rs_l, cs_l, ce_l, rf = rs.tolist(), cs.tolist(), ce.tolist(), row_first.tolist()
-    for r in range(h - 1):
-        i, i1, j, j1 = rf[r], rf[r + 1], rf[r + 1], rf[r + 2]
-        while i < i1 and j < j1:
-            if cs_l[i] < ce_l[j] and cs_l[j] < ce_l[i]:      # overlap: one component
-                a, b = find(i), find(j)
-                if a != b:
-                    if a < b:
-                        parent[b] = a
-                    else:
-                        parent[a] = b
-            if ce_l[i] <= ce_l[j]:
-                i += 1
-            else:
-                j += 1
-    roots = np.array([find(k) for k in range(nr)], dtype=np.int64)
-    # the root is each component's first run in raster order: number the roots in that order
-    uniq, num = np.unique(roots, return_inverse=True)
-    lens = (ce - cs).astype(np.int64)
-    flat = np.zeros(h * w, dtype=np.int64)
-    starts = rs.astype(np.int64) * w + cs
-    idx = np.repeat(starts - np.concatenate([[0], np.cumsum(lens)[:-1]]), lens) + np.arange(int(lens.sum()))
-    flat[idx] = np.repeat(num + 1, lens)
-    return flat.reshape(h, w), int(len(uniq))
+    pixel, 0 for background (scipy.ndimage.label)."""
+    lab, n = ndimage.label(np.asarray(mask, dtype=bool))
+    return lab.astype(np.int64), int(n)
 
 
 def regions(lab: np.ndarray, n: int) -> list[dict]:
-    """Per label: area (px), centroid (x, y px), the second moments' axes (px) and angle, and the bounding box."""
-    ys, xs = np.nonzero(lab)
-    ls = lab[ys, xs]
-    if n == 0 or ls.size == 0:
+    """Per label: area (px), centroid (x, y px), the second moments' axes (px) and angle, and the bounding box
+    (scikit-image's region properties; each pixel counted as a unit square: 1/12 px² added to the variances)."""
+    if n == 0 or not np.any(lab):
         return []
-    cnt = np.bincount(ls, minlength=n + 1).astype(float)
-    sx = np.bincount(ls, weights=xs, minlength=n + 1)
-    sy = np.bincount(ls, weights=ys, minlength=n + 1)
-    sxx = np.bincount(ls, weights=xs * xs, minlength=n + 1)
-    syy = np.bincount(ls, weights=ys * ys, minlength=n + 1)
-    sxy = np.bincount(ls, weights=xs * ys, minlength=n + 1)
-    xmin = np.full(n + 1, np.inf)
-    xmax = np.full(n + 1, -np.inf)
-    ymin = np.full(n + 1, np.inf)
-    ymax = np.full(n + 1, -np.inf)
-    np.minimum.at(xmin, ls, xs)
-    np.maximum.at(xmax, ls, xs)
-    np.minimum.at(ymin, ls, ys)
-    np.maximum.at(ymax, ls, ys)
+    t = regionprops_table(lab, properties=("label", "area", "centroid", "moments_central", "bbox"))
     out = []
-    for i in range(1, n + 1):
-        a = cnt[i]
-        if a == 0:
-            continue
-        cx, cy = sx[i] / a, sy[i] / a
-        vxx = sxx[i] / a - cx * cx + 1 / 12
-        vyy = syy[i] / a - cy * cy + 1 / 12
-        vxy = sxy[i] / a - cx * cy
+    for k in range(len(t["label"])):
+        a = float(t["area"][k])
+        vyy = t["moments_central-2-0"][k] / a + 1 / 12
+        vxx = t["moments_central-0-2"][k] / a + 1 / 12
+        vxy = t["moments_central-1-1"][k] / a
         tr, det = vxx + vyy, vxx * vyy - vxy * vxy
         d = math.sqrt(max(tr * tr / 4 - det, 0.0))
         l1, l2 = tr / 2 + d, max(tr / 2 - d, 0.0)
-        out.append({"label": i, "area_px": int(a), "cx": cx, "cy": cy,
+        out.append({"label": int(t["label"][k]), "area_px": int(a),
+                    "cx": float(t["centroid-1"][k]), "cy": float(t["centroid-0"][k]),
                     "major_px": 4 * math.sqrt(l1), "minor_px": 4 * math.sqrt(l2),
                     "angle_deg": math.degrees(0.5 * math.atan2(2 * vxy, vxx - vyy)),
-                    "bbox": [int(xmin[i]), int(ymin[i]), int(xmax[i]), int(ymax[i])]})
+                    "bbox": [int(t["bbox-1"][k]), int(t["bbox-0"][k]), int(t["bbox-3"][k]) - 1,
+                             int(t["bbox-2"][k]) - 1]})
     return out
 
 
@@ -777,11 +698,8 @@ def outline(img, lab: np.ndarray, keep: set) -> np.ndarray:
 # ----------------------------------------------------------------------------------------------------- grid period
 
 def _highpass(prof: np.ndarray, expect: float) -> np.ndarray:
-    n = len(prof)
     k = max(3, int(round(expect)) | 1)
-    pad = np.pad(prof, k // 2, mode="edge")
-    run = np.convolve(pad, np.ones(k) / k, mode="valid")[:n]
-    hp = prof - run
+    hp = prof - ndimage.uniform_filter1d(np.asarray(prof, dtype=float), k, mode="nearest")
     return -hp if -hp.min() > hp.max() else hp
 
 

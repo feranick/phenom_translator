@@ -121,7 +121,7 @@ def install_packages(whl: Path, site: Path, tag: str, wheels: str | None):
         cmd += ["--no-index", "--find-links", wheels]
     run(cmd + [f"{whl}[{EXTRAS}]"] + WINDOWS_ONLY)
     shutil.rmtree(site / "bin", ignore_errors=True)            # scripts made for the build computer
-    for pkg in ("numpy",):                                     # its test suite: never imported
+    for pkg in ("numpy", "scipy", "skimage"):                 # their test suites: never imported (~15 MB)
         for t in sorted((site / pkg).rglob("tests"), key=lambda p: -len(p.parts)):
             if t.is_dir():
                 shutil.rmtree(t, ignore_errors=True)

@@ -106,7 +106,6 @@ def test_montage_eds_validation():
 
 
 def test_a_montages_grids_drawn_again_and_its_counts(monkeypatch):
-    monkeypatch.setitem(__import__("sys").modules, "PIL", None)          # the PC's phnt has no Pillow
     res, f = _done({"mt": MT})
     m = res["studies"]["mt"]
     assert (f / m["files"]["counts_png"]).exists() and (f / m["files"]["heights_npy"]).exists()

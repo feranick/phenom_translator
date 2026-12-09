@@ -14,7 +14,7 @@ The heights come from one of
                                 and the light; with `layers` (an EDS grid's element maps, phase 7 step 2) a checkbox
                                 per element and an opacity slider, the colours composed in the shader
 
-numpy and the standard library only, as render.py.
+numpy and scipy (smoothing, resampling), as the rest of phnt's image code.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import json
 import math
 
 import numpy as np
+from scipy import ndimage
 
 from . import analysis, render
 from .overlay import DOMINANT_MIN
@@ -46,17 +47,12 @@ def _fit(a, n: int) -> np.ndarray:
 
 
 def smooth(a, r: int) -> np.ndarray:
-    """A box filter of half-width r, twice (close to a Gaussian), edges by reflection."""
+    """A box filter of half-width r, twice (close to a Gaussian), edges by reflection (scipy.ndimage)."""
     a = np.asarray(a, dtype=float)
     if r < 1:
         return a.copy()
     for _ in range(2):
-        for ax in (0, 1):
-            p = np.pad(a, [(r + 1, r) if i == ax else (0, 0) for i in range(2)], mode="reflect")
-            c = np.cumsum(p, axis=ax)
-            hi = np.take(c, np.arange(2 * r + 1, p.shape[ax]), axis=ax)
-            lo = np.take(c, np.arange(0, p.shape[ax] - 2 * r - 1), axis=ax)
-            a = (hi - lo) / (2 * r + 1)
+        a = ndimage.uniform_filter(a, size=2 * r + 1, mode="mirror")
     return a
 
 
@@ -144,18 +140,10 @@ def height_image(z) -> np.ndarray:
 
 
 def _resample(z, shape) -> np.ndarray:
-    """Bilinear, to shape (rows, cols)."""
+    """Bilinear, to shape (rows, cols), corners on corners (scipy.ndimage.map_coordinates)."""
     h, w = z.shape
-    yi = np.linspace(0, h - 1, shape[0])
-    xi = np.linspace(0, w - 1, shape[1])
-    x0 = np.clip(np.floor(xi).astype(int), 0, w - 1)
-    y0 = np.clip(np.floor(yi).astype(int), 0, h - 1)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    tx = (xi - x0)[None, :]
-    ty = (yi - y0)[:, None]
-    return ((z[y0][:, x0] * (1.0 - tx) + z[y0][:, x1] * tx) * (1.0 - ty)
-            + (z[y1][:, x0] * (1.0 - tx) + z[y1][:, x1] * tx) * ty)
+    yi, xi = np.meshgrid(np.linspace(0, h - 1, shape[0]), np.linspace(0, w - 1, shape[1]), indexing="ij")
+    return ndimage.map_coordinates(np.asarray(z, dtype=float), [yi, xi], order=1, mode="nearest")
 
 
 def hillshade(z, extent_um, exaggeration: float = 0.08, az_deg: float = 315.0, alt_deg: float = 40.0) -> np.ndarray:

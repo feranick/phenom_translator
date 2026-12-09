@@ -407,7 +407,8 @@ def test_each_counting_method_gives_a_spectrum(method):
 def test_spot_titles_and_times_read_right():
     # L2 (2026-12-02): the plot titles showed '?' for the spot's brackets; the real time beside the live time
     from phenom_translator import render
-    assert all(ch in render._FONT for ch in "l2_spots spot 2 [-0.339, -0.051] 15 kV")
+    assert all(render.font(2).getmask(ch).getbbox() for ch in "l2_spots spot 2 [-0.339, -0.051] 15 kV µm"
+               if ch != " ")      # every character has a glyph (Pillow's font from 2026.12.08.8)
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
     sp = res["studies"]["pt"]["spectra"][0]
     assert sp["real_s"] >= sp["live_s"] > 0
@@ -697,7 +698,6 @@ def test_the_question_says_the_topography_images(monkeypatch):
 
 
 def test_overlay_draws_a_grid_again_from_its_saved_files(monkeypatch):
-    monkeypatch.setitem(sys.modules, "PIL", None)        # the PC's phnt has no Pillow (O4, 2026-12-05)
     # phase 7, step 4: other elements, colours, cells from the saved maps; nothing asked, the run's files kept
     import json
     import re
@@ -732,7 +732,6 @@ def test_overlay_draws_a_grid_again_from_its_saved_files(monkeypatch):
 
 
 def test_overlay_again_with_topography_uses_the_saved_heights_or_the_slope_images(monkeypatch):
-    monkeypatch.setitem(sys.modules, "PIL", None)        # the PC's phnt has no Pillow (O4, 2026-12-05)
     res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5},
                            "eds_grid": {"grid": [4, 4], "relief": "topography"}}})
     g = res["studies"]["gr"]
@@ -761,7 +760,6 @@ def test_the_grid_estimate_learns_the_time_a_point_takes():
 
 
 def test_phnt_overlay_on_the_command_line(capsys, monkeypatch):
-    monkeypatch.setitem(sys.modules, "PIL", None)        # the PC's phnt has no Pillow (O4, 2026-12-05)
     from phenom_translator import cli
     res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5}, "eds_grid": {"grid": [4, 4]}}})
     el = res["studies"]["gr"]["elements"][0]

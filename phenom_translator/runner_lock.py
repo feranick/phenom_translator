@@ -10,7 +10,9 @@ import os
 import time
 from pathlib import Path
 
+import filelock
 import numpy as np
+import psutil
 
 from . import store
 
@@ -56,27 +58,14 @@ def panel_dir() -> Path:
 
 
 def pid_alive(pid: int) -> bool:
+    """A process with this id exists (psutil: on Windows it checks the exit code, as phnt's own ctypes code did
+    until 2026.12.08.7; another account's process counts)."""
     if not pid or pid <= 0:
         return False
-    if os.name == "nt":
-        import ctypes
-        k = ctypes.windll.kernel32
-        h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            return False
-        try:
-            code = ctypes.c_ulong()
-            ok = k.GetExitCodeProcess(h, ctypes.byref(code))
-            return bool(ok) and code.value == 259              # STILL_ACTIVE
-        finally:
-            k.CloseHandle(h)
     try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
+        return psutil.pid_exists(int(pid))
+    except (OverflowError, ValueError):
         return False
-    except PermissionError:
-        return True
-    return True
 
 
 def lock_holder() -> dict | None:
@@ -185,42 +174,44 @@ def interrupted(folder) -> dict | None:
 _HELD = {}
 
 
+def _os_lock_path() -> Path:
+    p = lock_path()
+    return p.with_name(p.name + ".lock")
+
+
 def take_lock(request: str) -> dict | None:
-    """None when taken; else the holder. The lock stays open in this process until release_lock: on Windows nobody
-    can delete or replace an open file, so another account's process cannot remove it to take the Phenom (live\\ is
-    a folder every account may change)."""
+    """None when taken; else the holder. Two parts (from 2026.12.08.8): an operating-system lock on lock.json.lock
+    (filelock, held open until release_lock: the system frees it when the process dies, and on Windows nobody can
+    delete an open file), and lock.json, who holds it, for everyone to read. A holder recorded in lock.json and
+    alive is respected too (a phnt from before, or a test's)."""
     p = lock_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(2):
-        try:
-            fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            holder = lock_holder()
-            if holder:
-                return holder
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            from . import facility
-            json.dump({"request": request, "pid": os.getpid(), "since": time.strftime("%Y-%m-%d %H:%M:%S"),
-                       "user": facility.current_user()}, fh)
-        try:
-            _HELD[request] = open(p, "rb")      # noqa: SIM115 - held until release_lock
-        except OSError:
-            pass
-        return None
-    return lock_holder() or {"request": "?", "pid": None}
+    fl = filelock.FileLock(str(_os_lock_path()), timeout=0, thread_local=False)
+    try:
+        fl.acquire()
+    except filelock.Timeout:
+        return lock_holder() or {"request": "?", "pid": None}
+    holder = lock_holder()
+    if holder:
+        fl.release()
+        return holder
+    from . import facility
+    store.write_json(p, {"request": request, "pid": os.getpid(), "since": time.strftime("%Y-%m-%d %H:%M:%S"),
+                         "user": facility.current_user()})
+    _HELD[request] = fl
+    return None
 
 
 def release_lock(request: str):
-    fh = _HELD.pop(request, None)
-    if fh is not None:
-        fh.close()
+    fl = _HELD.pop(request, None)
     d = store.read_json(lock_path())
     if d.get("request") == request:
         try:
             lock_path().unlink()
         except OSError:
             pass
+    if fl is not None:
+        fl.release()
 
 
 def panel_alive(max_age_s: float = 5.0) -> bool:

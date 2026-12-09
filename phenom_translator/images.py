@@ -169,17 +169,16 @@ MIN_SOCKETS = 6
 
 
 def _disk_ring_means(g, r: float):
-    """The mean of g over a disk of radius r and over the ring 1.4r-2.2r around each pixel (FFT convolution)."""
+    """The mean of g over a disk of radius r and over the ring 1.4r-2.2r around each pixel (FFT convolution,
+    scipy.signal.fftconvolve; outside the image counts as 0)."""
     import numpy as np
-    h, w = g.shape
+    from scipy.signal import fftconvolve
     R = int(math.ceil(2.2 * r))
     yy, xx = np.mgrid[-R:R + 1, -R:R + 1]
     d = np.hypot(xx, yy)
-    H, W = h + 2 * R + 1, w + 2 * R + 1
-    F = np.fft.rfft2(g, (H, W))
     out = []
     for k in ((d <= r).astype(float), ((d >= 1.4 * r) & (d <= 2.2 * r)).astype(float)):
-        out.append(np.fft.irfft2(F * np.fft.rfft2(k / k.sum(), (H, W)), (H, W))[R:R + h, R:R + w])
+        out.append(fftconvolve(np.asarray(g, dtype=float), k / k.sum(), mode="same"))
     return out
 
 
