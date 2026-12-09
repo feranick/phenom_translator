@@ -8,7 +8,7 @@ import numpy as np
 
 from . import store
 import sys
-from .runner_lock import NAVCAM_MODES, SEM_MODES, STAGE_MEMORY, Stop, topo_mix, trend_peak
+from .runner_lock import NAVCAM_MODES, SEM_MODES, STAGE_MEMORY, Stop, sem_stage, topo_mix, trend_peak
 
 
 def _runner_mod():
@@ -26,6 +26,10 @@ class _FocusMixin:
             self.allowed_modes = modes
             return
         self.log(f"selecting the {device}")
+        if device == "Sem" and self.home is None and getattr(self, "_start_from_record", None) is None:
+            # the start phnt expects (its record of the stage under the SEM), also when no question was asked
+            mem = sem_stage(self._holder_id())
+            self._start_from_record = (mem["x_m"], mem["y_m"]) if mem else None
         self.allowed_modes = ()                   # the mode passes through Selecting... meanwhile
         self.changed.add("device")
         got = self.switch(device)
@@ -38,6 +42,42 @@ class _FocusMixin:
             self.home = [st["x_m"], st["y_m"]]
             self.results["home_m"] = list(self.home)
             self.remember_stage(st["x_m"], st["y_m"], "the start, under the SEM")
+            self._check_start(st["x_m"], st["y_m"])
+
+    START_TOLERANCE_MM = 0.5
+
+    def _check_start(self, x_m: float, y_m: float):
+        """Under the SEM, the start against the one the question gave from phnt's record (under the NavCam the stage
+        reads a fixed position). 2026-12-09 at the XL: after the holder was reloaded the record was 18 mm off; a move
+        by an offset from it went into an empty socket, 25 mm from the stub the question named. Off by more than
+        START_TOLERANCE_MM with a position given as an offset from the start (move x/y, points, eds.at_um), the
+        request stops before anything moves; the record now holds the stage's real start, so the next question
+        names it. Moves to a point of an image are absolute and unaffected."""
+        said = getattr(self, "_start_from_record", None)
+        if not said:
+            return
+        off_mm = math.hypot(x_m - said[0], y_m - said[1]) * 1e3
+        if off_mm <= self.START_TOLERANCE_MM:
+            return
+        rel = [n for n, s in self.studies.items() if
+               (s.get("kind") == "move" and not (s.get("move") or {}).get("image")
+                and not (s.get("move") or {}).get("to_home")
+                and ((s.get("move") or {}).get("x_um") or (s.get("move") or {}).get("y_um")))
+               or s.get("points") or (s.get("eds") or {}).get("at_um")]
+        self.results["start_check"] = {"said_mm": [round(said[0] * 1e3, 3), round(said[1] * 1e3, 3)],
+                                       "found_mm": [round(x_m * 1e3, 3), round(y_m * 1e3, 3)],
+                                       "off_mm": round(off_mm, 2)}
+        if not rel:
+            self.note(f"under the SEM the stage is at ({x_m * 1e3:.3f}, {y_m * 1e3:.3f}) mm, {off_mm:.1f} mm from the "
+                      f"start the question gave (phnt's record; the holder reloaded or the stage moved in the Phenom "
+                      f"UI since): the images are where the stage is")
+            return
+        raise Stop(
+            f"under the SEM the stage is at ({x_m * 1e3:.3f}, {y_m * 1e3:.3f}) mm, {off_mm:.1f} mm from the start the "
+            f"question gave ({said[0] * 1e3:.3f}, {said[1] * 1e3:.3f}) mm from phnt's record (the holder reloaded or "
+            f"the stage moved in the Phenom UI since): {', '.join(rel)} give positions from the start, so nothing "
+            "was moved; send the request again (its question names the real start now), or move to a point of a "
+            "NavCam image (absolute)")
 
     SEM_ONLINE_S = 360.0      # W1 at the XL (2026-12-07): "SEM offline" ~30 s after a wake, the chamber pumping down
     SEM_RETRY_S = 10.0

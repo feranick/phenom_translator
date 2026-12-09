@@ -787,11 +787,18 @@ class _ImagingMixin:
         files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
         if res.get("array") is None:
             raise RuntimeError("the particle analysis needs the image's pixels, which were not readable")
+        snr = float(analysis.tile_metrics(res["array"]).get("snr", 99.0))
+        if snr < self.NOISE_SNR:
+            # 2026-12-09 at the XL: the stage in an empty socket, an image of pure noise (snr 5.7), and 100
+            # 'particles' counted in it with 8 spectra of nothing
+            raise RuntimeError("no particles counted: " + self.noise_hint(round(snr, 1)) + "; or nothing under the "
+                               "beam here (an empty socket, off the stub): the image is saved")
         meta = res.get("meta") or {}
         px = (meta.get("pixel_m") or [None])[0]
         px_um = px * 1e6 if px else self._field_um(acq)[0] / acq["size_px"][0]
         r = analysis.particles(res["array"], px_um, p.get("threshold", "auto"), float(p.get("min_diameter_um", 1.0)),
-                               bool(p.get("exclude_edge", True)), int(p.get("max_particles", 200)))
+                               bool(p.get("exclude_edge", True)), int(p.get("max_particles", 200)),
+                               split=bool(p.get("split", True)))
         lab = r.pop("labels")
         eds_summary = None
         if s.get("eds") is not None and r["particles"]:

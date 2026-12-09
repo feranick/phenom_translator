@@ -793,6 +793,16 @@ settled: Ni L-l at 0.74 keV in the fit (no residual there), C small.
 the tiles have detail, or the first is retaken after the wait (`retaken_first_tile.after_wait`); (b) the NiP spectrum:
 Ni L-l's model at the data's height.
 
+**V7 Particles (a powder on carbon tape, under charge reduction Low).** (a) The stage moved by a NavCam image; (b) a
+particles study: the grains outlined one by one (`_outlines.png`), a spectrum on each of the largest, those outside
+the frame reached by the stage (`eds.by_stage`), the beam rastered on an insulator.
+
+**V8 Kapton.** Uncoated: the light-element calibration refused (charging). Coated (Au/Pd or Pt ~5 nm): kept.
+
+**V9 After 2026.12.09.5.** (a) Reload the holder, then a request with a move by an offset: it stops before moving
+(`start_check`); sent again, it goes where its question says; (b) V7 (b) again on the baking soda: grains split,
+spectra rastered, the stage reaching particles outside the frame and coming back.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
@@ -812,6 +822,9 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| V8 | 2026-12-09 | 2026.12.09.4 | **pass** (refusal) | uncoated Kapton on h (run_20261209_135231_7dac96): the light-element calibration refused, the beam landing at 2.81 keV of 5, nothing kept. Also seen: dead time 0.0 at ~40 000 cps with 15 spectra read again (to look at) |
+| V7 | 2026-12-09 | 2026.12.09.4 | not passed, then pass (a, b) | baking soda on j: (a) a move by an offset from phnt's record after a reload went 25 mm off into the empty socket 29 (run_20261209_132811_2f9fc0) and 100 'particles' were counted in its noise (both fixed in 2026.12.09.5); (b) by the NavCam image (run_20261209_133526_17c0f3): sharp crystals under charge reduction Low, autofocus 6.04 mm, 6 of 8 spectra Na, O, C; the grains touch (split from 2026.12.09.5), the raster ignored and 6 of 14 outside the frame (both fixed in 2026.12.09.5) |
+| V6 | 2026-12-09 | 2026.12.09.4 | **pass** | run_20261209_132255_cff20c: a montage right after a kV change, its first tile black, right after one automatic contrast (the wait not needed), 3 of 4 pairs, 0.63 px; Ni L-l's model at the data's height |
 | V5 | 2026-12-09 | 2026.12.09.3 | **pass** (a), (b) partly | (a) run_20261209_125440_ce8323: 3 of 4 pairs measured (the fourth weak), 0.68 px residual; the first try (run_20261209_125249_98f95d) took its tiles black: the first tile white after 5.3 -> 15 kV, black after the automatic contrast, the others taken with it (fixed in 2026.12.09.4); (b) Ni L-l fitted at two thirds of its height (0.22 of La from 2026.12.09.4); C ~25 wt % again with the vacuum settled: carbon on the face, not the reload |
 | V4 | 2026-12-09 | 2026.12.09.2 | **pass** (b, c, d), (a) not passed, (e) not tried | run_20261209_122615_e4b733: (b) "100 µm" in the tiles' scale bars; (c) every label above its peak; (d) the question said WD 9.23 mm and the montage ran there; (a) 0 of 4 pairs again: the overlaps matched but lay ~14 µm off the stage (the image ~2 % smaller than the stage's move, turned ~0.7°), past the 10 µm cap (fixed in 2026.12.09.3); the NiP spectrum showed 25 wt % C (the vacuum still settling after the reload, 8.6 Pa) and Ni L-l unfitted (fixed in 2026.12.09.3) |
 | V1 | 2026-12-09 | 2026.12.09.1 | **pass** (a-d), (e) not passed | (a) 46 sockets, rms 0.217 mm; (b) refused; (c) NiP 93.6 / 6.4 wt %, plotted, the labels low on sharp peaks; (d) maps and overlays, 4 low points inside a hole; one earlier grid failed at a point counted 4.40 s real for 1.0 s live (not cleared; counted again from 2026.12.09.2); (e) run_20261209_011038_60b7ac at WD 9.23 mm: snr 41-45, the mosaic seamless, but 0 of 4 pairs counted as measured (skimage measured exactly 0.0 px; fixed in 2026.12.09.2) and µ drawn as a box (fixed in 2026.12.09.2). Also seen: the question named 17.70 mm 'last in focus on this holder', a WD found at an earlier request's start (worded as such from 2026.12.09.2); setup.wd_mm with fixed_wd asked "WD None mm" (fixed in 2026.12.09.2). Spot Image gave about a twentieth of spot Point's X-ray rate on NiP at 15 kV (360 vs 7 400 cps) |

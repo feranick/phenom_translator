@@ -287,7 +287,8 @@ class FakeAdapter(Adapter):
             set_state(sed_just_on=False)
         bad = list(s.get("bad_images") or [])     # the next images white or black (2026-12-09: a settling beam)
         if bad:
-            img = np.full((int(h), int(w)), 255 if bad[0] == "white" else 0, np.uint8)
+            img = (np.random.default_rng().integers(0, 256, (int(h), int(w))).astype(np.uint8) if bad[0] == "noise"
+                   else np.full((int(h), int(w)), 255 if bad[0] == "white" else 0, np.uint8))
             set_state(bad_images=bad[1:])
         px = s["hfw_m"] * float(acq.get("scan_scale", 1.0)) / int(w)
         meta = {"pixel_m": [px, px], "stage_m": [s["stage"]["x_m"], s["stage"]["y_m"]],

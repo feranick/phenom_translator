@@ -804,10 +804,16 @@ class _EdsMixin:
             out["focus"] = focus
         return out
 
+    STAGE_REACH_MIN_UM = 10.0     # a particle outside the scan frame is brought to its centre by the stage only if
+                                  # this wide (its minor axis): the stage lands within a few µm (O7)
+
     def particles_eds(self, name: str, s: dict, parts: list, fw_um: float, acq: dict) -> dict:
-        """A spot spectrum on each particle, at the point deepest inside it (`spot_dx_um`; the centroid if none),
-        the largest first, until eds.max_spots spectra: particles outside the live scan frame are skipped and do not
-        count (L5 at the XL, 2026-12-02: 4 of the 10 largest outside it, 6 spectra)."""
+        """A spectrum on each particle, at the point deepest inside it (`spot_dx_um`; the centroid if none), the
+        largest first, until eds.max_spots spectra; the beam parked, or with eds.beam raster (an insulating sample's
+        default) a square scanned round the point, no wider than half the particle (2026-12-09: baking soda, the
+        raster asked for and the beam parked). A particle outside the live scan frame (16:9 in a square image) is
+        brought to the frame's centre by the stage if at least STAGE_REACH_MIN_UM wide, the stage put back after
+        (L5 at the XL, 2026-12-02: 4 of the 10 largest outside it; 2026-12-09: 6 of 14); smaller ones are skipped."""
         e = self._eds_settings(s)
         cap = int((s.get("eds") or {}).get("max_spots", 50))
         kv = self.a.high_tension()["kv"]
@@ -817,6 +823,12 @@ class _EdsMixin:
         done = []
         frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
         half_h = 0.5 * frame[1] / frame[0]
+        mode = self._beam_mode(s)
+        side0 = float((s.get("eds") or {}).get("raster_um", 10.0))
+        st0 = self.a.stage()
+        here_um = ([(st0["x_m"] - self.home[0]) * 1e6, (st0["y_m"] - self.home[1]) * 1e6]
+                   if self.home is not None else None)
+        moved, away = 0, False
         seen = []
         try:
             for n, q in enumerate(parts, 1):
@@ -825,13 +837,31 @@ class _EdsMixin:
                 seen.append(q)
                 x = q.get("spot_dx_um", q["dx_um"]) / fw_um
                 y = q.get("spot_dy_um", q["dy_um"]) / fw_um
+                via = None
                 if abs(y) > half_h or abs(x) > 0.5:
-                    # outside the live scan frame (16:9): the beam cannot be parked there
-                    q["eds"] = {"skipped": f"outside the scan frame (|y| {abs(y):.3f} > {half_h:.3f})"}
-                    continue
-                beam = self._park(x, y, self._spot_frame(s, acq))
+                    # outside the live scan frame (16:9): the beam cannot reach it from here
+                    why = f"outside the scan frame (|y| {abs(y):.3f} > {half_h:.3f})"
+                    if here_um is None or float(q.get("minor_um") or 0.0) < self.STAGE_REACH_MIN_UM:
+                        q["eds"] = {"skipped": why + (f": under {self.STAGE_REACH_MIN_UM:g} µm wide, too small to "
+                                                      "reach by the stage" if here_um is not None else "")}
+                        continue
+                    via = self.goto(here_um[0] + x * fw_um, here_um[1] - y * fw_um)
+                    moved += 1
+                    away = True
+                    x = y = 0.0
+                if mode == "raster":
+                    side = max(0.5, min(side0, 0.5 * float(q.get("minor_um") or side0)))
+                    beam = self._raster(x, y, side, fw_um)
+                else:
+                    beam = self._park(x, y, self._spot_frame(s, acq))
+                if via:
+                    beam["stage"] = {"to_um": via.get("at_um"), "error_um": via.get("error_um")}
                 sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                 self._unpark(s, acq)
+                if away:
+                    # back at once: the next particle's spot is placed in the image, taken from here
+                    self.goto(*here_um)
+                    away = False
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
                 o.pop("_result")
@@ -847,13 +877,16 @@ class _EdsMixin:
                 self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
+            if away:
+                self.goto(*here_um)                # back where the image was taken (its particles' stage_mm)
         groups = {}
         for q in seen:
             if (q.get("eds") or {}).get("elements") is not None:
                 key = "+".join(q["eds"]["elements"][:3]) or "none"
                 groups[key] = groups.get(key, 0) + 1
         skipped = sum(1 for q in seen if (q.get("eds") or {}).get("skipped"))
-        out = {"spectra": len(done), "of": len(parts), "outside_frame": skipped,
+        out = {"spectra": len(done), "of": len(parts), "outside_frame": skipped, "beam": mode,
+               **({"by_stage": moved} if moved else {}),
                "by_main_elements": dict(sorted(groups.items(), key=lambda kv_: -kv_[1]))}
         if warn_cr:
             out["warning"] = warn_cr          # 2026-12-03: rock salt in low vacuum, ~100 cps, no Na or Cl

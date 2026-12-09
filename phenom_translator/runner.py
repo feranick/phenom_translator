@@ -432,6 +432,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     return ("the start is where the stage was last under the SEM: phnt has no record of it (under the "
                             "NavCam the stage reads a fixed position); check it in the Phenom UI")
                 start = (mem["x_m"], mem["y_m"])
+                self._start_from_record = start        # checked against the stage once under the SEM (need_device)
                 src = ("the stage's last position under the SEM (phnt's record of "
                        f"{time.strftime('%H:%M', time.localtime(mem.get('time') or 0))}; unless moved since in the "
                        "Phenom UI)")

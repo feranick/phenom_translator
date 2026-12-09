@@ -209,6 +209,7 @@ BLOCKS = {
         "min_diameter_um": F("number", "smallest particle kept", unit="µm", default=1.0, lo=0.0, hi=100000.0),
         "max_particles": F("int", "at most this many (the largest first)", default=200, lo=1, hi=100000),
         "exclude_edge": F("bool", "drop particles cut by the image edge", default=True),
+        "split": F("bool", "touching particles split apart (watershed)", default=True),
     },
     "eds": {
         "live_s": F("number", "live time per spectrum (keep short)", unit="s", default=2.0, lo=0.1, hi=lambda p: p["limits"]["eds_live_s_max"]),

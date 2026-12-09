@@ -525,15 +525,61 @@ def _fill_holes(mask: np.ndarray, max_fraction: float = 0.01) -> np.ndarray:
     return mask | np.isin(lab, fill)
 
 
+def separate(mask: np.ndarray, min_diameter_px: float) -> tuple[np.ndarray, int]:
+    """Touching particles apart: a watershed of the distance to the background from one marker per bulge (the
+    distance's maxima at least h = max(2, a quarter of the smallest particle's diameter) above their saddle, so a
+    rough edge does not cut a particle in two). A connected region is split only if every piece is a blob, its
+    inscribed radius at least BLOB_MIN of its equivalent radius (a 3:1 crystal ~0.5, a bar segment ~0.2): a grid or a
+    scratch across the field stays one region (and touches the edge). Regions with no marker keep their own label.
+    2026-12-09 at the XL: baking soda as a packed layer, its grains touching, counted 69 'particles' on 17 % of
+    the image (the crystals cover most of it); scikit-image's watershed, as the common recipe."""
+    from scipy import ndimage
+    from skimage.morphology import h_maxima
+    from skimage.segmentation import watershed
+    comp, nc = ndimage.label(mask)
+    if nc == 0:
+        return comp.astype(np.int64), 0
+    dist = ndimage.distance_transform_edt(mask)
+    h = max(2.0, 0.25 * float(min_diameter_px))
+    # one marker per bulge: a disc's maximum can come as a few tied pixels apart (h_maxima on a float map), which cut
+    # a round particle in two halves (the K5 test's scan-banded disc); joined over a few pixels, within its region
+    pk = h_maxima(dist, h).astype(bool)
+    peaks = ndimage.binary_dilation(pk, iterations=max(2, int(0.25 * h))) & mask
+    markers, nm = ndimage.label(peaks)
+    ws = watershed(-dist, markers, mask=mask)
+    if nm:
+        idx = np.arange(1, nm + 1)
+        r_in = np.asarray(ndimage.maximum(dist, ws, idx), float)
+        area = np.asarray(ndimage.sum(np.ones_like(dist), ws, idx), float)
+        owner = np.asarray(ndimage.maximum(comp, ws, idx), int)
+        r_eq = np.sqrt(np.maximum(area, 1.0) / math.pi)
+        thin = (r_in / r_eq) < BLOB_MIN
+        keep_whole = np.zeros(nc + 1, bool)
+        keep_whole[owner[thin & (area > 0)]] = True
+        whole = keep_whole[comp] & mask
+        ws = np.where(whole, 0, ws)
+    rest = mask & (ws == 0)
+    out = np.where(rest, 0, ws)
+    rl, nr = ndimage.label(rest)
+    out = np.where(rl > 0, rl + nm, out)
+    _, inv = np.unique(out, return_inverse=True)       # consecutive labels, 0 the background
+    out = inv.reshape(out.shape)
+    return out.astype(np.int64), int(out.max())
+
+
+BLOB_MIN = 0.35
+
+
 def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1.0, exclude_edge: bool = True,
-              max_particles: int = 200) -> dict:
+              max_particles: int = 200, split: bool = True) -> dict:
     """Bright particles of a BSD image (K5 at the XL, 2026-12-02: rough agglomerates on carbon, with bright scan
     bands across the background, came out as fragments). The image smoothed over about half the smallest particle;
     with "low", each row's background level (its 10th percentile, a running median over ~30 rows) taken out, which
     removes the bands; a threshold: "auto" Otsu's (bright, clean particles: tungsten, which a lower one merged into chains and
     joined to charging streaks), "low" halfway between the background's level and Otsu's (rough particles whose
     shaded sides sit between), "dim" Otsu's within the darker class (particles of different brightness on a dark
-    substrate), or a fraction of the range; small holes filled; connected regions. Sizes: the equivalent circle diameter, the
+    substrate), or a fraction of the range; small holes filled; connected regions, touching ones split apart
+    (separate(); split=False: not). Sizes: the equivalent circle diameter, the
     major and minor axes (from the second moments). Positions: pixels from the image centre (x right, y down). The
     largest first."""
     a = gray(img)
@@ -562,7 +608,7 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
         t = lo + float(threshold) * (hi - lo)
     raw = s > t
     mask = _fill_holes(raw)
-    lab, n = label(mask)
+    lab, n = (separate(mask, min_diameter_um / pixel_um) if split else label(mask))
     regs = regions(lab, n)
     h, w = a.shape
     out, edge, small = [], 0, 0
