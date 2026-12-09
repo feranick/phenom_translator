@@ -387,6 +387,10 @@ def validate_study(name: str, s, prof: dict) -> dict:
                 errors.append(f"unknown key {b}.{k}: allowed {', '.join(BLOCKS[b])}")
             elif (e := f.check(v, prof)):
                 errors.append(f"{b}.{k} {e}")
+    fo = s.get("focus") if isinstance(s.get("focus"), dict) else {}
+    if fo.get("mode") == "fixed_wd" and fo.get("wd_mm") is None and \
+            (s.get("setup") if isinstance(s.get("setup"), dict) else {}).get("wd_mm") is None:
+        errors.append("focus.mode fixed_wd needs the WD: give focus.wd_mm (or setup.wd_mm)")
     if (j := justin(s)):
         warnings.append(j)
     if "images" in s and not isinstance(s["images"], bool):

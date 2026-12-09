@@ -175,12 +175,13 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
                     lim = 0.45 * ov
             if max_shift_px is not None:
                 lim = min(lim, max_shift_px) if meas else lim
-            if meas and meas["strength"] >= min_strength and math.hypot(meas["dx"], meas["dy"]) <= lim:
+            took = bool(meas and meas["strength"] >= min_strength and math.hypot(meas["dx"], meas["dy"]) <= lim)
+            if took:
                 used = (nx + meas["dx"], ny + meas["dy"])
             pairs.append({"a": list(k), "b": list(nb), "nominal": [round(nx, 2), round(ny, 2)],
                           "used": [round(used[0], 2), round(used[1], 2)],
                           "strength": round(meas["strength"], 4) if meas else None,
-                          "measured": used != (nx, ny)})
+                          "measured": took})   # not used != nominal: an exact 0.0 px shift is a measurement too (2026-12-09)
     # least squares: p[b] - p[a] = used, with tile keys[0] fixed at its nominal position; a measured pair that
     # disagrees with the others by more than 3 px after the fit (a false match: brushed or periodic texture) is set
     # back to the stage's offset and the fit made again (K0, 2026-12-02: one such pair left 14.6 px)

@@ -318,7 +318,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def _describe(self, n: str, s: dict) -> str:
         setup, k = s.get("setup") or {}, s["kind"]
         f = s.get("focus") or {}
-        focus = {"auto": "autofocus", "fine": "fine autofocus", "fixed_wd": f"WD {f.get('wd_mm')} mm",
+        focus = {"auto": "autofocus", "fine": "fine autofocus", "fixed_wd": f"WD {f.get('wd_mm', setup.get('wd_mm'))} mm",
                  "curve": f"a focus curve over ±{f.get('range_mm', 0.3)} mm of WD", "none": None}.get(f.get("mode", "auto"))
         if k == "wake":
             what = ("wake the Phenom from Standby (Activate): a few minutes, the chamber pumping down, before it can "
@@ -488,8 +488,14 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         + (f" and left under the {'SEM' if left[-1] == 'Sem' else 'NavCam'} at the end" if left else
                            " and back at the end" if here else ""))
             if "Sem" in need:
-                known = (store.read(self.MEMORY).get(self._holder_id()) or {}).get("wd_m")
-                tail.append(f"under the SEM the WD is set to {known * 1e3:.2f} mm (last in focus on this holder)"
+                mem = store.read(self.MEMORY).get(self._holder_id()) or {}
+                known = mem.get("wd_m")
+                # a WD found at a request's start may not have been a focus (2026-12-09: 17.70 mm named 'last in
+                # focus' for the empty holder, its face in focus at 9.23 mm): said as what it is
+                seen = ("the WD the Phenom was at when an earlier request started: checked on the first image, "
+                        "a focus search if it is blurred") if "as found" in str(mem.get("how")) else \
+                    "last in focus on this holder"
+                tail.append(f"under the SEM the WD is set to {known * 1e3:.2f} mm ({seen})"
                             if known else "under the SEM phnt searches for focus (small fast images, ~40 s)")
                 from . import plan
                 narrow = [n for n in names if "focus" not in self.studies[n] and

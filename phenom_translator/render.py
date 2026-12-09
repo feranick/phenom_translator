@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import io
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -124,9 +125,19 @@ def read_png_size(data: bytes) -> tuple[int, int]:
 
 @functools.lru_cache(maxsize=16)
 def font(scale: int = 2) -> ImageFont.FreeTypeFont:
-    """Pillow's own scalable font (bundled with Pillow), sized as the old 5 x 7 font was at this scale: a capital
-    about 7 x scale pixels high."""
-    return ImageFont.load_default(size=max(8, int(round(9.5 * scale))))
+    """DejaVu Sans as matplotlib ships it (it has µ, Å, ±, °: Pillow's default font draws µ as an empty box, the
+    XL's scale bars, 2026-12-09), sized as the old 5 x 7 font was at this scale: a capital about 7 x scale pixels
+    high. Pillow's own font if matplotlib's file is missing."""
+    size = max(8, int(round(9.5 * scale)))
+    try:
+        return ImageFont.truetype(_dejavu(), size)
+    except OSError:
+        return ImageFont.load_default(size=size)
+
+
+def _dejavu() -> str:
+    import matplotlib
+    return os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSans.ttf")
 
 
 def text_size(s: str, scale: int = 2) -> tuple[int, int]:

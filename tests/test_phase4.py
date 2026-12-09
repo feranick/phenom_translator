@@ -407,8 +407,10 @@ def test_each_counting_method_gives_a_spectrum(method):
 def test_spot_titles_and_times_read_right():
     # L2 (2026-12-02): the plot titles showed '?' for the spot's brackets; the real time beside the live time
     from phenom_translator import render
-    assert all(render.font(2).getmask(ch).getbbox() for ch in "l2_spots spot 2 [-0.339, -0.051] 15 kV µm"
-               if ch != " ")      # every character has a glyph (Pillow's font from 2026.12.08.8)
+    f = render.font(2)
+    notdef = f.getmask("\ue000")          # the font's missing-glyph box (it has ink too: 2026.12.08.8 passed on it)
+    assert all(f.getmask(ch).getbbox() and bytes(f.getmask(ch)) != bytes(notdef)
+               for ch in "l2_spots spot 2 [-0.339, -0.051] 15 kV µm" if ch != " ")    # every character has a glyph
     res, f = _done({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1, "spots": [[0.1, -0.2]]}}})
     sp = res["studies"]["pt"]["spectra"][0]
     assert sp["real_s"] >= sp["live_s"] > 0

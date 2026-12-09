@@ -162,39 +162,49 @@ class _EdsMixin:
                 self.check()
                 time.sleep(min(0.5, max(0.0, end - time.time())))
         for _ in range(int(repeats)):
-            self.check()
-            self.a.keep_awake()
-            t0 = time.time()
-            self._counting = True
-            try:
-                self.a.eds_start(float(live_s), method)
-                limit = time.time() + 3.0 * float(live_s) + 15.0
-                while self.a.eds_acquiring():
-                    if time.time() > limit:
-                        raise RuntimeError(f"the spectrum did not end within {3 * live_s + 15:.0f} s")
-                    time.sleep(0.05)
-            finally:
-                self._counting = False
-            sp = self.a.eds_get()
-            rechecks = 0
-            if method == "phenom":
-                # the XL said 'not acquiring' before the end (L2, L6, 2026-12-02: 3.4 and 4.2 s live read of 4 and 5
-                # asked, their real time = their live time): read again until the live time asked is in
-                # ... and give up after ~1 s without progress: on the XL the short ones had ended (L6, .23: 110
-                # reads over 22 s, the live time still 4.202 s of 5)
-                still = 0
-                while sp["live_s"] < 0.97 * float(live_s) and time.time() < limit and still < 5:
-                    time.sleep(0.2)
-                    rechecks += 1
-                    before = sp["live_s"]
-                    sp = self.a.eds_get()
-                    still = still + 1 if sp["live_s"] <= before else 0
-            sp.setdefault("meta", {})["method"] = method
-            if sp["real_s"] > 2.0 * float(live_s) + 1.0:
-                raise RuntimeError(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live: it added to an "
-                                   "earlier one (not cleared); refused")
+            again = 0
+            while True:
+                self.check()
+                self.a.keep_awake()
+                t0 = time.time()
+                self._counting = True
+                try:
+                    self.a.eds_start(float(live_s), method)
+                    limit = time.time() + 3.0 * float(live_s) + 15.0
+                    while self.a.eds_acquiring():
+                        if time.time() > limit:
+                            raise RuntimeError(f"the spectrum did not end within {3 * live_s + 15:.0f} s")
+                        time.sleep(0.05)
+                finally:
+                    self._counting = False
+                sp = self.a.eds_get()
+                rechecks = 0
+                if method == "phenom":
+                    # the XL said 'not acquiring' before the end (L2, L6, 2026-12-02: 3.4 and 4.2 s live read of 4 and 5
+                    # asked, their real time = their live time): read again until the live time asked is in
+                    # ... and give up after ~1 s without progress: on the XL the short ones had ended (L6, .23: 110
+                    # reads over 22 s, the live time still 4.202 s of 5)
+                    still = 0
+                    while sp["live_s"] < 0.97 * float(live_s) and time.time() < limit and still < 5:
+                        time.sleep(0.2)
+                        rechecks += 1
+                        before = sp["live_s"]
+                        sp = self.a.eds_get()
+                        still = still + 1 if sp["live_s"] <= before else 0
+                sp.setdefault("meta", {})["method"] = method
+                if sp["real_s"] <= 2.0 * float(live_s) + 1.0:
+                    break
+                if again:
+                    raise RuntimeError(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live: it added to an "
+                                       "earlier one (not cleared), twice; refused")
+                # once: counted again (2026-12-09, the holder's grid: 4.40 s real for 1.0 s live at one point, the
+                # next run clean): the Phenom had not cleared the last spectrum in time
+                again = 1
+                self.log(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live (not cleared): counted again")
             part = {"live_s": round(sp["live_s"], 3), "real_s": round(sp["real_s"], 3),
                     "counts": int(np.sum(sp["counts"])), "wall_s": round(time.time() - t0, 2)}
+            if again:
+                part["counted_again"] = "the first count added to an uncleared spectrum"
             if rechecks:
                 part["read_again"] = rechecks
             if sp["live_s"] < 0.97 * float(live_s):
@@ -258,6 +268,8 @@ class _EdsMixin:
                **({"short": True} if any(p.get("short") for p in sp.get("parts") or []) else {}),
                **({"read_again": sum(p.get("read_again", 0) for p in sp.get("parts") or [])}
                   if any(p.get("read_again") for p in sp.get("parts") or []) else {}),
+               **({"counted_again": sum(1 for p in sp.get("parts") or [] if p.get("counted_again"))}
+                  if any(p.get("counted_again") for p in sp.get("parts") or []) else {}),
                "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json"}}
         amb = {c["element"]: c["alternatives"] for c in r["elements"] if c.get("alternatives")}
         if amb:

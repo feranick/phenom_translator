@@ -536,6 +536,12 @@ class FakeAdapter(Adapter):
                           rate_cps=float(s.get("eds_rate_cps", 24000.0)))
         sp["meta"]["wd_m"] = s["wd_m"]
         prev = getattr(self, "_eds", None)
+        # eds_no_clear_once (s): once, the spectrum adds to an uncleared one that ran this long (the XL's holder grid,
+        # 2026-12-09: 4.40 s real for 1.0 s live at one point)
+        once = float(s.get("eds_no_clear_once") or 0.0)
+        if once:
+            set_state(eds_no_clear_once=0.0)
+            sp = dict(sp, real_s=sp["real_s"] + once)
         if s.get("eds_no_clear") and prev is not None:       # Q21: without a clear the spectrum adds to the last
             sp = dict(sp, counts=sp["counts"] + prev["counts"], live_s=sp["live_s"] + prev["live_s"],
                       real_s=sp["real_s"] + prev["real_s"])

@@ -512,7 +512,10 @@ class _FocusMixin:
         self.changed.add("wd_m")
         t0 = time.time()
         if mode == "fixed_wd":
-            got = self.a.set_wd(f["wd_mm"] / 1000.0)
+            wd_mm = f.get("wd_mm", (s.get("setup") or {}).get("wd_mm"))
+            if wd_mm is None:
+                raise ValueError("focus.mode fixed_wd needs the WD: focus.wd_mm (or setup.wd_mm)")
+            got = self.a.set_wd(float(wd_mm) / 1000.0)
             out = {"mode": mode}
         elif mode == "curve":
             got, out = self.focus_curve(f, s)

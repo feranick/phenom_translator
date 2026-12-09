@@ -1358,7 +1358,11 @@ def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200,
             else:
                 lab = p["is"] + (f" ({p['maybe']}?)" if p.get("maybe") else "")
             x = p["energy_ev"] / 1000.0
-            yy = float(np.interp(p["energy_ev"], e, y)) + 0.04 * top
+            # above the spectrum's highest channel within a FWHM: on a sharp peak the count at the fitted centre
+            # is below the top and the label sat in the peak (Ni K, 2026-12-09)
+            half = float(fwhm(p["energy_ev"], float(spec.get("mn_fwhm_ev") or 130.0)))
+            near = (e >= p["energy_ev"] - half) & (e <= p["energy_ev"] + half)
+            yy = (float(y[near].max()) if near.any() else float(np.interp(p["energy_ev"], e, y))) + 0.04 * top
             width = 0.012 * len(lab) * e_hi / 1000.0
             while any(abs(x - ux) < (width + uw) / 2 and abs(yy - uy) < 0.06 * top for ux, uy, uw in used):
                 yy += 0.06 * top

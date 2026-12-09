@@ -765,6 +765,26 @@ with "added"; `phnt-client status` shows the entries; the app, reopened, lists t
 first"; running it again says "already there"; `phnt-client uninstall` (Windows: *Settings > Apps*) removes the
 entries and the app no longer lists them; the `.phnt-backup` files are the settings as they were before.
 
+## Libraries and the empty holder (2026-12-09)
+
+**V1 The libraries at the XL (2026.12.08.8 / 2026.12.09.1, the empty holder).** (a) The NavCam socket fit; (b) a
+second request while one runs is refused; (c) a spectrum on the NiP face: fitted and plotted (matplotlib); (d) an EDS
+grid at spot Point with its maps and overlays; (e) images at spot Image and Point and a 2 x 2 montage (Pillow,
+tifffile): the stitch measures its overlaps.
+
+**V2 Charge reduction in a study (2026.12.08.7).** setup.charge_reduction Low in an eds_point study: the question
+says so, the vacuum switches, the spectrum says to compare with a reference under the same vacuum, high vacuum is
+back at the end.
+
+**V3 Settling and noise (2026.12.08.5).** A spot change before a spectrum: the beam settles (BEAM_SETTLE_S); a low
+first repeat is said; images that are only noise are said.
+
+**V4 After 2026.12.09.2 (the empty holder, its face in focus at WD 9.23 mm).** (a) The 2 x 2 montage at fixed_wd
+9.23 mm again: `stitch.measured_pairs` 4 of 4; (b) the scale bar reads "200 µm", not a box; (c) a NiP spectrum's
+plot: the Ni labels above their peaks; (d) a request giving only setup.wd_mm with focus.mode fixed_wd: the question
+says "WD 9.23 mm"; (e) a request sent under the NavCam after one that started under the SEM: the question calls the WD "the
+WD the Phenom was at when an earlier request started", not "last in focus".
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
@@ -784,6 +804,9 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| V1 | 2026-12-09 | 2026.12.09.1 | **pass** (a-d), (e) not passed | (a) 46 sockets, rms 0.217 mm; (b) refused; (c) NiP 93.6 / 6.4 wt %, plotted, the labels low on sharp peaks; (d) maps and overlays, 4 low points inside a hole; one earlier grid failed at a point counted 4.40 s real for 1.0 s live (not cleared; counted again from 2026.12.09.2); (e) run_20261209_011038_60b7ac at WD 9.23 mm: snr 41-45, the mosaic seamless, but 0 of 4 pairs counted as measured (skimage measured exactly 0.0 px; fixed in 2026.12.09.2) and µ drawn as a box (fixed in 2026.12.09.2). Also seen: the question named 17.70 mm 'last in focus on this holder', a WD found at an earlier request's start (worded as such from 2026.12.09.2); setup.wd_mm with fixed_wd asked "WD None mm" (fixed in 2026.12.09.2). Spot Image gave about a twentieth of spot Point's X-ray rate on NiP at 15 kV (360 vs 7 400 cps) |
+| V2 | 2026-12-08 | 2026.12.08.7 | **pass** | sample 6 and sample 5 under charge reduction Low: the switch took 2 min 16 s, the question and the spectra said so, high vacuum (Off) put back at the end |
+| V3 | 2026-12-08 | 2026.12.08.5 | **pass** | noise-only images said; the beam settled 24 s before counting; a first repeat 7 % low said |
 | S1 | 2026-12-08 | 2026.12.07.13 | pass (c) | featureless Kapton: the autofocus and a flat sweep both said so; a falling sweep set 15.43 mm (fixed in 2026.12.08.1) |
 | S2 | 2026-12-08 | 2026.12.08.4 | **pass** (b), a film that charges | sample 5 (run_20261208_141420_e3384a; with copper tape run_20261208_144627_5475ae; at the tape's edge run_20261208_145809_23c651): all 13 spectra flagged (landing 2.1-2.9 keV of 5, the rate drifting up to 19 %), sample 6 beside it sound; the overlap warning named the fields charged an hour before (as designed). setup.charge_reduction was ignored in a plain study (fixed in 2026.12.08.6) |
 | S2 | 2026-12-08 | 2026.12.08.4 | **pass** (a, b) | samples 3 and 4 (run_20261208_132458_e52545), 12 field spectra at spot Image: the fitted end 4.93-5.05 keV at 5 kV, none flagged; the first spectrum's first 10 s 6 % low (as S1 left a at 12:20: settling, from 2026.12.08.5); every image noise only at spot Image, and the focus curves flat on the film and at its edge (run_20261208_130009_427360, run_20261208_131716_27d0ac): said as noise from 2026.12.08.5; S3 purple a: 4 cps at 1.72 keV named Rb La (Si Ka from .5) |
