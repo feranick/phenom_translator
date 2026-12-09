@@ -11,6 +11,15 @@ from . import profile, store
 from .runner_lock import montage_offset
 
 
+def shift_limit_um(step_um: float) -> float:
+    """How far a measured overlap may lie from the stage's read-back (µm): the stage's own error (a few µm) plus
+    4 % of the step between tiles, for the image's scale and rotation against the stage. At the XL (2026-12-09, the
+    empty holder, 700 µm fields, 560 µm steps) neighbours were 16 px closer than the stage said and 12 px aside
+    (the image ~2 % smaller than the stage's move, turned ~0.7°): 14 µm off, and with a flat 10 µm every pair was
+    set aside (0 of 4 measured)."""
+    return 10.0 + 0.04 * abs(float(step_um))
+
+
 def _runner_mod():
     return sys.modules[__package__ + ".runner"]
 
@@ -302,10 +311,10 @@ class _ImagingMixin:
         # nominal positions (image px, rows down) from the stage positions read back
         nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
         t0 = time.time()
-        # a measured overlap may differ from the stage's read-back by at most 10 µm (the stage's own error: a few µm)
-        # and an overlap is judged false only beyond 3 µm (or 3 px) from what the others and the stage give
-        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=_runner_mod().MOSAIC_MAX_PX, max_shift_px=10.0 / px,
-                             tolerance_px=max(3.0, 3.0 / px))
+        # a measured overlap may differ from the stage's read-back by shift_limit_um(step) and an overlap is judged
+        # false only beyond 3 µm (or 3 px) from what the others and the stage give
+        st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=_runner_mod().MOSAIC_MAX_PX,
+                             max_shift_px=shift_limit_um(max(sx, sy)) / px, tolerance_px=max(3.0, 3.0 / px))
         mosaic = st.pop("mosaic")
         scale = st.pop("mosaic_scale")
         used, pos = st.pop("tiles"), st.pop("pos")
