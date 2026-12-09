@@ -75,7 +75,8 @@ class _FocusMixin:
         raise Stop(
             f"under the SEM the stage is at ({x_m * 1e3:.3f}, {y_m * 1e3:.3f}) mm, {off_mm:.1f} mm from the start the "
             f"question gave ({said[0] * 1e3:.3f}, {said[1] * 1e3:.3f}) mm from phnt's record (the holder reloaded or "
-            f"the stage moved in the Phenom UI since): {', '.join(rel)} give positions from the start, so nothing "
+            f"the stage moved in the Phenom UI since): {', '.join(rel)} {'gives' if len(rel) == 1 else 'give'} "
+            "positions from the start, so nothing "
             "was moved; send the request again (its question names the real start now), or move to a point of a "
             "NavCam image (absolute)")
 

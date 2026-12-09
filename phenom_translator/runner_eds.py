@@ -838,9 +838,19 @@ class _EdsMixin:
                 x = q.get("spot_dx_um", q["dx_um"]) / fw_um
                 y = q.get("spot_dy_um", q["dy_um"]) / fw_um
                 via = None
-                if abs(y) > half_h or abs(x) > 0.5:
+                side = None
+                hh, hw = half_h, 0.5
+                if mode == "raster":
+                    # the raster's own frame (the live view's, as _raster checks it) less half the square: V9 at the
+                    # XL (2026-12-09): a particle at y -0.282 passed the 960 x 600 test, its square ran out of the
+                    # 960 x 540 frame and ended the study
+                    side = max(0.5, min(side0, 0.5 * float(q.get("minor_um") or side0)))
+                    lv = self.prof["ranges"].get("live_view_px") or [960, 540]
+                    hh = 0.5 * lv[1] / lv[0] - 0.5 * side / fw_um
+                    hw = 0.5 - 0.5 * side / fw_um
+                if abs(y) > hh or abs(x) > hw:
                     # outside the live scan frame (16:9): the beam cannot reach it from here
-                    why = f"outside the scan frame (|y| {abs(y):.3f} > {half_h:.3f})"
+                    why = f"outside the scan frame (|y| {abs(y):.3f} > {hh:.3f})"
                     if here_um is None or float(q.get("minor_um") or 0.0) < self.STAGE_REACH_MIN_UM:
                         q["eds"] = {"skipped": why + (f": under {self.STAGE_REACH_MIN_UM:g} µm wide, too small to "
                                                       "reach by the stage" if here_um is not None else "")}
@@ -849,11 +859,17 @@ class _EdsMixin:
                     moved += 1
                     away = True
                     x = y = 0.0
-                if mode == "raster":
-                    side = max(0.5, min(side0, 0.5 * float(q.get("minor_um") or side0)))
-                    beam = self._raster(x, y, side, fw_um)
-                else:
-                    beam = self._park(x, y, self._spot_frame(s, acq))
+                try:
+                    beam = (self._raster(x, y, side, fw_um) if mode == "raster"
+                            else self._park(x, y, self._spot_frame(s, acq)))
+                except RuntimeError as ex:
+                    # one particle the beam cannot be put on is skipped, said; the others go on
+                    q["eds"] = {"skipped": str(ex)}
+                    self._unpark(s, acq)
+                    if away:
+                        self.goto(*here_um)
+                        away = False
+                    continue
                 if via:
                     beam["stage"] = {"to_um": via.get("at_um"), "error_um": via.get("error_um")}
                 sp = self.eds_count(e["live_s"], e["repeats"], e["method"])

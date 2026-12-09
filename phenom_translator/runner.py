@@ -378,8 +378,13 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             what = "particles in an SEM image at the current spot (sizes, shapes, positions)"
             if s.get("eds") is not None:
                 e = s.get("eds") or {}
+                raster = (e.get("beam") or ("raster" if (s.get("sample") or {}).get("insulating") else "spot")) \
+                    == "raster"
+                how = (f"a square of up to {float(e.get('raster_um', 10.0)):g} µm, no wider than half the particle, "
+                       "scanned on each" if raster else "the beam parked on each")
                 what += (f", then an EDS spectrum of {e.get('live_s', 2):g} s on each of up to "
-                         f"{e.get('max_spots', 50)} (the beam parked on each)")
+                         f"{e.get('max_spots', 50)} ({how}; those outside the scan frame brought to it by the stage "
+                         "and back)")
         elif k == "eds_point":
             e = s.get("eds") or {}
             sp = e.get("spots") or []

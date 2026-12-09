@@ -803,6 +803,9 @@ the frame reached by the stage (`eds.by_stage`), the beam rastered on an insulat
 (`start_check`); sent again, it goes where its question says; (b) V7 (b) again on the baking soda: grains split,
 spectra rastered, the stage reaching particles outside the frame and coming back.
 
+**V10 After 2026.12.09.6.** V9 (b) again: the baking soda's particles split, spectra rastered, those near the
+frame's edge brought in by the stage, the study ok even if one particle is skipped.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
@@ -822,6 +825,7 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| V9 | 2026-12-09 | 2026.12.09.5 | **pass** (a), (b) not passed | (a) run_20261209_144322_abbd2a: the stage under the SEM at (0, 0), 13.2 mm from the record: stopped before the move, the NavCam image kept, all put back; the next question named (0, 0); (b) run_20261209_144722_3d3400: the particle study ended on a raster outside the frame (fixed in 2026.12.09.6); the question still said 'parked' (fixed in 2026.12.09.6) |
 | V8 | 2026-12-09 | 2026.12.09.4 | **pass** (refusal) | uncoated Kapton on h (run_20261209_135231_7dac96): the light-element calibration refused, the beam landing at 2.81 keV of 5, nothing kept. Also seen: dead time 0.0 at ~40 000 cps with 15 spectra read again (to look at) |
 | V7 | 2026-12-09 | 2026.12.09.4 | not passed, then pass (a, b) | baking soda on j: (a) a move by an offset from phnt's record after a reload went 25 mm off into the empty socket 29 (run_20261209_132811_2f9fc0) and 100 'particles' were counted in its noise (both fixed in 2026.12.09.5); (b) by the NavCam image (run_20261209_133526_17c0f3): sharp crystals under charge reduction Low, autofocus 6.04 mm, 6 of 8 spectra Na, O, C; the grains touch (split from 2026.12.09.5), the raster ignored and 6 of 14 outside the frame (both fixed in 2026.12.09.5) |
 | V6 | 2026-12-09 | 2026.12.09.4 | **pass** | run_20261209_132255_cff20c: a montage right after a kV change, its first tile black, right after one automatic contrast (the wait not needed), 3 of 4 pairs, 0.63 px; Ni L-l's model at the data's height |
