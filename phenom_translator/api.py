@@ -46,10 +46,20 @@ def tool_status() -> dict:
     except ImportError as exc:
         out["missing"] = str(exc)
     out["mcp"] = _version_of("mcp")
+    out["labt"] = _labt_version()
     prof = profile.load()
     out["profile"] = {"path": str(config.profile_path()), "exists": config.profile_path().exists(),
                       "reviewed": prof.get("reviewed", False), "source": prof.get("source")}
     return out
+
+
+def _labt_version() -> str | None:
+    """labt (lab_translator), the facility layer phnt pins."""
+    try:
+        from lab_translator import __version__ as v
+        return v
+    except ImportError:
+        return None
 
 
 def _version_of(dist: str):

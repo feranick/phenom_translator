@@ -176,11 +176,13 @@ the Claude app). On a Mac:
    ```bash
    cd ~/Software/phenom_translator          # or: git clone https://github.com/feranick/phenom_translator
    python3 -m venv .venv && . .venv/bin/activate
+   python installer/labt.py install         # labt (phnt's facility layer), from its tag: not on PyPI
    pip install -e .
    ```
    or into your main Python, the one that has tkinter:
    ```bash
    cd ~/Software/phenom_translator
+   python3 installer/labt.py install        # labt first (not on PyPI)
    python3 -m pip install -e .              # Homebrew's Python may want --user or --break-system-packages
    ```
    With `-e` the installed phnt is the repository itself: a `git pull` updates it. A plain `pip install .` copies
@@ -221,8 +223,12 @@ release. *Actions > installer > Run workflow* builds one by hand. Modelled on ls
 
 ## From source (developers)
 
+phnt pins labt ([lab_translator](https://github.com/feranick/lab_translator), the facility layer), which is not on
+PyPI: `installer/labt.py` installs the pinned version from its tag on GitHub first.
+
 ```
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
+python installer/labt.py install                    # labt, the pinned version, from its tag
 pip install -e ".[mcp,test]"
 PHNT_MODE=fake phnt instrument status
 pytest

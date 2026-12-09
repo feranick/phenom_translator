@@ -925,3 +925,52 @@ From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot r
    fit; by hand on 2026-12-07, 31 sockets, rms 0.3 mm).
 5. **At the XL** (done 2026-12-07 evening with .12 on the bare holder: TESTING E4, S1-S4; fixes in .13. Still to try (8 Dec: S1 (c) and S2 (b) passed; S3 (b)'s refusal passed, the calibration itself on Kapton coated ~5 nm Au/Pd or Pt; the unexplained-peak hint to offer main lines only: 1.03 keV was hinted Zn Lb); and the holder map's references from the measured holes). E4 (2026.12.07.8's start in the question, status under the NavCam: shown right in
    run_20261207_183943_8a974c's question), and TESTING rows for 1-4.
+
+## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
+
+Nicola, 2026-12-09: follow the white paper's steps in order from step 0; leave labt alone and send what labt needs
+back to its chat. The pin: labt **2026.12.09.16** (the white paper v2; dsxt 2026.12.09.21 pins .15). Baseline at
+2026.12.09.6: 599 passed, 1 skipped.
+
+### Step 0: the inventory (2026-12-09, phnt 2026.12.09.6)
+
+**The modules labt replaces** (lines): `facility.py` 756, `sessions.py` 722, `sessionui.py` 214, `netpanel.py` 361,
+`adminpanel.py` 450, `http_util.py` 116, `lifecycle.py` 53, `client.py` 472, `mcpb/server/index.js`, the client's
+installers (`installer/phnt-client.nsi`, `install-phnt-client.sh`, `build_mcpb.py`, `build_client_exe.py`).
+`connect.py` (the admin's own SSH entry) stays.
+
+**Calls into them from the rest of phnt:**
+
+| Module | Calls |
+|---|---|
+| `api.py` | `facility.for_request` 3x (study_format, validate, run_studies; survey start), `status`, `ASK` 2x, `user_errors` 2x, `is_user` 2x, `norm` 4x, `current_user` 4x, `policy_for_request` 2x; `sessions.ACTIVE` 2x (run_studies, survey start) |
+| `runner.py` | `facility.apply_limits`, `facility.record_usage(facility.request_usage(...))`, `lifecycle.exit_requested`, `sessions.ended_info` |
+| `runner_lock.py` | `facility.record_usage(facility.request_usage(..., "interrupted"))`, the lock's `user` |
+| `survey.py` | `facility.norm`, `current_user` |
+| `profile.py` | `facility.is_user`, `ASK` |
+| `winsetup.py` | `facility.init`, `load_policy`, `save_policy`, `norm`, `current_user`, `acl_plan`, `apply_acls` |
+| `cli.py` | `netpanel.access` (panel-code), `facility.init` (admin init), `adminpanel.main`/`feed`, `sessions.run_console`, `sessionui.main` |
+| `mcp_server.py` | `netpanel.access` (panel_access), `lifecycle.watch_exit` |
+| `panel.py` | `sessions.session_path`, `lifecycle.watch_exit` 2x |
+| `webpanel.py` | `http_util.local_ok`, `send`, `read_json`, `post_ok`; `netpanel.make_server`, `firewall_command`, `PORT`, `clear_status`; `lifecycle.watch_exit` |
+| `config.py` | the facility folder and `facility.json` (stays: labt's `facility_dir` callable) |
+
+**The 19 session wrappers** (`sessions._t_*`) against the MCP tools (step 4's audit):
+
+| Wrapper | Differs from the MCP tool | Where it goes |
+|---|---|---|
+| `pair` | labt's own | labt |
+| `study_format`, `validate_studies`, `run_studies(studies, survey)`, `holder_map`, `survey_format`, `validate_survey`, `start_survey`, `survey_status`, `end_survey`, `jobs`, `overlay`, `element_colors` | the same api call | go |
+| `study_status(request="", wait_s)` | wait capped at 40 s (`TOOL_WAIT_S`); the MCP tool lets 50 | the cap into api for a session (or the tool) |
+| `confirm`, `cancel` | `by="chat (session)"` (the MCP tool: "chat") | `by` from `sessions.active()` |
+| `instrument()` | status only; the MCP tool takes `action` (discover refused to users in api already) | goes |
+| `get_image` | `{"_image", "text"}`; the MCP tool returns [Image, where] | goes (labt passes the MCP content through) |
+| `panel_access` | phnt's `netpanel.access()` | `lab_translator.netpanel.access(FAC.live_dir(), code_file)` |
+
+Requests are in each account's own output folder (`PHNT_OUT`, `C:\Users\<account>\phnt_runs`): "this account's own"
+holds without the wrappers.
+
+**Tests:** labt's machinery (go in step 12): `test_netpanel.py` (8), `test_client_install.py` (9), `test_mcpb.py`
+(9), `test_lifecycle.py` (5, labt's part), most of `test_session.py` (15); phnt's use of it (kept, rewritten):
+`test_facility.py` (14), `test_session.py`'s window and tools parts, `test_webpanel.py` (9, on `labt.web`),
+`test_panel_window.py` (2), `test_machine_install.py` (3), `test_install.py` (8).
