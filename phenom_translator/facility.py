@@ -609,7 +609,10 @@ def user_errors(errors: list, user: str, prof: dict) -> list:
             val = prof.get("limits", {}).get(key)
             unit = LIMIT_LABELS.get(pol_key, ("", ""))[1] if pol_key else ""
             shown = f" ({val:g}{(' ' + unit) if unit and unit != 'h' else ''})" if isinstance(val, (int, float)) else ""
-            t = _LIMIT_RE.sub(f"the facility's cap for {user}{shown}", t, count=1)
+            # a function, not a string: re.sub reads a replacement string's backslashes as escapes, and an account
+            # is DOMAIN\\name (PC\\nina gave a line break, PC\\1x an error)
+            cap = f"the facility's cap for {user}{shown}"
+            t = _LIMIT_RE.sub(lambda _m: cap, t, count=1)
         t = re.sub(r"\s*\((?:PHNT_\w+|limits\.\w+)[^)]*\)", "", t)
         t = t.replace("ask the maintainer", ASK).replace("or ask the maintainer", f"or {ASK}")
         if "facility" in t and ASK not in t:

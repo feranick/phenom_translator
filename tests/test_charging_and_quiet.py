@@ -131,6 +131,11 @@ def test_a_detector_busy_for_a_moment_is_tried_again():
 # ---- an image that stays white -------------------------------------------------------------------------------------
 
 class _Shot(_FocusMixin):
+    BEAM_SETTLE_S = 0.0          # 2026.12.09.4: still blank, the contrast once more after the beam settles
+
+    def check(self):
+        pass
+
     def __init__(self, arrays):
         self.arrays, self.notes, self._notes = list(arrays), [], []
 
@@ -149,9 +154,9 @@ class _Shot(_FocusMixin):
 
 def test_an_image_still_white_after_auto_contrast_is_said():
     white = np.full((64, 64), 255, np.uint8)
-    run = _Shot([white, white])
+    run = _Shot([white, white, white])
     _, _, redo = run._acquire_checked({"detector": "All"}, {})
-    assert redo["still"] == "saturated"
+    assert redo["still"] == "saturated" and redo["after_wait"]["saturated"] == 1.0
     assert run.notes and "100 % saturated even after the automatic contrast" in run.notes[0]
 
 

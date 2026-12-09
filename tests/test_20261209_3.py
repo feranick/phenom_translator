@@ -51,11 +51,11 @@ def test_ni_l_l_is_in_the_fit():
     fw = lambda x: float(eds.fwhm(x))                                    # noqa: E731
     g = lambda x0, a: a * ev / (fw(x0) / 2.355 * math.sqrt(2 * math.pi)) * np.exp(  # noqa: E731
         -0.5 * ((e - x0) / (fw(x0) / 2.355)) ** 2)
-    y = 300.0 * np.exp(-e / 4000.0) + 20.0 + g(852, 60000) + g(869, 0.55 * 60000) + g(743, 0.14 * 60000) + \
+    y = 300.0 * np.exp(-e / 4000.0) + 20.0 + g(852, 60000) + g(869, 0.55 * 60000) + g(743, 0.22 * 60000) + \
         g(7478, 30000) + g(7478 - 17, 15000)
     spec = {"counts": np.random.default_rng(1).poisson(y).astype(float), "offset_ev": 0.0, "ev_per_ch": ev,
             "kv": 15.0, "live_s": 10.0, "mn_fwhm_ev": 130.0}
     f = eds.fit(spec, ["Ni"])
     near = (e > 700) & (e < 790)
     resid = (spec["counts"] - f["model"])[near]
-    assert abs(resid.sum()) < 0.2 * 0.14 * 60000, resid.sum()
+    assert abs(resid.sum()) < 0.2 * 0.22 * 60000, resid.sum()

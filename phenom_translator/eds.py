@@ -123,9 +123,10 @@ def lines_for(el: str) -> dict:
                                          else [])
         if 21 <= z < 40:
             # L-l (with L-eta beside it) of the first transition series, 0.872 x La (Bearden: Fe 615, Ni 743, Cu 811
-            # eV): at the XL's NiP (2026-12-09) Ni L-l stood at 0.74 keV about 0.14 of Ni La's height and the fit left
-            # it out; Ni was weighed by its L family
-            ls.append(("Ll", float(la) * 0.872, 0.14))
+            # eV): at the XL's NiP (2026-12-09) the fit left Ni L-l at 0.74 keV out (Ni is weighed by its L family).
+            # 0.14 of La (2026.12.09.3) drew it at two thirds of its height: La and Lb make one peak, so L-l stands
+            # ~0.15 of that peak, 0.22 of La (read off the XL's plots; refine with its .msa)
+            ls.append(("Ll", float(la) * 0.872, 0.22))
         if z >= 40:
             # L-alpha2 below L-alpha1 (Bearden: Mo 3.4, Ag 6.1, Sn 8.6, Ba 15.4, Gd 32, Ta 58, W 62.8, Pt 80.6,
             # Au 85.3, Pb 102 eV), a tenth as strong: in the heavier elements it pulls the La peak's centre down

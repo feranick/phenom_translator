@@ -256,7 +256,7 @@ class _ImagingMixin:
             t.append(time.time())
             # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
             if n == 0:
-                res, dt, redo = self._acquire_checked(acq, s)
+                res, dt, redo = self._acquire_checked(acq, s, strict=True)
                 if redo:
                     self._partial["retaken_first_tile"] = redo
             else:

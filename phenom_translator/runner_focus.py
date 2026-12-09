@@ -428,10 +428,12 @@ class _FocusMixin:
     SED_SETTLE_S = 5.0      # after switching the SED on, before its contrast is set (J7: under ~10 s)
     EXPOSURE_BAD = 0.5      # an image this much saturated or black is taken again once, after auto contrast
 
-    def _acquire_checked(self, acq: dict, s: dict) -> tuple[dict, float, dict | None]:
+    def _acquire_checked(self, acq: dict, s: dict, strict: bool = False) -> tuple[dict, float, dict | None]:
         """An image, checked: mostly saturated or black (the contrast wrong for what the detector sees now), the
-        Phenom's automatic contrast and the image once more, unless the study turned auto_contrast off. Returns
-        (result, seconds, what was redone or None)."""
+        Phenom's automatic contrast and the image once more, unless the study turned auto_contrast off. Still so:
+        once more after the beam has settled from a kV or spot change (BEAM_SETTLE_S); then strict (a montage's
+        first tile, whose contrast every tile keeps) stops the study, otherwise a warning. Returns (result,
+        seconds, what was redone or None)."""
         from . import analysis
         res, dt = self._acquire(acq)
         ex = analysis.exposure(res.get("array")) if res.get("array") is not None else None
@@ -447,8 +449,29 @@ class _FocusMixin:
         ex2 = analysis.exposure(res2.get("array")) if res2.get("array") is not None else None
         redo = {"first": {why: ex[why]}, "auto_contrast": cb, "after": ex2}
         if ex2 and max(ex2.values()) >= self.EXPOSURE_BAD:
+            # 2026-12-09 at the XL: the first tile of a montage right after 5.3 -> 15 kV and a spot change came back
+            # white, the automatic contrast then made it black, and the three tiles after it were taken black with
+            # that contrast. The beam was still settling: wait for it, and try the contrast once more
+            settle = float(getattr(self, "BEAM_SETTLE_S", 30.0))
+            wait = min(settle, max(3.0 if settle > 0 else 0.0,
+                                   settle - (time.time() - getattr(self, "_beam_changed_at", 0.0))))
+            self.log(f"image still {'saturated' if ex2['saturated'] >= ex2['black'] else 'black'}: "
+                     f"{wait:.0f} s for the beam, auto contrast and again")
+            end = time.time() + wait
+            while time.time() < end:
+                self.check()
+                time.sleep(min(0.5, max(0.0, end - time.time())))
+            cb3 = self.cb_for(acq.get("detector", "All"), {"setup": {"auto_contrast": True}})
+            res3, dt3 = self._acquire(acq)
+            ex3 = analysis.exposure(res3.get("array")) if res3.get("array") is not None else None
+            redo.update(waited_s=round(wait, 1), auto_contrast_again=cb3, after_wait=ex3)
+            res2, dt2, ex2 = res3, dt2 + dt3, ex3
+        if ex2 and max(ex2.values()) >= self.EXPOSURE_BAD:
             why2 = "saturated" if ex2["saturated"] >= ex2["black"] else "black"
             redo["still"] = why2
+            if strict:
+                raise RuntimeError(self._exposure_warning(why2, ex2[why2], retaken=True)
+                                   + ": no montage taken (every tile would keep this contrast)")
             self.note(self._exposure_warning(why2, ex2[why2], retaken=True))
         return res2, round(dt + dt2, 2), redo
 

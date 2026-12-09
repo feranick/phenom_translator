@@ -789,6 +789,10 @@ WD the Phenom was at when an earlier request started", not "last in focus".
 of 4 pairs measured, the mosaic's features continuous across the seams; (b) a NiP spectrum after the vacuum has
 settled: Ni L-l at 0.74 keV in the fit (no residual there), C small.
 
+**V6 After 2026.12.09.4 (the empty holder).** (a) A montage sent right after a kV change (leave the UI at 5.3 kV):
+the tiles have detail, or the first is retaken after the wait (`retaken_first_tile.after_wait`); (b) the NiP spectrum:
+Ni L-l's model at the data's height.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
@@ -808,6 +812,7 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| V5 | 2026-12-09 | 2026.12.09.3 | **pass** (a), (b) partly | (a) run_20261209_125440_ce8323: 3 of 4 pairs measured (the fourth weak), 0.68 px residual; the first try (run_20261209_125249_98f95d) took its tiles black: the first tile white after 5.3 -> 15 kV, black after the automatic contrast, the others taken with it (fixed in 2026.12.09.4); (b) Ni L-l fitted at two thirds of its height (0.22 of La from 2026.12.09.4); C ~25 wt % again with the vacuum settled: carbon on the face, not the reload |
 | V4 | 2026-12-09 | 2026.12.09.2 | **pass** (b, c, d), (a) not passed, (e) not tried | run_20261209_122615_e4b733: (b) "100 µm" in the tiles' scale bars; (c) every label above its peak; (d) the question said WD 9.23 mm and the montage ran there; (a) 0 of 4 pairs again: the overlaps matched but lay ~14 µm off the stage (the image ~2 % smaller than the stage's move, turned ~0.7°), past the 10 µm cap (fixed in 2026.12.09.3); the NiP spectrum showed 25 wt % C (the vacuum still settling after the reload, 8.6 Pa) and Ni L-l unfitted (fixed in 2026.12.09.3) |
 | V1 | 2026-12-09 | 2026.12.09.1 | **pass** (a-d), (e) not passed | (a) 46 sockets, rms 0.217 mm; (b) refused; (c) NiP 93.6 / 6.4 wt %, plotted, the labels low on sharp peaks; (d) maps and overlays, 4 low points inside a hole; one earlier grid failed at a point counted 4.40 s real for 1.0 s live (not cleared; counted again from 2026.12.09.2); (e) run_20261209_011038_60b7ac at WD 9.23 mm: snr 41-45, the mosaic seamless, but 0 of 4 pairs counted as measured (skimage measured exactly 0.0 px; fixed in 2026.12.09.2) and µ drawn as a box (fixed in 2026.12.09.2). Also seen: the question named 17.70 mm 'last in focus on this holder', a WD found at an earlier request's start (worded as such from 2026.12.09.2); setup.wd_mm with fixed_wd asked "WD None mm" (fixed in 2026.12.09.2). Spot Image gave about a twentieth of spot Point's X-ray rate on NiP at 15 kV (360 vs 7 400 cps) |
 | V2 | 2026-12-08 | 2026.12.08.7 | **pass** | sample 6 and sample 5 under charge reduction Low: the switch took 2 min 16 s, the question and the spectra said so, high vacuum (Off) put back at the end |

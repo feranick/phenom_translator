@@ -677,9 +677,12 @@ def tile_metrics(img) -> dict:
     # check at the Phenom's false end was 62 % white; with most neighbours equal there the noise read as none and the
     # noise as detail: 0.91); scored 0, the share said
     clipped = float(max((a >= a.max()).mean(), (a <= a.min()).mean())) if integer else 0.0
-    if clipped > 0.25:
-        return {"sharpness": 0.0, "snr": round(spread / max(sb, 1e-9), 1), "contrast": round(spread / full, 3),
-                "coverage": 0.0, "clipped": round(clipped, 3)}
+    if clipped > 0.25 or hi - lo <= 1e-3 * full:
+        # nothing between the 1st and 99th percentile: a blank tile (2026-12-09 at the XL: a black first tile scored
+        # sharpness 7 657 781, its spread ~0)
+        blank = hi - lo <= 1e-3 * full
+        return {"sharpness": 0.0, "snr": 0.0 if blank else round(spread / max(sb, 1e-9), 1),
+                "contrast": round(spread / full, 3), "coverage": 0.0, "clipped": round(clipped, 3)}
     return {"sharpness": round(7.0 * detail / spread, 3), "snr": round(spread / max(sb, 1e-9), 1),
             "contrast": round(spread / full, 3),
             "coverage": round(float((b > t).mean()), 3) if hi - lo > 0.02 * full else 0.0}
