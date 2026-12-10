@@ -262,7 +262,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             if self._restoring:
                 if w is not None:
                     try:
-                        self._beam_tick(w.quick().get("operational_mode"))
+                        self._beam_tick(w.quick(adapter.QUIET_WHILE_RUNNING).get("operational_mode"))
                         self._watch_info["reads"] += 1
                     except Exception:  # noqa: BLE001
                         pass
@@ -273,7 +273,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.trip(why)
             elif w is not None:
                 try:
-                    q = w.quick()
+                    q = w.quick(adapter.QUIET_WHILE_RUNNING)
                     self._watch_info["reads"] += 1
                     self._beam_tick(q.get("operational_mode"))
                     if q.get("door") == "Open":

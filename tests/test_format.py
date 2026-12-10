@@ -160,3 +160,12 @@ def test_largest_field_by_wd_from_the_three_points_measured():
     assert profile.hfw_max_um(p, 5.0) == (811.2, "interpolated")
     assert profile.hfw_max_um(p, 2.0) == (662.6, "extrapolated")
     assert profile.hfw_max_um(p, 3.3) == (726.0, "measured")
+
+
+def test_eds_choice_fields_reject_invalid_values():
+    base = {"kind": "eds_point", "setup": {"kv": 15}, "eds": {"live_s": 2}}
+    for key, bad, good in (("spot_frame", "bogus", "live"), ("beam", "bogus", "raster"), ("method", "bogus", "sync")):
+        r_bad = v({**base, "eds": {**base["eds"], key: bad}})
+        assert not r_bad["ok"] and any(key in e for e in r_bad["errors"]), r_bad
+        r_good = v({**base, "eds": {**base["eds"], key: good}})
+        assert r_good["ok"], r_good

@@ -37,9 +37,9 @@ pixel size, rotation and the stage axes on a grid of known pitch; stage_repeatab
 axis from known elements, kept per kV), `particles` (sizes, shapes and stage positions from one BSD image; a CSV;
 with an eds block, a spot spectrum on each particle and its elements), `eds_point` (an image, then EDS spectra at
 spots in it, or over the field) and `eds_grid` (an image, then spot spectra on a grid: element maps). EDS gives raw
-spectra (.msa), peaks, the elements identified (with what else a peak could be) and net counts per element: no
-quantification (wt%), which needs Thermo's Spectroscopy license; say so if asked, and do not turn net counts into
-compositions. A spectrum cannot be stopped early: STOP waits for the one in progress. It moves the sample under the SEM or
+spectra (.msa), peaks, the elements identified (with what else a peak could be), net counts per element, and an
+approximate standardless composition (wt%/at% with absorption correction; full calibrated quantification needs
+Thermo's Spectroscopy license — always report compositions as approximate). A spectrum cannot be stopped early: STOP waits for the one in progress. It moves the sample under the SEM or
 the NavCam when a study needs it. Stage positions are offsets in µm from where the stage was when the request
 started; at the end the stage goes back there (unless a move stayed) and the sample under the device it was under.
 An image without points is taken where the stage is (after a move or a points study, where that ended): give

@@ -119,6 +119,21 @@ def test_instrument_status_leaves_the_detector_alone_while_a_request_runs(monkey
     assert api.instrument("status")["spectrometer"]
 
 
+def test_watchdog_leaves_the_detector_alone(monkeypatch):
+    seen = []
+    real_quick = fake.FakeAdapter.quick
+
+    def spy_quick(self, skip=None):
+        if threading.current_thread().name == "watchdog":
+            seen.append(skip)
+        return real_quick(self, skip)
+
+    monkeypatch.setattr(fake.FakeAdapter, "quick", spy_quick)
+    f, t = _run({"pt": {**IMG, "kind": "eds_point", "eds": {"live_s": 1}}})
+    t.join(120)
+    assert seen and all(s == adapter.QUIET_WHILE_RUNNING for s in seen), seen
+
+
 def test_a_detector_busy_for_a_moment_is_tried_again():
     fake.set_state(eds_busy=True)
     threading.Timer(0.15, lambda: fake.set_state(eds_busy=False)).start()
