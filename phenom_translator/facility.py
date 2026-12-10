@@ -215,6 +215,9 @@ def request_usage(folder: Path, req: dict, results: dict, state: str) -> dict:
     """The usage line of a finished request: labt's, with phnt's acquisition time (images and spectra) and the beam
     time (beam_on_s, from the watchdog's reads)."""
     from .format import _num
+    if isinstance(results.get("acquisition_s"), dict):          # counted as the runner took them (2026.12.10.5:
+        acq = sum(float(v or 0) for v in results["acquisition_s"].values())    # particles and EDS were 0 before)
+        return FAC.request_usage(folder, req, state, acquisition_s=round(acq, 1), beam_on_s=results.get("beam_on_s"))
     acq = 0.0
     for r in (results.get("studies") or {}).values():
         if not isinstance(r, dict):

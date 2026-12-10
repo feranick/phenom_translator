@@ -140,6 +140,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self._cb_detector = None     # the detector the contrast and brightness are set for
         self._view_changed = False   # the sample went under the SEM, or the SED came on: contrast to be set again
         self._partial = None         # a points study's finished points, kept if it is stopped
+        self._current = None         # (name, kind, start): the study running, kept if it is stopped before any point
+        self.acq_s = {"image": 0.0, "eds": 0.0}   # the studies' images and spectra (real time), for the usage line
         self._exclusive = False      # PyPhenom's exclusive access held
         self.survey_id = self.req.get("survey")          # a request inside an approved survey (phase 5)
         self._stub = None                                # the stub the stage is on, inside a survey
@@ -165,6 +167,37 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             raise Stop(self.stop_reason or "stopped")
 
     # ---- the watchdog ------------------------------------------------------------------------------------------
+    def _planned(self, name: str):
+        """How many images or points the study would have taken (None when it is not counted that way)."""
+        s = self.studies.get(name) or {}
+        k = s.get("kind")
+        try:
+            if k == "series":
+                return int((s.get("series") or {}).get("count") or 0) or None
+            if k == "montage":
+                t = (s.get("montage") or {}).get("tiles")
+                return int(t[0]) * int(t[1]) if t else None
+            if k in ("image", "eds_point"):
+                return len(s.get("points") or []) or (len((s.get("eds") or {}).get("spots") or []) or 1)
+            if k == "eds_grid":
+                g = (s.get("eds_grid") or {}).get("grid")
+                return int(g[0]) * int(g[1]) if g else None
+        except (TypeError, ValueError, IndexError):
+            return None
+        return None
+
+    def _saved_since(self, t0: float) -> list:
+        """The image and data files this request wrote since t0 (a stopped study's focus check, its first frames)."""
+        out = []
+        try:
+            for f in sorted(self.folder.iterdir()):
+                if f.is_file() and f.suffix.lower() in (".png", ".tiff", ".tif", ".msa") \
+                        and f.stat().st_mtime >= t0 - 1:
+                    out.append(f.name)
+        except OSError:
+            pass
+        return out
+
     def _stop_requested(self) -> str | None:
         from lab_translator import requests as R
         d = R.cancelled(self.folder)                    # cancel.json: labt's record of a STOP (phnt 2026.12.10.4)
@@ -1267,6 +1300,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
                 t0 = time.time()
                 self._partial = None
+                self._current = (name, s["kind"], t0)
                 self._notes = []
                 try:
                     if self.survey_id and s.get("stub") and s["stub"] != self._stub:
@@ -1286,6 +1320,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     if w not in r.setdefault("warnings", []):
                         r["warnings"].append(w)
                 self.results["studies"][name] = r
+                self._current = None
                 if s["kind"] == "move" and not r.get("ok"):
                     # M9 at the XL (2026-12-04): the move failed and the next study imaged where the stage was
                     later = names[i:]
@@ -1303,11 +1338,20 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         except Stop as e:
             p = self._partial
             if p and p["name"] not in self.results.get("studies", {}):
-                # J4: a points study stopped part way keeps the points it finished
+                # J4: a points study stopped part way keeps the points it finished: ok for what it saved
+                # (2026.12.10.5: counted as stopped, not failed; ok when at least one point was saved)
+                pts = list(p["points"])
                 self.results.setdefault("studies", {})[p["name"]] = {
-                    "ok": False, "kind": p["kind"], "stopped": True, "setup": p["setup"],
-                    "points": list(p["points"]), "points_done": len(p["points"]), "of": p["of"],
-                    "files": {"png": [x["files"].get("png") for x in p["points"] if x["files"].get("png")]}}
+                    "ok": bool(pts), "kind": p["kind"], "stopped": True, "setup": p["setup"],
+                    "points": pts, "points_done": len(pts), "of": p["of"],
+                    "files": {"png": [x["files"].get("png") for x in pts if (x.get("files") or {}).get("png")]}}
+            elif self._current and self._current[0] not in self.results.get("studies", {}):
+                # stopped before its first point (during the switch, the focus...): it still says so, and what it
+                # saved meanwhile (a focus check's image), instead of vanishing from the results (2026.12.10.5)
+                name, kind, t0 = self._current
+                self.results.setdefault("studies", {})[name] = {
+                    "ok": False, "kind": kind, "stopped": True, "points_done": 0, "of": self._planned(name),
+                    "files_saved": self._saved_since(t0)}
             final = ("refused" if isinstance(e, Refused) else
                      "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped")
             self.results["stopped"] = str(e)
@@ -1333,7 +1377,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             # the watchdog reads the mode: without its connection the time is not known (None), not 0
             self.results["beam_on_s"] = round(self.beam_on_s, 1) if self._watch_info["reads"] else None
             self.results["seconds"] = round(time.time() - self.started, 1)
-            ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok"))
+            self.results["acquisition_s"] = {k: round(v, 1) for k, v in self.acq_s.items()}
+            stopped_n = sum(1 for r in self.results["studies"].values() if r.get("stopped"))
+            ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok") and not r.get("stopped"))
             self.results["state"] = final
             sed = self._session_ended()
             if sed:
@@ -1361,7 +1407,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 except Exception as e:  # noqa: BLE001
                     self.log(f"survey record: {e}")
             self.state(state=final, study=None, question=None, answer_where=None, studies_ok=ok_n,
-                       studies_failed=len(self.results["studies"]) - ok_n,
+                       studies_stopped=stopped_n, studies_failed=len(self.results["studies"]) - ok_n - stopped_n,
                        message=self.results.get("stopped") or self.results.get("error"))
             release_lock(self.id)
             try:

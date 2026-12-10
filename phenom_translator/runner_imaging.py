@@ -65,7 +65,9 @@ class _ImagingMixin:
             self.check()                   # an abort from the watchdog: a Stop, not a failure
             raise
         self.check()
-        return res, round(time.time() - t0, 2)
+        dt = round(time.time() - t0, 2)
+        self.acq_s["image"] = self.acq_s.get("image", 0.0) + dt     # the usage's acquisition time (2026.12.10.5)
+        return res, dt
 
     def run_image(self, name: str, s: dict) -> dict:
         set_, acq = self._prepare(s)

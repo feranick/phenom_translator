@@ -764,22 +764,38 @@ def element_colors(colors=None, reset=None) -> dict:
         return {"ok": False, "error": str(e)}
 
 
-def image_png(request: str, name: str) -> bytes:
-    """A study's image as PNG bytes: the preview the runner wrote (at most 1024 px on its longer side)."""
+def image_name(request: str, name: str) -> str:
+    """The image a name means: the image of that name, or for a study of several images (a series' frames, an
+    image study's points: <study>_001..., <study>_p01...) its last one (2026.12.10.5: get_image "1_series" failed;
+    a frame's own name still gives that frame)."""
     f = _folder(request)
     if f is None:
         raise ValueError(f"no request {request!r}")
-    p = f / f"{Path(name).stem}.png"
-    if not p.exists():
-        have = sorted(x.stem for x in f.glob("*.png"))
-        raise ValueError(f"no image {name!r} in {f.name}: {', '.join(have) or 'none yet'}")
-    return p.read_bytes()
+    stem = Path(name).stem
+    if (f / f"{stem}.png").exists():
+        return stem
+    many = sorted(x.stem for x in f.glob(f"{stem}_*.png")
+                  if x.stem[len(stem) + 1:].lstrip("p").isdigit())      # a series' _001..., points' _p01...
+    if many:
+        return many[-1]
+    have = sorted(x.stem for x in f.glob("*.png"))
+    raise ValueError(f"no image {name!r} in {f.name}: {', '.join(have) or 'none yet'}")
+
+
+def image_png(request: str, name: str) -> bytes:
+    """A study's image as PNG bytes: the preview the runner wrote (at most 1024 px on its longer side); a study of
+    several images gives its last (image_name)."""
+    f = _folder(request)
+    if f is None:
+        raise ValueError(f"no request {request!r}")
+    return (f / f"{image_name(request, name)}.png").read_bytes()
 
 
 def image_where(request: str, name: str) -> str | None:
     """Where a study's image lies on the stage, as a line (images.py), or None for an image without geometry."""
     from . import images
     try:
+        name = image_name(request, name)
         return f"{name}: " + images.describe(images.geometry(request, name))
     except (ValueError, KeyError, TypeError):
         return None

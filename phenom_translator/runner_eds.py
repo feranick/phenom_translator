@@ -201,6 +201,7 @@ class _EdsMixin:
                 # next run clean): the Phenom had not cleared the last spectrum in time
                 again = 1
                 self.log(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live (not cleared): counted again")
+            self.acq_s["eds"] = self.acq_s.get("eds", 0.0) + float(sp["real_s"])    # the usage's (2026.12.10.5)
             part = {"live_s": round(sp["live_s"], 3), "real_s": round(sp["real_s"], 3),
                     "counts": int(np.sum(sp["counts"])), "wall_s": round(time.time() - t0, 2)}
             if again:

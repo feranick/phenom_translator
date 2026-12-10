@@ -876,6 +876,19 @@ shows no holder; `instrument.lock` and `instrument.lock.lock` are in `live\`.
 
 **G3 A whole session with one measurement**, then F4-F10 as they are.
 
+**G4 After G1-G3's fixes** (2026.12.10.5): open a session; the window shows "No request" (not yesterday's). A
+`series` of 20 frames, STOP after a few: the window's "Studies done" says "0 of 1, 1 stopped", not failed;
+`get_image` with the study's name returns its last frame. A second `series`, STOP during its focus: results.json
+still has the study, `stopped`, `points_done` 0. Then a `particles` request with EDS: End session; the usage line's
+`acquisition_s` is above 0.
+
+Results at the XL, 10 Dec (2026.12.10.4): **G1 pass** (Yes in the session window; the confirmation by "the session
+window at the PC" with its question id; no holder after), **G2 pass** (STOP in 0.21 s, 8 of 30 frames kept, cancel.json
+by the window), **G3 pass** (End session ended the request too; usage beam_on_s 80); over SSH with the panel **G1
+and G2 pass** (by "the panel", cancel.json `"by": "panel"`, 5 frames kept). Found and fixed in .5: STOP counted as
+failed, an early STOP left no record, `get_image` by a series' name failed, usage acquisition 0 s for particles and
+EDS, the window showed an earlier day's request.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

@@ -19,6 +19,20 @@ from .facility import FAC, ensure_cert, with_instructions
 WHERE = "the session window at the PC"
 
 
+def _before_this_session(rq: dict) -> bool:
+    """The request shown ended before the session running in this process began."""
+    import time
+    from lab_translator import sessions
+    s = sessions.active()
+    if not rq.get("request") or rq.get("can_stop") or rq.get("can_answer") or s is None:
+        return False
+    try:
+        ended = time.mktime(time.strptime(str(rq.get("updated")), "%Y-%m-%d %H:%M:%S"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return ended < float(s.started) - 1.0
+
+
 class Panel(webpanel.NetPanel):
     """What labt's session window and its browser panel show of phnt (view, stop, answer, close; page)."""
 
@@ -28,6 +42,10 @@ class Panel(webpanel.NetPanel):
     def view(self, query: dict | None = None) -> dict:
         v = super().view(query)
         v["rows"] = [[r[0], r[1]] for r in v.get("rows") or [] if len(r) >= 2]
+        if _before_this_session(v.get("request") or {}):
+            # a request that ended before this session began (yesterday's, another account's) is not this
+            # session's: the window shows none (2026.12.10.5: it showed the account's last request of the day before)
+            v["request"] = panel.request_view({})
         return v
 
     def stop(self, request):

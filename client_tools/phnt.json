@@ -218,7 +218,7 @@
  },
  {
   "name": "get_image",
-  "description": "A study's image (its preview PNG) to look at: request id and study name. With it, where it lies on the\nstage: to go to a point seen on it, a move study with image \"<request>/<name>\" and at [fx, fy], the point's\nfractions of the image's width and height (not pixels: the image may reach you smaller).",
+  "description": "A study's image (its preview PNG) to look at: request id and study name (a series or a study of several\npoints: its last image; <study>_005 for another). With it, where it lies on the stage: to go to a point seen on\nit, a move study with image \"<request>/<name>\" and at [fx, fy], the point's fractions of the image's width and\nheight (not pixels: the image may reach you smaller).",
   "inputSchema": {
    "properties": {
     "request": {

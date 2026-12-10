@@ -205,9 +205,10 @@ def groups(s: dict, ctx: dict | None = None, when: str = "", _rows: list | None 
         held.append(("Running / estimate", (_ago(el) if el is not None else "–")
                      + (f" / ~{_ago(max(est, 1))}" if est is not None else ""), NONE))
         done = st.get("studies_ok")
-        held.append(("Studies done", f"{done} of {st['of']}" + (f", {st['studies_failed']} failed"
-                                                               if st.get("studies_failed") else "")
-                     if done is not None and st.get("of") else "–", BAD if st.get("studies_failed") else NONE))
+        extra = "".join(f", {st[k]} {w}" for k, w in (("studies_stopped", "stopped"), ("studies_failed", "failed"))
+                        if st.get(k))
+        held.append(("Studies done", f"{done} of {st['of']}{extra}" if done is not None and st.get("of") else "–",
+                     BAD if st.get("studies_failed") else NONE))
         req_meta = ctx["request_meta"] if "request_meta" in ctx else (
             store.read_json(Path(st["folder"]) / "request.json") if st.get("folder") else {})
         sv = (req_meta or {}).get("survey")
@@ -304,7 +305,7 @@ def request_view(st: dict | None) -> dict:
     asking = state == "awaiting_confirmation"
     return {"line": line, "level": level, "question": (st.get("question") or "") if asking else "",
             "can_stop": state not in runner.FINAL, "can_answer": asking, "request": st["request"],
-            "question_id": st.get("question_id") if asking else None}
+            "question_id": st.get("question_id") if asking else None, "updated": st.get("updated")}
 
 
 # A Yes in the panel only after the question has been on screen YES_DELAY_S, and never from the keyboard: two
