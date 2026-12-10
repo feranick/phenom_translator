@@ -4,17 +4,15 @@ Re-exported by runner.py for full backward compatibility.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import time
 from pathlib import Path
 
-import filelock
 import numpy as np
 import psutil
 
-from . import store
+from . import config, store
 
 CONFIRM = ("request", "study", "never")
 SEM_MODES = ("LiveSem", "AcquireSemImage")
@@ -87,18 +85,18 @@ def started_at() -> float | None:
     return procs.started_at()
 
 
+def _lock():
+    """phnt's instrument lock, labt's InstrumentLock (phnt 2026.12.10.4; white paper 11.3): an operating-system lock on
+    instrument.lock.lock (freed by the system when its process ends, however it ends) and the record instrument.lock
+    saying who holds it. Whoever holds the operating-system lock owns the instrument: a record left by a process that
+    ended is never a holder, whatever its pid (the reused-pid gap of 10 Dec)."""
+    from lab_translator.lock import InstrumentLock
+    return InstrumentLock(lock_path())
+
+
 def lock_holder() -> dict | None:
-    """The request holding the instrument, or None (a lock left by a dead process is cleared)."""
-    d = store.read_json(lock_path())
-    if not d:
-        return None
-    if not record_alive(d):
-        try:
-            lock_path().unlink()
-        except OSError:
-            pass
-        return None
-    return d
+    """The request holding the instrument ({request, user, since, pid, ...}), or None."""
+    return _lock().holder()
 
 
 STAGE_MEMORY = "sem_stage.json"
@@ -185,46 +183,13 @@ def interrupted(folder) -> dict | None:
     return res
 
 
-_HELD = {}
-
-
-def _os_lock_path() -> Path:
-    p = lock_path()
-    return p.with_name(p.name + ".lock")
-
-
 def take_lock(request: str) -> dict | None:
-    """None when taken; else the holder. Two parts (from 2026.12.08.8): an operating-system lock on lock.json.lock
-    (filelock, held open until release_lock: the system frees it when the process dies, and on Windows nobody can
-    delete an open file), and lock.json, who holds it, for everyone to read.
-
-    Holding the operating system's lock means its last holder is gone: lock.json is then taken over whatever pid it
-    names (2026.12.10.3: a runner ended by a log-off left its record, and Windows had given its pid to another process,
-    which was taken for the runner still holding the Phenom). The record keeps this process's start time too."""
-    p = lock_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fl = filelock.FileLock(str(_os_lock_path()), timeout=0, thread_local=False)
-    try:
-        fl.acquire()
-    except filelock.Timeout:
-        return lock_holder() or {"request": "?", "pid": None}
-    from . import facility
-    store.write_json(p, {"request": request, "pid": os.getpid(), "pid_started": started_at(),
-                         "since": time.strftime("%Y-%m-%d %H:%M:%S"), "user": facility.current_user()})
-    _HELD[request] = fl
-    return None
+    """None when taken; else the holder (labt's InstrumentLock.take: at once, no waiting)."""
+    return _lock().take(request)
 
 
 def release_lock(request: str):
-    fl = _HELD.pop(request, None)
-    d = store.read_json(lock_path())
-    if d.get("request") == request:
-        try:
-            lock_path().unlink()
-        except OSError:
-            pass
-    if fl is not None:
-        fl.release()
+    _lock().release(request)
 
 
 def panel_alive(max_age_s: float = 5.0) -> bool:
@@ -236,9 +201,16 @@ def panel_alive(max_age_s: float = 5.0) -> bool:
 
 
 def write_stop(request: str = "*", by: str = "phnt stop") -> Path:
-    """STOP for the running request (or `*`, any): read by the runner's watchdog within half a second."""
+    """STOP for the running request (or `*`, any): the instrument's immediate stop, read by the runner's watchdog
+    within half a second, and the request's own record of it (labt's requests.cancel: cancel.json in its folder, by
+    whom and when; white paper 11.4)."""
     p = panel_dir() / "stop"
     store.write_json(p, {"request": request, "by": by, "time": time.time()})
+    rid = request if request and request != "*" else (lock_holder() or {}).get("request")
+    f = config.out_dir() / rid if rid else None
+    if f is not None and (f / "request.json").exists():
+        from lab_translator import requests
+        requests.cancel(f, by)
     return p
 
 

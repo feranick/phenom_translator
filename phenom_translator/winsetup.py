@@ -29,93 +29,30 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from pathlib import Path
 
 
-def _norm(p) -> str:
-    return os.path.normcase(os.path.normpath(str(p))).rstrip("\\/")
+# labt's setup helpers (phnt 2026.12.10.4, labt 2026.12.10.6; white paper section 11): the log, the imports check,
+# PATH (this account's or every account's) and the exit code: the same functions ls6t, phnt and dsxt each had. phnt's
+# own steps stay below.
+from lab_translator.winsetup import Log, add_to_path, check_imports, exit_code, path_add, path_remove, remove_from_path  # noqa: E402,F401,E501
 
-
-def path_add(current: str, d: str) -> tuple[str, bool]:
-    """The PATH string with d appended (once). Returns (new, changed)."""
-    parts = [p for p in (current or "").split(";") if p]
-    if any(_norm(os.path.expandvars(p)) == _norm(d) for p in parts):
-        return current or "", False
-    return ";".join(parts + [str(d)]), True
-
-
-def path_remove(current: str, d: str) -> tuple[str, bool]:
-    parts = [p for p in (current or "").split(";") if p]
-    keep = [p for p in parts if _norm(os.path.expandvars(p)) != _norm(d)]
-    return ";".join(keep), len(keep) != len(parts)
-
-
-MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
-
-
-def _env_key(machine: bool):
-    import winreg
-    return (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV) if machine else (winreg.HKEY_CURRENT_USER, "Environment")
-
-
-def _user_path(machine: bool = False) -> tuple[str, int]:
-    import winreg
-    root, sub = _env_key(machine)
-    with winreg.OpenKey(root, sub) as k:
-        try:
-            v, t = winreg.QueryValueEx(k, "Path")
-            return v, t
-        except FileNotFoundError:
-            return "", winreg.REG_EXPAND_SZ
-
-
-def _set_user_path(value: str, kind: int, machine: bool = False):
-    import ctypes
-    import winreg
-    root, sub = _env_key(machine)
-    with winreg.OpenKey(root, sub, 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, "Path", 0, kind or winreg.REG_EXPAND_SZ, value)
-    res = ctypes.c_ulong()      # tell open programs (Explorer: new terminals) that the environment changed
-    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, ctypes.byref(res))
-
-
-class Log:
-    def __init__(self, logfile: Path | None):
-        self.file = logfile
-        self.warnings: list[str] = []
-
-    def __call__(self, msg: str):
-        print(msg, flush=True)
-        if self.file:
-            try:
-                with open(self.file, "a", encoding="utf-8") as fh:
-                    fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
-            except OSError:
-                pass
-
-    def warn(self, msg: str):
-        self.warnings.append(msg)
-        self("WARNING: " + msg)
+MODULES = ("numpy", "mcp", "phenom_translator", "lab_translator", "cryptography", "segno", "filelock")
 
 
 def check(log: Log) -> bool:
-    ok = True
-    for mod in ("numpy", "mcp", "phenom_translator", "lab_translator", "cryptography", "segno"):
-        try:
-            m = __import__(mod)
-            log(f"{mod} {getattr(m, '__version__', '')}".rstrip())
-        except Exception as exc:  # noqa: BLE001
-            log(f"FAILED: {mod}: {type(exc).__name__}: {exc}")
-            ok = False
-    if ok:
-        try:
-            from phenom_translator import mcp_server  # noqa: F401
-            log("the MCP server loads")
-        except Exception as exc:  # noqa: BLE001
-            log(f"FAILED: {type(exc).__name__}: {exc}")
-            ok = False
-    return ok
+    """Every package imports (its version logged), then the MCP server loads. The installer's test looks for the
+    line "the MCP server loads" in install.log (dsxt 2026.12.10.3's Windows job failed on labt's own wording): logged
+    here, in phnt's words."""
+    if not check_imports(MODULES, log):
+        return False
+    try:
+        from phenom_translator import mcp_server  # noqa: F401
+        log("the MCP server loads")
+    except Exception as exc:  # noqa: BLE001
+        log(f"FAILED: {type(exc).__name__}: {exc}")
+        return False
+    return True
 
 
 def pyphenom(log: Log) -> bool:
@@ -221,38 +158,21 @@ def install(python: Path, bindir: Path, add_path: bool, compile_: bool, log: Log
         compileall.compile_dir(str(site), quiet=1, rx=re.compile(r"[\\/](tests?|testing)[\\/]"), workers=1)
     if machine:
         facility_setup(admins or [], log)
-    if add_path:
-        try:
-            cur, kind = _user_path(machine)
-            new, changed = path_add(cur, str(bindir))
-            if changed:
-                _set_user_path(new, kind, machine)
-                log(f"PATH ({'every account' if machine else 'this account'}): added {bindir} (new terminals and SSH "
-                    "logins see it)")
-            else:
-                log(f"PATH: {bindir} already there")
-        except Exception as exc:  # noqa: BLE001
-            log.warn(f"PATH not changed ({exc}): use the Start menu's 'phnt PowerShell'")
+    if add_path and not add_to_path(bindir, machine=machine, log=log) and log.warnings:
+        log("the launchers without PATH: the Start menu's 'phnt PowerShell'")
     write_connect(python, log, on_path=machine and add_path)
     if machine:
         facility_acls(log)
-    return 2 if log.warnings else 0
+    return exit_code(True, log)
 
 
 def uninstall(bindir: Path, log: Log, machine: bool = False) -> int:
     for m in ((True, False) if machine else (False,)):
-        try:
-            cur, kind = _user_path(m)
-            new, changed = path_remove(cur, str(bindir))
-            if changed:
-                _set_user_path(new, kind, m)
-                log(f"PATH ({'every account' if m else 'this account'}): removed {bindir}")
-        except Exception as exc:  # noqa: BLE001
-            log.warn(f"PATH not changed ({exc})")
+        remove_from_path(bindir, machine=m, log=log)
     log("kept: the profile, the discoveries and the results (PHNT_HOME, PHNT_OUT"
         + (", and the facility folder C:\\ProgramData\\phnt" if machine else "")
         + "); remove the 'phnt' entry from the Claude app on the other computer yourself")
-    return 2 if log.warnings else 0
+    return exit_code(True, log)
 
 
 def main(argv=None) -> int:

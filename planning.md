@@ -1050,3 +1050,13 @@ builder: the extension lists pair, check_connection and the 18 tools. Also labt 
 a click answers only the question it showed. **For labt's chat once 2026.12.10.1's release has its client files:**
 phnt releases labt-client-phnt; labt can stop building it and delete its copy of phnt's tool list (10.1, item 8).
 
+### Section 11: labt's request machinery (2026.12.10.4, labt 2026.12.10.7)
+
+Adopted all five parts of 11.2's phnt row, phnt's names kept as layers (dsxt's way, 11.3): `api._spawn` ->
+`procs.spawn_detached`; `winsetup` -> labt's helpers (phnt's "the MCP server loads" line kept for the CI);
+`runner_lock.take_lock/release_lock/lock_holder` -> `InstrumentLock(lock_path())` (instrument.lock.lock live and in
+init_skip); STOP -> `requests.cancel` (cancel.json) beside `write_stop`'s immediate file; the numbered question ->
+`goahead` (question_id; the chat's confirm takes it). Kept phnt's own: `request.json` (its studies inside, `created`
+as text, the run_/survey_ ids: RequestStore would change what every reader expects), `results.json`,
+`partial_results.json`, `state.json` written by phnt's runner. At the XL: TESTING G1-G3.
+

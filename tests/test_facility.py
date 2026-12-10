@@ -135,14 +135,15 @@ def test_the_same_request_runs_for_an_admin(fac, monkeypatch):
 
 
 def test_another_accounts_request_is_named_by_its_account(fac, monkeypatch):
-    store.write_json(runner.lock_path(), {"request": "run_x", "pid": facility.os.getpid(), "since": "now",
-                                          "user": "WIN\\someone"})
+    # another account's request holding the instrument (labt's lock: a record is a holder only with its OS lock held)
+    from lab_translator.lock import InstrumentLock
+    assert InstrumentLock(runner.lock_path()).take("run_x", extra={"user": "WIN\\someone"}) is None
     _allow({"allowed": True, "kinds": ["image"]})
     _as_user(monkeypatch)
     r = api.run_studies({"a": IMG})
     assert not r["ok"] and "another account's request (WIN\\someone" in r["error"] and "run_x" not in r["error"]
     assert "run_x" not in json.dumps(api.jobs()["holder"])
-    runner.lock_path().unlink()
+    InstrumentLock(runner.lock_path()).release("run_x")
 
 
 def test_a_survey_belongs_to_its_account(fac, monkeypatch):

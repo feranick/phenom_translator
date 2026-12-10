@@ -30,6 +30,7 @@ def test_taking_the_os_lock_takes_over_a_record_whose_pid_was_reused(other):
     try:
         d = store.read_json(runner.lock_path())
         assert d["request"] == "run_new" and d["pid"] == os.getpid() and d["pid_started"] is not None
+        assert d["took_over_from"]["request"] == "run_gone"         # labt says whose record it replaced
         assert runner.lock_holder()["request"] == "run_new"
     finally:
         runner.release_lock("run_new")
@@ -39,7 +40,7 @@ def test_taking_the_os_lock_takes_over_a_record_whose_pid_was_reused(other):
 def test_a_record_with_another_processes_start_time_is_gone(other):
     rec = {"request": "run_gone", "pid": other.pid, "pid_started": runner.started_at() - 3600}
     store.write_json(runner.lock_path(), rec)
-    assert runner.lock_holder() is None and not runner.lock_path().exists()
+    assert runner.lock_holder() is None               # no operating-system lock behind it: no holder
     assert runner.record_alive({"pid": os.getpid(), "pid_started": runner.started_at()})
     assert not runner.record_alive({"pid": os.getpid(), "pid_started": runner.started_at() + 100})
 

@@ -37,7 +37,7 @@ def test_a_request_whose_runner_was_ended_is_marked_interrupted(fac):
     assert r["1_a"]["ok"] and r["2_b"]["not_done"] and "during it" in r["2_b"]["error"]
     assert r["3_c"]["not_done"] and "before it" in r["3_c"]["error"]
     assert st["interrupted"]["during"] == "2_b"
-    assert runner.lock_holder() is None and not runner.lock_path().exists()          # the lock freed
+    assert runner.lock_holder() is None                  # the lock freed (its record stays until the next take)
     assert any(u.get("request") == name and u["outcome"] == "interrupted" for u in facility.read_usage())
     # once: looking again changes nothing, and jobs shows it
     assert api.study_status(name)["state"] == "interrupted"

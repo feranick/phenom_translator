@@ -91,11 +91,11 @@ async function post(path, body) {
 // Space on a focused button): two mistaken Yes clicks within ~3 s of the question (H6, K1)
 const YES_DELAY_MS = 2000;
 let asked = null, askedAt = 0, canAnswer = false;
-// with the number of the question shown: an answer for a question that changed meanwhile is refused (2026.12.10.1)
-let questionN = null;
-$("no").onclick = (e) => e.detail > 0 && request && post("/answer", {request, yes: false, question_n: questionN});
+// with the id of the question shown: an answer for a question that changed meanwhile is refused (2026.12.10.1)
+let questionId = null;
+$("no").onclick = (e) => e.detail > 0 && request && post("/answer", {request, yes: false, question_id: questionId});
 $("yes").onclick = (e) => e.detail > 0 && request && Date.now() - askedAt >= YES_DELAY_MS &&
-  post("/answer", {request, yes: true, question_n: questionN});
+  post("/answer", {request, yes: true, question_id: questionId});
 function yesButton() {
   const wait = YES_DELAY_MS - (Date.now() - askedAt);
   $("yes").disabled = !canAnswer || wait > 0;
@@ -121,7 +121,7 @@ async function refresh() {
     `<fieldset><legend>Window</legend><div id="when">${esc(v.when || "")}</div></fieldset>`;
   const ws = (v.warnings || []).concat(note && Date.now() - noteAt < 8000 ? [note] : []);
   $("warnings").innerHTML = ws.map(w => `<li>${esc(w)}</li>`).join("");
-  const q = v.request; request = q.request; questionN = q.question_n ?? null;
+  const q = v.request; request = q.request; questionId = q.question_id ?? null;
   $("req").textContent = q.line; $("req").className = q.level;
   $("question").textContent = q.question || "";
   const key = q.can_answer ? `${q.request} ${q.question}` : null;
@@ -184,7 +184,7 @@ class _Handler(web.Handler):
             self.server.src.stop(body.get("request"))
             return self.send_json(200, {"ok": True})
         if path == "/answer" and body.get("request"):
-            r = self.server.src.answer(body["request"], bool(body.get("yes")), body.get("question_n"))
+            r = self.server.src.answer(body["request"], bool(body.get("yes")), body.get("question_id"))
             return self.send_json(200, r if isinstance(r, dict) and r.get("ok") is False else {"ok": True})
         self.send_json(400, {"ok": False, "error": "POST /stop {request} or /answer {request, yes}"})
 
@@ -218,9 +218,9 @@ class NetPanel:
         self.src.stop(request)
 
     def answer(self, request, yes: bool, body: dict | None = None):
-        """labt .24 passes the page's POST (or the window's shown request) as body: its question_n is the question
+        """labt .24 passes the page's POST (or the window's shown request) as body: its question_id is the question
         the click was for; a refusal (another question asked by then) goes back to the page or the window."""
-        r = self.src.answer(request, yes, (body or {}).get("question_n"))
+        r = self.src.answer(request, yes, (body or {}).get("question_id"))
         return r if isinstance(r, dict) and r.get("ok") is False else None
 
 

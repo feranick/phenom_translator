@@ -48,7 +48,7 @@ LIMITS_LIST = [
 # instrument.lock, panel and session.json
 LIVE_NAMES = ("instrument.lock", "panel", "sem_focus.json", "calibration.json", "eds_calibration.json",
               "eds_light.json", "fake_state.json", "survey.json", "session.json", "navcam_map.json", "sem_stage.json",
-              "charged_fields.json", "point_times.json")
+              "charged_fields.json", "point_times.json", "instrument.lock.lock")
 
 
 def _kind_errors(name: str, s, kinds: list, user: str) -> list:
@@ -132,7 +132,7 @@ INSTRUMENT = Instrument(
     profile=profile.load, profile_path=config.profile_path, profile_checked=profile.load_checked,
     limits=LIMITS_LIST, kinds=KINDS, default_kinds=DEFAULT_KINDS, kind_errors=_kind_errors,
     live_names=tuple(n for n in LIVE_NAMES if n not in ("instrument.lock", "panel", "session.json")),
-    init_skip=("survey.json", "session_end.json"), usage_columns=("beam_on_s",),
+    init_skip=("survey.json", "session_end.json", "instrument.lock", "instrument.lock.lock"), usage_columns=("beam_on_s",),
     tools=_LazyTools(), instrument_name=profile.instrument_name,
     lock_holder=_holder, cancel=_cancel, reach_check=_reach, interrupted=_interrupted,
     repo="https://github.com/feranick/phenom_translator")    # its releases hold labt-client-phnt (labt .26)

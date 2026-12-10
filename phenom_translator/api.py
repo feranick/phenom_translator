@@ -9,7 +9,6 @@ import json
 import os
 import platform
 import secrets
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -389,26 +388,11 @@ def _new_folder() -> Path:
 
 def _spawn(folder: Path) -> str:
     """The runner in its own process, detached, so that it outlives the MCP server's call (and, over SSH, the
-    session when Windows allows it): ls6t's way (labspec_translator/api.py)."""
-    cmd = [sys.executable, "-m", "phenom_translator.cli", "run-request", str(folder)]
-    log = open(folder / "runner.log", "ab")
-    env = dict(os.environ)
-    here = str(Path(__file__).resolve().parents[1])
-    env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    kw = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True, cwd=str(folder), env=env)
-    if os.name == "nt":
-        detached, group, breakaway, nowin = 0x00000008, 0x00000200, 0x01000000, 0x08000000
-        try:
-            subprocess.Popen(cmd, creationflags=detached | group | breakaway, **kw)
-            how = "detached (outside the session's job)"
-        except OSError:
-            subprocess.Popen(cmd, creationflags=detached | group | nowin, **kw)
-            how = "detached, inside the session's job: it ends if the app's connection ends"
-    else:
-        subprocess.Popen(cmd, start_new_session=True, **kw)
-        how = "detached (own session)"
-    log.close()
-    return how
+    session when Windows allows it): labt's procs.spawn_detached (phnt 2026.12.10.4; the same 22 lines ls6t, phnt
+    and dsxt each had). Returns how, in words."""
+    from lab_translator import procs
+    return procs.spawn_detached([sys.executable, "-m", "phenom_translator.cli", "run-request", str(folder)], folder,
+                                pythonpath=Path(__file__).resolve().parents[1])
 
 
 def busy(holder: dict) -> str:
@@ -689,9 +673,11 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     return out
 
 
-def confirm(request: str, answer: str, by: str = "chat", question_n: int | None = None) -> dict:
-    """The person's answer to the request's question now. question_n (the panels: the question they showed) refuses
-    the answer if another question is asked by then; the answer is bound to the question asked when it is given."""
+def confirm(request: str, answer: str, by: str = "chat", question_id: str | None = None) -> dict:
+    """The person's answer to the request's question, through labt's goahead: question_id (the question they were
+    shown: study_status's question_id, the panels' and the window's) is refused when another question waits by then;
+    without it, the answer is for the question waiting when it is given."""
+    from lab_translator import goahead
     f = _folder(request)
     if f is None:
         return {"ok": False, "error": f"no request {request!r}"}
@@ -701,12 +687,14 @@ def confirm(request: str, answer: str, by: str = "chat", question_n: int | None 
     a = str(answer).strip().lower()
     if a not in ("yes", "no"):
         return {"ok": False, "error": "answer is yes or no: the person's own answer"}
-    if question_n is not None and st.get("question_n") is not None and int(question_n) != st.get("question_n"):
-        return {"ok": False, "error": f"the question changed since it was shown (now: {st.get('question')}): "
-                "not answered; answer the question shown now"}
-    store.write_json(f / "answer.json", {"answer": a, "by": by, "time": time.time(),
-                                         "question_n": st.get("question_n")})
-    return {"ok": True, "request": f.name, "answer": a}
+    r = goahead.answer(f, question_id or None, a, by)
+    if not r.get("ok"):
+        err = r.get("error") or ""
+        if question_id and "not the one waiting" in err:
+            err = (f"the question changed since it was shown (now: {st.get('question')}): not answered; answer the "
+                   "question shown now")
+        return {"ok": False, "error": err}
+    return {"ok": True, "request": f.name, "answer": a, "question_id": r.get("id")}
 
 
 def cancel(request: str | None = None, by: str = "cancel") -> dict:
@@ -716,7 +704,8 @@ def cancel(request: str | None = None, by: str = "cancel") -> dict:
     st = store.read_json(f / "state.json")
     if st.get("state") in runner.FINAL:
         return {"ok": True, "request": f.name, "state": st.get("state"), "note": "already finished"}
-    store.write_json(f / "stop", {"by": by, "time": time.time()})
+    from lab_translator import requests as R
+    R.cancel(f, by)                                     # cancel.json, who and when (labt; phnt 2026.12.10.4)
     return {"ok": True, "request": f.name, "note": "STOP sent: the runner stops within about a second (an image "
             "already being acquired may finish first), puts the settings back and releases the instrument"}
 

@@ -861,6 +861,21 @@ during it, log in again. Pass: `jobs` shows no one holding the Phenom (the reque
 finished before kept), and a new request starts at once, also when Windows has given the old runner's process id to
 another process (nothing to do by hand: a stale `live\lock.json` is taken over).
 
+## labt's request machinery at the XL (2026.12.10.4; white paper 11.3, item 8)
+
+The runner's start, the lock, STOP and the go-ahead are labt's from 2026.12.10.4; Windows' own locking cannot be
+tested elsewhere. Each through a paired facility session, then G1 and G2 once more over the admin's SSH entry with
+the operator panel (`phnt panel`) open.
+
+**G1 Yes at the PC**: an image with `PHNT_CONFIRM=request`; answer Yes in the session window (never from the chat).
+Pass: the request finishes; its results' confirmation says where it was answered and the question's id; `jobs` then
+shows no holder; `instrument.lock` and `instrument.lock.lock` are in `live\`.
+
+**G2 STOP at the PC**: a `series` of about a minute, STOP in the window. Pass: `stopped`, the request's
+`cancel.json` says by whom, the images taken before are kept and counted, no holder after.
+
+**G3 A whole session with one measurement**, then F4-F10 as they are.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

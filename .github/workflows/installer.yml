@@ -262,7 +262,7 @@ jobs:
   # labt-client-phnt-setup.exe, install-labt-client-phnt.sh and the programs to the tag's release. Its @tag is the
   # labt that pyproject.toml pins (tests/test_client_tools.py checks they move together).
   client:
-    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.10.3
+    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.10.7
     permissions:
       contents: write
     with:

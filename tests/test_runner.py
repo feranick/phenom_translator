@@ -75,7 +75,7 @@ def test_the_yes_comes_from_the_chat(monkeypatch):
     t.join(20)
     res = store.read_json(f / "results.json")
     assert box["rc"] == 0 and res["state"] == "done" and res["confirmations"] == [
-        {"studies": ["a"], "answer": "yes", "by": "chat"}]
+        {"studies": ["a"], "answer": "yes", "by": "the chat", "question": res["confirmations"][0]["question"]}]
 
 
 def test_a_no_ends_the_request_before_anything_is_touched():
@@ -98,7 +98,7 @@ def test_the_panel_is_offered_when_it_runs():
     assert view["can_answer"] and view["can_stop"] and "Go ahead?" in view["question"]
     panel.answer(f.name, True)
     t.join(20)
-    assert store.read_json(f / "results.json")["confirmations"][0]["by"] == "panel"
+    assert store.read_json(f / "results.json")["confirmations"][0]["by"] == "the panel"
     assert panel.request_view(panel.current_request())["can_stop"] is False
 
 
@@ -160,8 +160,12 @@ def test_one_request_at_a_time(never):
 
 
 def test_a_dead_holder_is_cleared():
+    """A record whose process holds no operating-system lock is no holder (labt's InstrumentLock, 2026.12.10.4: the
+    record stays until the next take replaces it; phnt deleted it before)."""
     store.write_json(runner.lock_path(), {"request": "gone", "pid": 999999999})
-    assert runner.lock_holder() is None and not runner.lock_path().exists()
+    assert runner.lock_holder() is None
+    assert runner.take_lock("next") is None and store.read_json(runner.lock_path())["took_over_from"]["request"] == "gone"
+    runner.release_lock("next")
 
 
 def test_a_failed_study_does_not_stop_the_request_and_settings_come_back(never):
@@ -277,7 +281,7 @@ def test_the_panel_on_another_computer_through_the_feed(monkeypatch):
         src.answer(f.name, True)                                     # Yes, from the Mac's window
         t.join(20)
         res = store.read_json(f / "results.json")
-        assert res["state"] == "done" and res["confirmations"][0]["by"] == "panel"
+        assert res["state"] == "done" and res["confirmations"][0]["by"] == "the panel"
     finally:
         src.close()
 
@@ -315,7 +319,7 @@ def test_status_waits_for_a_panel_answer_and_the_run():
     t0 = time.time()
     st = api.study_status(f.name, wait_s=50)
     assert st["state"] == "done" and time.time() - t0 < 10 and st["results"]["a"]["ok"]
-    assert st["confirmations"][0]["by"] == "panel"
+    assert st["confirmations"][0]["by"] == "the panel"
     t.join(20)
     assert api.study_status(f.name, wait_s=99)["waited_s"] == 0.0    # final at once; at most 50 s anyway
 

@@ -158,7 +158,7 @@
  },
  {
   "name": "confirm",
-  "description": "The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer\nfor them.",
+  "description": "The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer\nfor them. question_id: study_status's question_id for the question the person was shown (refused if another\nquestion waits by then).",
   "inputSchema": {
    "properties": {
     "request": {
@@ -167,6 +167,11 @@
     },
     "answer": {
      "title": "Answer",
+     "type": "string"
+    },
+    "question_id": {
+     "default": "",
+     "title": "Question Id",
      "type": "string"
     }
    },

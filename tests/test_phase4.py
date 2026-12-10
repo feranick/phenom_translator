@@ -362,9 +362,11 @@ def test_a_beam_that_does_not_park_is_refused():
 
 
 def test_a_yes_read_while_still_being_written_is_not_a_no(monkeypatch):
-    # L2 at the XL: answer.json read empty for a moment (Windows) ended the request as 'answered No (None)'
+    # L2 at the XL: answer.json read empty for a moment (Windows) ended the request as 'answered No (None)'. From
+    # 2026.12.10.4 labt's goahead reads it (lab_translator.store): an empty read is read again, never a No
+    from lab_translator import store as labt_store
     monkeypatch.setenv("PHNT_CONFIRM", "request")
-    real = store.read_json
+    real = labt_store.read_json
     calls = {"n": 0}
 
     def flaky(p):
@@ -373,7 +375,7 @@ def test_a_yes_read_while_still_being_written_is_not_a_no(monkeypatch):
             if calls["n"] <= 3:
                 return {}
         return real(p)
-    monkeypatch.setattr(store, "read_json", flaky)
+    monkeypatch.setattr(labt_store, "read_json", flaky)
     f, t, r = _run({"pt": {**IMG, "kind": "image"}})
     end = time.time() + 10
     while real(f / "state.json").get("state") != "awaiting_confirmation" and time.time() < end:

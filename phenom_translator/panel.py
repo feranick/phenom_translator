@@ -304,7 +304,7 @@ def request_view(st: dict | None) -> dict:
     asking = state == "awaiting_confirmation"
     return {"line": line, "level": level, "question": (st.get("question") or "") if asking else "",
             "can_stop": state not in runner.FINAL, "can_answer": asking, "request": st["request"],
-            "question_n": st.get("question_n") if asking else None}
+            "question_id": st.get("question_id") if asking else None}
 
 
 # A Yes in the panel only after the question has been on screen YES_DELAY_S, and never from the keyboard: two
@@ -334,9 +334,9 @@ def stop(request: str | None):
         api.cancel(request, by="panel")
 
 
-def answer(request: str, yes: bool, question_n: int | None = None) -> dict:
-    """The operator's answer to the question the panel showed (question_n: refused if another is asked by then)."""
-    return api.confirm(request, "yes" if yes else "no", by="panel", question_n=question_n)
+def answer(request: str, yes: bool, question_id: str | None = None) -> dict:
+    """The operator's answer to the question the panel showed (question_id: refused if another waits by then)."""
+    return api.confirm(request, "yes" if yes else "no", by="panel", question_id=question_id)
 
 
 class Reader(threading.Thread):
@@ -405,8 +405,8 @@ class Local:
     def stop(self, request):
         stop(request)
 
-    def answer(self, request, yes: bool, question_n: int | None = None) -> dict:
-        return answer(request, yes, question_n)
+    def answer(self, request, yes: bool, question_id: str | None = None) -> dict:
+        return answer(request, yes, question_id)
 
     def close(self):
         self.reader.done.set()
@@ -435,7 +435,7 @@ def feed(every_s: float = 1.0, out=None, inp=None) -> int:
                 if c.get("cmd") == "stop":
                     stop(c.get("request"))
                 elif c.get("cmd") == "answer" and c.get("request"):
-                    r = answer(c["request"], bool(c.get("yes")), c.get("question_n"))
+                    r = answer(c["request"], bool(c.get("yes")), c.get("question_id"))
                     if not r.get("ok"):
                         print(json.dumps({"error": r.get("error")}), file=out, flush=True)
             except Exception as e:  # noqa: BLE001 - a bad line must not end the feed
@@ -545,8 +545,8 @@ class Remote:
     def stop(self, request):
         self._send({"cmd": "stop", "request": request})
 
-    def answer(self, request, yes: bool, question_n: int | None = None) -> dict:
-        self._send({"cmd": "answer", "request": request, "yes": bool(yes), "question_n": question_n})
+    def answer(self, request, yes: bool, question_id: str | None = None) -> dict:
+        self._send({"cmd": "answer", "request": request, "yes": bool(yes), "question_id": question_id})
         return {"ok": True}                       # the PC's refusal, if any, comes back as the feed's error line
 
     def close(self):
@@ -634,11 +634,11 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     buttons = tk.Frame(rq)
     buttons.pack(fill="x", pady=(6, 2))
     state = {"request": None, "key": None, "asked": time.monotonic(), "img": None, "img_key": None,
-             "question_n": None, "note": ("", 0.0)}
+             "question_id": None, "note": ("", 0.0)}
 
     def answer(yes: bool):
-        # the question shown (its number): another asked by the time of the click is not answered (2026.12.10.1)
-        r = src.answer(state["request"], yes, state.get("question_n"))
+        # the question shown (its id): another asked by the time of the click is not answered (2026.12.10.1)
+        r = src.answer(state["request"], yes, state.get("question_id"))
         if isinstance(r, dict) and not r.get("ok", True):
             state["note"] = (r.get("error") or "not answered", time.monotonic())
 
@@ -685,7 +685,7 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
                                                                         else [])))
         rv = v["request"]
         state["request"] = rv.get("request")
-        state["question_n"] = rv.get("question_n")
+        state["question_id"] = rv.get("question_id")
         req.configure(text=rv["line"], fg=COLORS.get(rv["level"], COLORS[NONE]))
         q.configure(text=rv["question"])
         key = (rv.get("request"), rv["question"]) if rv["can_answer"] else None

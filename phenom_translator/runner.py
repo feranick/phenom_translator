@@ -49,7 +49,6 @@ from .runner_lock import (
     TOPO_PLAIN,
     Refused,
     Stop,
-    _HELD,
     _cal_better,
     _used,
     _uses_eds,
@@ -167,7 +166,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
 
     # ---- the watchdog ------------------------------------------------------------------------------------------
     def _stop_requested(self) -> str | None:
-        if (self.folder / "stop").exists():
+        from lab_translator import requests as R
+        d = R.cancelled(self.folder)                    # cancel.json: labt's record of a STOP (phnt 2026.12.10.4)
+        if d:
+            return f"STOP ({d.get('by', 'cancel')})"
+        if (self.folder / "stop").exists():             # a STOP written by phnt before 2026.12.10.4
             d = store.read_json(self.folder / "stop")
             return f"STOP ({d.get('by', 'cancel')})"
         from . import lifecycle
@@ -195,7 +198,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             cur = store.read_json(self.folder / "state.json")
             if cur.get("point"):
                 stop["point"] = cur.get("point")
-            sent = store.read_json(self.folder / "stop").get("time") if (self.folder / "stop").exists() else None
+            sent = (store.read_json(self.folder / "cancel.json") or store.read_json(self.folder / "stop")).get("time")
             if sent:
                 stop["after_sent_s"] = round(time.time() - float(sent), 2)
         except Exception:  # noqa: BLE001 - a record only
@@ -561,53 +564,31 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 + "; ".join(tail) + f"; {end}. Go ahead?")
 
     def confirm(self, names, q: str | None = None):
+        """The operator's go-ahead, through labt's goahead (phnt 2026.12.10.4; white paper 11.4): the question in
+        question.json with its id (and in state.json, for status and the panels), the answer in answer.json naming
+        that id, so a click on a question that changed a moment before never answers the next one. STOP, the
+        installer's exit or the time limit end the wait."""
+        from lab_translator import goahead
         q = q or self.question(study_order({n: None for n in names}))
         where = "in the chat" + (" or in the panel on the PC" if panel_alive() else "")
-        # each question numbered (2026.12.10.1): an answer given for an earlier one (a click just as the question
-        # changed: the panels poll about once a second) never answers this one
-        self._qn = getattr(self, "_qn", 0) + 1
-        self.state(state="awaiting_confirmation", question=q, question_n=self._qn, answer_where=where)
         self.log(f"asking ({where}): {q}")
-        ans = self.folder / "answer.json"
-        end = time.time() + confirm_timeout_s()
-        while time.time() < end:
-            why = self._stop_requested()
-            if why:
-                raise Stop(f"{why} while waiting for the confirmation")
-            if ans.exists():
-                d = store.read_json(ans)
-                if str(d.get("answer", "")).lower() not in ("yes", "no", "y", "n", "true", "false", "1", "0"):
-                    # not readable yet (Windows: the writer or a scanner has it open for a moment; read_json then
-                    # gives {}): read again, never taken as a No (L2, 2026-12-02: a Yes from the chat ended the
-                    # request as 'the operator answered No (None)')
-                    bad = getattr(self, "_unreadable_since", None) or time.time()
-                    self._unreadable_since = bad
-                    if time.time() - bad > 10.0:
-                        self.log(f"answer.json unreadable for 10 s: {d!r}; set aside")
-                        try:
-                            ans.replace(ans.with_name("answer.unreadable.json"))
-                        except OSError:
-                            pass
-                        self._unreadable_since = None
-                    time.sleep(0.2)
-                    continue
-                self._unreadable_since = None
-                try:
-                    ans.unlink()
-                except OSError:
-                    pass
-                if d.get("question_n") is not None and d.get("question_n") != self._qn:
-                    self.log(f"an answer for question {d.get('question_n')} set aside: question {self._qn} is asked")
-                    continue
-                yes = str(d.get("answer", "")).lower() in ("yes", "y", "true", "1")
-                self.results.setdefault("confirmations", []).append({"studies": names, "answer": "yes" if yes
-                                                                     else "no", "by": d.get("by")})
-                self.state(question=None, answer_where=None)
-                if not yes:
-                    raise Stop(f"the operator answered No ({d.get('by')})")
-                return
-            time.sleep(0.2)
-        raise Stop(f"no answer within {confirm_timeout_s():.0f} s")
+
+        def shown(f):
+            qid = (goahead.pending(f) or {}).get("id")
+            self.state(state="awaiting_confirmation", question=q, question_id=qid, answer_where=where)
+
+        a = goahead.ask(self.folder, q, confirm_timeout_s(), show=shown,
+                        stopped=lambda f: self._stop_requested() is not None)
+        self.state(question=None, question_id=None, answer_where=None)
+        said = a.get("answer")
+        if said == "stopped":
+            raise Stop(f"{self._stop_requested() or 'STOP'} while waiting for the confirmation")
+        if said not in ("yes", "no"):
+            raise Stop(f"no answer within {confirm_timeout_s():.0f} s")
+        self.results.setdefault("confirmations", []).append({"studies": names, "answer": said,
+                                                             "by": a.get("answered_in"), "question": a.get("id")})
+        if said != "yes":
+            raise Stop(f"the operator answered No ({a.get('answered_in')})")
 
     # ---- phase 5: surveys ----------------------------------------------------------------------------------------
     def approve_survey(self) -> str:

@@ -223,10 +223,11 @@ def study_status(request: str = "", wait_s: float = 0) -> dict:
 
 
 @server.tool()
-def confirm(request: str, answer: str) -> dict:
+def confirm(request: str, answer: str, question_id: str = "") -> dict:
     """The person's own answer (yes or no) to the request's question, as they gave it in the chat. Never answer
-    for them."""
-    return api.confirm(request, answer, by=_by())
+    for them. question_id: study_status's question_id for the question the person was shown (refused if another
+    question waits by then)."""
+    return api.confirm(request, answer, by=_by(), question_id=question_id or None)
 
 
 @server.tool()

@@ -120,7 +120,7 @@ def test_a_survey_is_asked_once_then_its_requests_run_without_a_question(monkeyp
     monkeypatch.setenv("PHNT_CONFIRM", "request")          # outside a survey, every request would ask
     sid = _approved()
     st = api.survey_status()
-    assert st["survey"] == sid and st["state"] == "approved" and st["by"] == "chat" and st["unsupervised"]
+    assert st["survey"] == sid and st["state"] == "approved" and st["by"] == "the chat" and st["unsupervised"]
     r = api.run_studies({"1_img": {"kind": "image", "stub": "A1", **IMG},
                          "2_mv": {"kind": "move", "stub": "A1", "move": {"x_um": 1500, "y_um": -800}},
                          "3_img": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)

@@ -84,7 +84,7 @@ def test_yes_and_stop_from_the_browser(web, monkeypatch):
     assert v["request"]["can_answer"] and v["request"]["request"] == f.name
     assert _post(f"{base}/answer?k={web.key}", {"request": f.name, "yes": True}) == (200, {"ok": True})
     t.join(20)
-    assert store.read_json(f / "results.json")["confirmations"][0]["by"] == "panel"
+    assert store.read_json(f / "results.json")["confirmations"][0]["by"] == "the panel"
     # STOP during a long acquisition
     fake.set_state(acq_time_s=5.0)
     monkeypatch.setenv("PHNT_CONFIRM", "never")

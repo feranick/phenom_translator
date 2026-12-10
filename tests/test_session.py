@@ -124,7 +124,7 @@ def test_a_session_serves_phnts_own_tools_with_the_accounts_limits(sess):
 def test_a_sessions_waits_stay_within_labts_budget_and_say_who_answered(sess, monkeypatch):
     seen = {}
     monkeypatch.setattr(api, "study_status", lambda request=None, wait_s=0: seen.update(wait=wait_s) or {"ok": True})
-    monkeypatch.setattr(api, "confirm", lambda request, answer, by="": seen.update(by=by) or {"ok": True})
+    monkeypatch.setattr(api, "confirm", lambda request, answer, by="", **kw: seen.update(by=by) or {"ok": True})
     tok = paired(sess)
     call(sess, "study_status", {"wait_s": 50}, token=tok)
     assert seen["wait"] == sessions.TOOL_WAIT_S == 40.0
