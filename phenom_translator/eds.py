@@ -1313,23 +1313,53 @@ def read_msa(path) -> dict:
 
 # ---- plots ----------------------------------------------------------------------------------------------------------
 
-def _figure(w: int, h: int):
-    """A matplotlib figure of w x h pixels, drawn without pyplot (no global state: safe in the runner's threads)."""
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    fig = Figure(figsize=(w / 100.0, h / 100.0), dpi=100)
-    FigureCanvasAgg(fig)
-    return fig
+def _peak_label_positions(spec: dict, result: dict | None, e: np.ndarray, y: np.ndarray,
+                          e_hi: float, top: float) -> list[tuple[float, float, str, tuple[int, int, int]]]:
+    """(x_kev, y_counts, label, rgb) for up to 24 identified peaks, placed above the peak top without overlap."""
+    if result is None:
+        return []
+    out, used = [], []
+    mn = float(spec.get("mn_fwhm_ev") or 130.0)
+    for p in result.get("peaks", [])[:24]:
+        if p.get("is") in (None, "unidentified"):
+            lab = "?"
+        elif p["is"] in ("sum peak", "Si escape"):
+            lab = "sum" if p["is"] == "sum peak" else "esc"
+        else:
+            lab = p["is"] + (f" ({p['maybe']}?)" if p.get("maybe") else "")
+        x = p["energy_ev"] / 1000.0
+        # above the spectrum's highest channel within a FWHM: on a sharp peak the count at the fitted centre
+        # is below the top and the label sat in the peak (Ni K, 2026-12-09)
+        half = float(fwhm(p["energy_ev"], mn))
+        near = (e >= p["energy_ev"] - half) & (e <= p["energy_ev"] + half)
+        yy = (float(y[near].max()) if near.any() else float(np.interp(p["energy_ev"], e, y))) + 0.04 * top
+        width = 0.012 * len(lab) * e_hi / 1000.0
+        while any(abs(x - ux) < (width + uw) / 2 and abs(yy - uy) < 0.06 * top for ux, uy, uw in used):
+            yy += 0.06 * top
+        yy = min(yy, 0.97 * top)
+        col = (90, 90, 90) if lab in ("?", "sum", "esc") else (153, 20, 20)
+        out.append((x, yy, lab, col))
+        used.append((x, yy, width))
+    return out
 
 
-def _pixels(fig) -> np.ndarray:
-    fig.canvas.draw()
-    return np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
+def _nice_ticks(hi: float, target: int = 6) -> list[float]:
+    if hi <= 0:
+        return [0.0]
+    raw = hi / max(target, 1)
+    mag = 10 ** math.floor(math.log10(raw))
+    for m in (1.0, 2.0, 5.0, 10.0):
+        step = m * mag
+        if step >= raw:
+            break
+    n = int(math.floor(hi / step)) + 1
+    return [round(i * step, 10) for i in range(n) if i * step <= hi * 1.0001]
 
 
 def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200, h: int = 520) -> np.ndarray:
-    """An RGB image (h x w): the spectrum (grey), its background (blue) and fit (red), the peaks labelled
-    (matplotlib from 2026.12.08.8)."""
+    """An RGB image (h x w): the spectrum (grey), its background (blue) and fit (red), the peaks labelled (Pillow)."""
+    from PIL import Image, ImageDraw
+    from . import render
     y = np.asarray(spec["counts"], dtype=float)
     e = energies(spec)
     kv = float(spec.get("kv") or 15.0)
@@ -1339,48 +1369,67 @@ def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200,
     top = float(y[quiet].max()) if quiet.any() else 1.0
     top = max(top * 1.12, 1.0)
     ek = e[sel] / 1000.0
-    fig = _figure(w, h)
-    ax = fig.add_axes((80 / w, 50 / h, 1 - 100 / w, 1 - 90 / h))
-    ax.fill_between(ek, 0, np.clip(y[sel], 0, top), color=(0.80, 0.80, 0.80), step="mid", lw=0)
-    ax.plot(ek, y[sel], color=(0.35, 0.35, 0.35), lw=0.8)
-    if result is not None and result.get("_bg") is not None:
-        ax.plot(ek, np.asarray(result["_bg"])[sel], color=(0.16, 0.35, 0.78), lw=1.0)
-    if result is not None and result.get("_model") is not None:
-        ax.plot(ek, np.asarray(result["_model"])[sel], color=(0.78, 0.16, 0.16), lw=1.0)
-    ax.set_xlim(0, e_hi / 1000.0)
-    ax.set_ylim(0, top)
-    ax.set_xlabel("keV")
-    ax.set_ylabel("counts")
-    ax.set_title(title[:90], loc="left", fontsize=10)
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    if result is not None:
-        used = []
-        for p in result.get("peaks", [])[:24]:
-            if p.get("is") in (None, "unidentified"):
-                lab = "?"
-            elif p["is"] in ("sum peak", "Si escape"):
-                lab = "sum" if p["is"] == "sum peak" else "esc"
-            else:
-                lab = p["is"] + (f" ({p['maybe']}?)" if p.get("maybe") else "")
-            x = p["energy_ev"] / 1000.0
-            # above the spectrum's highest channel within a FWHM: on a sharp peak the count at the fitted centre
-            # is below the top and the label sat in the peak (Ni K, 2026-12-09)
-            half = float(fwhm(p["energy_ev"], float(spec.get("mn_fwhm_ev") or 130.0)))
-            near = (e >= p["energy_ev"] - half) & (e <= p["energy_ev"] + half)
-            yy = (float(y[near].max()) if near.any() else float(np.interp(p["energy_ev"], e, y))) + 0.04 * top
-            width = 0.012 * len(lab) * e_hi / 1000.0
-            while any(abs(x - ux) < (width + uw) / 2 and abs(yy - uy) < 0.06 * top for ux, uy, uw in used):
-                yy += 0.06 * top
-            yy = min(yy, 0.97 * top)
-            ax.text(x, yy, lab, ha="center", va="bottom", fontsize=8,
-                    color=(0.35, 0.35, 0.35) if lab in ("?", "sum", "esc") else (0.6, 0.08, 0.08))
-            used.append((x, yy, width))
-    return _pixels(fig)
+    ek_hi = max(e_hi / 1000.0, 1e-6)
+
+    x0, y0, x1, y1 = 80, 40, w - 20, h - 50
+    pw, ph = max(x1 - x0, 1), max(y1 - y0, 1)
+
+    def px(xv: float) -> float:
+        return x0 + (xv / ek_hi) * pw
+
+    def py(yv: float) -> float:
+        return y1 - (min(max(yv, 0.0), top) / top) * ph
+
+    im = Image.new("RGB", (w, h), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    f_sm = render.font(1)
+    f_md = render.font(2)
+
+    xs = [px(float(v)) for v in ek]
+    ys_s = [py(float(v)) for v in y[sel]]
+    if len(xs) >= 2:
+        poly = [(xs[0], y1)] + list(zip(xs, ys_s)) + [(xs[-1], y1)]
+        d.polygon(poly, fill=(204, 204, 204))
+        d.line(list(zip(xs, ys_s)), fill=(90, 90, 90), width=1)
+        if result is not None and result.get("_bg") is not None:
+            bg = np.asarray(result["_bg"])[sel]
+            d.line([(xs[i], py(float(bg[i]))) for i in range(len(xs))], fill=(41, 90, 199), width=1)
+        if result is not None and result.get("_model") is not None:
+            mod = np.asarray(result["_model"])[sel]
+            d.line([(xs[i], py(float(mod[i]))) for i in range(len(xs))], fill=(199, 41, 41), width=1)
+
+    # axes & ticks
+    d.line([(x0, y0), (x0, y1), (x1, y1)], fill=(40, 40, 40), width=1)
+    for tk in _nice_ticks(ek_hi, 8):
+        tx = px(tk)
+        d.line([(tx, y1), (tx, y1 + 5)], fill=(40, 40, 40), width=1)
+        lbl = f"{tk:g}"
+        tw = f_sm.getbbox(lbl)[2]
+        d.text((tx - tw / 2, y1 + 8), lbl, fill=(40, 40, 40), font=f_sm)
+    for tv in _nice_ticks(top, 5):
+        ty = py(tv)
+        d.line([(x0 - 5, ty), (x0, ty)], fill=(40, 40, 40), width=1)
+        lbl = f"{tv:g}"
+        bb = f_sm.getbbox(lbl)
+        d.text((x0 - 8 - bb[2], ty - bb[3] / 2), lbl, fill=(40, 40, 40), font=f_sm)
+    d.text((x0 + pw / 2 - 12, h - 20), "keV", fill=(30, 30, 30), font=f_sm)
+    d.text((8, y0 - 16), "counts", fill=(30, 30, 30), font=f_sm)
+    if title:
+        d.text((x0, 12), title[:90], fill=(20, 20, 20), font=f_md)
+
+    for xv, yv, lab, col in _peak_label_positions(spec, result, e, y, e_hi, top):
+        bb = f_sm.getbbox(lab)
+        tw, th = bb[2], bb[3]
+        tx = min(max(px(xv) - tw / 2, x0 + 2), x1 - tw - 2)
+        ty = max(py(yv) - th - 2, y0 + 2)
+        d.text((tx, ty), lab, fill=col, font=f_sm)
+    return np.asarray(im).copy()
 
 
 def map_panel(maps: dict, title: str = "", cell: int = 256) -> np.ndarray:
-    """Element maps side by side (each scaled to its own range), labelled: an RGB image (matplotlib)."""
+    """Element maps side by side (each scaled to its own range), labelled: an RGB image (Pillow)."""
+    from PIL import Image
+    from . import render
     names = list(maps)
     if not names:
         return np.full((40, 200, 3), 255, np.uint8)
@@ -1388,15 +1437,22 @@ def map_panel(maps: dict, title: str = "", cell: int = 256) -> np.ndarray:
     rows = math.ceil(len(names) / cols)
     pad, lab = 10, 26
     H, W = rows * (cell + lab + pad) + 30, cols * (cell + pad) + pad
-    fig = _figure(W, H)
-    fig.text(pad / W, 1 - 8 / H, title[:80], va="top", fontsize=9)
+    out = np.full((H, W, 3), 255, np.uint8)
+    labels = []
     for k, n in enumerate(names):
         m = np.asarray(maps[n], dtype=float)
         hi = float(np.nanmax(m))
+        lo = float(np.nanmin(m))
+        span = hi - lo if hi > lo else 1.0
+        u8 = np.clip((np.nan_to_num(m, nan=lo) - lo) / span * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        tile = np.asarray(Image.fromarray(u8, "L").resize((cell, cell), Image.NEAREST))
         r, c = divmod(k, cols)
         y0, x0 = 30 + r * (cell + lab + pad) + lab, pad + c * (cell + pad)
-        ax = fig.add_axes((x0 / W, 1 - (y0 + cell) / H, cell / W, cell / H))
-        ax.imshow(m, cmap="gray", interpolation="nearest", aspect="auto")
-        ax.set_axis_off()
-        fig.text(x0 / W, 1 - (y0 - lab + 4) / H, f"{n} (max {hi:.0f})", va="top", fontsize=9)
-    return _pixels(fig)
+        out[y0:y0 + cell, x0:x0 + cell] = tile[..., None]
+        labels.append((x0, y0 - lab + 6, f"{n} (max {hi:.0f})"))
+    with render.canvas(out) as cv:
+        if title:
+            cv.text(pad, 8, title[:80], (20, 20, 20), 1)
+        for x0, ty, txt in labels:
+            cv.text(x0, ty, txt, (20, 20, 20), 1)
+    return out

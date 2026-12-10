@@ -10,7 +10,6 @@
 - fixed_wd with setup.wd_mm (no focus.wd_mm) asked 'WD None mm': it uses setup.wd_mm, and neither is refused."""
 import threading
 
-import matplotlib.axes
 import numpy as np
 import pytest
 
@@ -69,15 +68,16 @@ def test_peak_labels_sit_above_the_peak_top(monkeypatch):
     sp = {"counts": y, "offset_ev": 0.0, "ev_per_ch": 10.0, "kv": 15.0, "mn_fwhm_ev": 130.0}
     r = {"peaks": [{"energy_ev": 7478.0 + 0.5 * fw, "is": "Ni"}]}
     seen = []
-    orig = matplotlib.axes.Axes.text
+    orig = eds._peak_label_positions
 
-    def spy(self, x, yy, s, *a, **k):
-        seen.append((x, yy, s))
-        return orig(self, x, yy, s, *a, **k)
+    def spy(*a, **k):
+        res = orig(*a, **k)
+        seen.extend(res)
+        return res
 
-    monkeypatch.setattr(matplotlib.axes.Axes, "text", spy)
+    monkeypatch.setattr(eds, "_peak_label_positions", spy)
     eds.plot(sp, r, title="Ni")
-    (x, yy), = [(x, yy) for x, yy, s in seen if s == "Ni"]
+    (x, yy), = [(x, yy) for x, yy, s, _ in seen if s == "Ni"]
     assert yy > y.max()
 
 

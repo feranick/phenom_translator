@@ -15,7 +15,6 @@ license = { text = "MIT" }
 # Libraries in place of phnt's own code for file formats, drawing, image processing, fitting, processes and locks
 # (2026.12.08.8); all have Windows wheels for 3.12, which the installer bundles
 dependencies = ["numpy>=1.22", "scipy>=1.10", "Pillow>=10.1", "tifffile>=2023.7", "scikit-image>=0.21",
-                "matplotlib>=3.7",
                 "lab_translator==2026.12.10.7"]    # labt: the facility layer (also provides psutil, filelock, segno, cryptography)
 
 [project.optional-dependencies]

@@ -19,7 +19,6 @@ from pathlib import Path
 import numpy as np
 import tifffile
 from PIL import Image, ImageDraw, ImageFont
-from skimage.measure import block_reduce
 
 
 def to_u8(a) -> np.ndarray:
@@ -41,7 +40,7 @@ def preview(a, max_px: int = 1024) -> np.ndarray:
     if n <= 1:
         return a
     h, w = (a.shape[0] // n) * n, (a.shape[1] // n) * n
-    b = block_reduce(a[:h, :w].astype(np.float64), (n, n) + (1,) * (a.ndim - 2), np.mean)
+    b = a[:h, :w].astype(np.float64).reshape(h // n, n, w // n, n, *a.shape[2:]).mean(axis=(1, 3))
     return b.astype(a.dtype) if a.dtype.kind in "ui" else b
 
 
@@ -123,21 +122,35 @@ def read_png_size(data: bytes) -> tuple[int, int]:
 
 # ---- drawing: text and lines into RGB arrays (spectra, element maps, legends, scale bars) ---------------------------
 
+def _font_candidates() -> tuple[str, ...]:
+    """System sans-serif fonts with µ, Å, ±, ° glyphs (Windows, macOS, Linux; no matplotlib needed)."""
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    return (
+        os.path.join(windir, "Fonts", "segoeui.ttf"),
+        os.path.join(windir, "Fonts", "arial.ttf"),
+        os.path.join(windir, "Fonts", "calibri.ttf"),
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    )
+
+
 @functools.lru_cache(maxsize=16)
 def font(scale: int = 2) -> ImageFont.FreeTypeFont:
-    """DejaVu Sans as matplotlib ships it (it has µ, Å, ±, °: Pillow's default font draws µ as an empty box, the
+    """A system Unicode sans-serif font (it has µ, Å, ±, °: Pillow's default font draws µ as an empty box, the
     XL's scale bars, 2026-12-09), sized as the old 5 x 7 font was at this scale: a capital about 7 x scale pixels
-    high. Pillow's own font if matplotlib's file is missing."""
+    high. Pillow's own font if none is found."""
     size = max(8, int(round(9.5 * scale)))
-    try:
-        return ImageFont.truetype(_dejavu(), size)
-    except OSError:
-        return ImageFont.load_default(size=size)
-
-
-def _dejavu() -> str:
-    import matplotlib
-    return os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSans.ttf")
+    for path in _font_candidates():
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                continue
+    return ImageFont.load_default(size=size)
 
 
 def text_size(s: str, scale: int = 2) -> tuple[int, int]:

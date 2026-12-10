@@ -16,9 +16,6 @@ import math
 
 import numpy as np
 from scipy import ndimage
-from skimage.filters import threshold_otsu
-from skimage.measure import block_reduce, regionprops_table
-from skimage.registration import phase_cross_correlation
 
 
 def gray(a) -> np.ndarray:
@@ -41,6 +38,7 @@ def phase_corr(a, b) -> dict:
     h, w = a.shape
     win = _window(h, w)
     aw, bw = (a - a.mean()) * win, (b - b.mean()) * win
+    from skimage.registration import phase_cross_correlation
     shift, _, _ = phase_cross_correlation(bw, aw, upsample_factor=20, normalization="phase")
     dy, dx = float(shift[0]), float(shift[1])
     R = np.fft.rfft2(bw) * np.conj(np.fft.rfft2(aw))
@@ -52,7 +50,7 @@ def phase_corr(a, b) -> dict:
 
 def _bin(a, f):
     h, w = a.shape
-    return block_reduce(a[:(h // f) * f, :(w // f) * f], (f, f), np.mean)
+    return a[:(h // f) * f, :(w // f) * f].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
 
 
 def _cross_spectrum(a, b, p):
@@ -465,6 +463,7 @@ def otsu(a) -> float:
     a = gray(a)
     if float(a.max()) == float(a.min()):
         return float(a.flat[0])
+    from skimage.filters import threshold_otsu
     return float(threshold_otsu(a, nbins=256))
 
 
@@ -485,6 +484,7 @@ def regions(lab: np.ndarray, n: int) -> list[dict]:
     (scikit-image's region properties; each pixel counted as a unit square: 1/12 px² added to the variances)."""
     if n == 0 or not np.any(lab):
         return []
+    from skimage.measure import regionprops_table
     t = regionprops_table(lab, properties=("label", "area", "centroid", "moments_central", "bbox"))
     out = []
     for k in range(len(t["label"])):
