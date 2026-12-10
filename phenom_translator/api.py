@@ -13,9 +13,14 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, adapter, config, profile, runner, store
+from . import __version__, adapter, config, profile, store
 from . import facility
 from . import format as fmt
+
+
+def _runner():
+    from . import runner
+    return runner
 
 PHASE = "5"
 PHASE_NOTE = "5: surveys of a holder's stubs"
@@ -156,9 +161,9 @@ def instrument(action: str = "status") -> dict:
     try:
         a = adapter.get()
         if action == "status":
-            skip = adapter.QUIET_WHILE_RUNNING if runner.request_active() else None
+            skip = adapter.QUIET_WHILE_RUNNING if _runner().request_active() else None
             s = a.status(skip)
-            nav = runner.stage_under_navcam(s)
+            nav = _runner().stage_under_navcam(s)
             if nav:
                 s.setdefault("summary", {})["stage_under_navcam"] = {k: v for k, v in nav.items() if k != "warning"}
                 s.setdefault("warnings", []).append(nav["warning"])
@@ -426,7 +431,7 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     if config.mode() == "phenom" and not prof.get("reviewed"):
         return {"ok": False, "error": "the machine profile is not reviewed: a person imports it first "
                                       "(phnt profile import FILE --who NAME)"}
-    holder = runner.lock_holder()
+    holder = _runner().lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}
     sess = _session()
@@ -436,7 +441,7 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
             return {"ok": False, "error": why}
     folder = _new_folder()
     req = {"request": folder.name, "studies": studies, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "mode": config.mode(), "version": __version__, "confirm": runner.confirm_policy(),
+           "mode": config.mode(), "version": __version__, "confirm": _runner().confirm_policy(),
            "estimate_min": round(sum(r["estimate"]["minutes"] for r in v.values()), 2),
            "user": facility.current_user(), "access": facility.access()["mode"]}
     pol = facility.policy_for_request(prof)
@@ -481,7 +486,7 @@ def holder_here(code: str, d_mm: float, name: str = "", who: str = "", htype=Non
     now (read only). Refused under the NavCam (the stage reads a fixed position there)."""
     a = adapter.get()
     om = a.operational_mode()
-    if om not in runner.SEM_MODES:
+    if om not in _runner().SEM_MODES:
         return {"ok": False, "error": f"the sample is not under the SEM ({om}): centre the stub in the SEM first"}
     st = a.stage()
     prof = profile.load()
@@ -549,7 +554,7 @@ def start_survey(sv: dict) -> dict:
                 f"another account's survey is active ({who}): wait for it to end, or ask them or {facility.ASK[4:]}"}
     if config.mode() == "phenom" and not prof.get("reviewed"):
         return {"ok": False, "error": "the machine profile is not reviewed"}
-    holder = runner.lock_holder()
+    holder = _runner().lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}
     sess = _session()
@@ -603,7 +608,7 @@ def end_survey() -> dict:
     who = act.get("user")
     if who and facility.norm(who) != facility.norm(facility.current_user()) and facility.is_user():
         return {"ok": False, "error": f"the active survey is another account's ({who}): {facility.ASK}"}
-    holder = runner.lock_holder()
+    holder = _runner().lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder) + ": wait for it"}
     folder = _new_folder()
@@ -642,20 +647,21 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     f = _folder(request)
     if f is None:
         return {"ok": False, "error": f"no request {request!r}" if request else "no request yet"}
-    runner.interrupted(f)                               # a runner ended without finishing: marked so
+    r_mod = _runner()
+    r_mod.interrupted(f)                               # a runner ended without finishing: marked so
     st = store.read_json(f / "state.json")
     wait_s = max(0.0, min(float(wait_s or 0.0), WAIT_MAX_S))
     if wait_s:
         asked = st.get("question") if st.get("state") == "awaiting_confirmation" else None
         end = time.time() + wait_s
         while time.time() < end:
-            if st.get("state") in runner.FINAL:
+            if st.get("state") in r_mod.FINAL:
                 break
             if st.get("state") == "awaiting_confirmation" and st.get("question") and st.get("question") != asked:
                 break                                  # a new question (PHNT_CONFIRM=study): the person is asked
             # (not when the runner clears the answered question: the wait went on to the end of the run, 2026-12-01)
-            if st.get("pid") and not runner.record_alive(st):
-                runner.interrupted(f)
+            if st.get("pid") and not r_mod.record_alive(st):
+                r_mod.interrupted(f)
                 st = store.read_json(f / "state.json")
                 break
             time.sleep(0.25)
@@ -702,7 +708,7 @@ def cancel(request: str | None = None, by: str = "cancel") -> dict:
     if f is None:
         return {"ok": False, "error": f"no request {request!r}" if request else "no request"}
     st = store.read_json(f / "state.json")
-    if st.get("state") in runner.FINAL:
+    if st.get("state") in _runner().FINAL:
         return {"ok": True, "request": f.name, "state": st.get("state"), "note": "already finished"}
     from lab_translator import requests as R
     R.cancel(f, by)                                     # cancel.json, who and when (labt; phnt 2026.12.10.4)
@@ -715,16 +721,17 @@ def jobs(n: int = 10) -> dict:
     rows = []
     allreq = sorted(list(base.glob("run_*/request.json")) + list(base.glob("survey_*/request.json")),
                     key=_newest_key)
+    r_mod = _runner()
     for f in allreq[-n:][::-1]:
-        runner.interrupted(f.parent)
+        r_mod.interrupted(f.parent)
         st = store.read_json(f.parent / "state.json")
         req = store.read_json(f)
         rows.append({"request": f.parent.name, "state": st.get("state"), "created": req.get("created"),
                      "studies": list((req.get("studies") or {}).keys()), "message": st.get("message")})
-    h = runner.lock_holder()
+    h = r_mod.lock_holder()
     if h and h.get("user") and facility.norm(h["user"]) != facility.norm(facility.current_user()):
         h = {"instrument_busy": f"another account's request ({h['user']})", "since": h.get("since")}
-    return {"ok": True, "holder": h, "panel_running": runner.panel_alive(), "requests": rows}
+    return {"ok": True, "holder": h, "panel_running": r_mod.panel_alive(), "requests": rows}
 
 
 def overlay(target: str, elements=None, colors=None, opacity=None, cells: str = "", relief: str = "") -> dict:

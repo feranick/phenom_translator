@@ -9,8 +9,6 @@ import os
 import time
 from pathlib import Path
 
-import numpy as np
-
 from . import config, store
 
 CONFIRM = ("request", "study", "never")
@@ -292,6 +290,7 @@ def study_order(studies: dict) -> list:
 
 def sharpness(a) -> float:
     """Gradient energy of an image after a 3x3 box smoothing: high when in focus, little moved by pixel noise."""
+    import numpy as np
     a = np.asarray(a, dtype=float)
     k = (a[:-2, :-2] + a[:-2, 1:-1] + a[:-2, 2:] + a[1:-1, :-2] + a[1:-1, 1:-1] + a[1:-1, 2:]
          + a[2:, :-2] + a[2:, 1:-1] + a[2:, 2:]) / 9.0
@@ -306,6 +305,7 @@ def trend_peak(wds, scores, deg: int = 2, smooth: bool = False) -> tuple[int, fl
     toward short WD (5.9 at 1 mm, 0.7-0.8 at 3-5 mm: the BSD collects more there) and the focus, at 6.6 mm (1.24), was
     only a local peak; the raw maximum took the WD search to 2.7 mm. Only the sweep's interior local maxima are
     candidates; none: (the raw maximum, 0)."""
+    import numpy as np
     w = np.asarray(wds, dtype=float)
     y = np.log(np.maximum(np.asarray(scores, dtype=float), 1e-12))
     if len(w) < deg + 4:

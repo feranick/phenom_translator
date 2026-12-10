@@ -169,6 +169,18 @@ def copy_tk(pydir: Path, tag: str, src: str | None) -> bool:
     return True
 
 
+REPO = "https://github.com/feranick/phenom_translator"
+
+
+def doc_links_to_repo(body: str, ver: str | None = None) -> str:
+    """A link to a repository file the installer does not ship (CHANGELOG.md, TESTING.md since 2026.12.10.9) goes to
+    that file at this version's tag on GitHub, not to a file missing from the install (2026.12.10.11)."""
+    ver = ver or version()
+    return re.sub(r'href="([A-Za-z0-9_./-]+\.md)(#[^"]*)?"',
+                  lambda m: m.group(0) if "://" in m.group(1) or m.group(1).startswith("/") else
+                  f'href="{REPO}/blob/{ver}/{m.group(1)}{m.group(2) or ""}"', body)
+
+
 def render_docs(dest: Path):
     """The guides as Markdown and HTML (the HTML opens with a double click on any Windows PC)."""
     tools = BUILD / "tools"
@@ -188,6 +200,7 @@ def render_docs(dest: Path):
         body = markdown.markdown(src.read_text(encoding="utf-8"), extensions=["tables", "fenced_code", "toc"])
         body = re.sub(r'href="(' + "|".join(re.escape(d[:-3]) for d in DOCS) + r')\.md(#[^"]*)?"',
                       lambda m: f'href="{m.group(1)}.html{m.group(2) or ""}"', body)
+        body = doc_links_to_repo(body)
         title = name[:-3]
         (dest / f"{title}.html").write_text(
             f"<!doctype html><html><head><meta charset='utf-8'><title>phnt {title}</title><style>{CSS}</style>"

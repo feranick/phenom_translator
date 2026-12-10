@@ -162,7 +162,6 @@ def find_pyphenom():
     if "module" in _PPI:
         return _PPI["module"], _PPI["info"]
     import importlib
-    import sys
     tried = []
     candidates = ([("PHNT_PYPHENOM", config.pyphenom_dir())] if config.pyphenom_dir() else []) + [("import", None)] \
         + [("folder", p) for p in pyphenom_places()]

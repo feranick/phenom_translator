@@ -17,8 +17,9 @@ facility layer (policy, usage, sessions, the admin page, the network panel, the 
 [labt](https://github.com/feranick/lab_translator), shared with ls6t and dsxt; phnt pins its version.
 
 **Scope.** Imaging (BSD, SED), focus, stage moves, NavCam; montages, series, particles, calibration; EDS spectra at
-spots or on grids with element identification. Out of scope: EDS quantification and EDS maps (Thermo licenses this XL
-does not have), anything that changes the instrument's calibration, alignment, power, users or licenses.
+spots or on grids with element identification and an approximate standardless composition (phnt's own, `eds.py`).
+Out of scope: Thermo's calibrated EDS quantification and its EDS maps (licenses this XL does not have), anything
+that changes the instrument's calibration, alignment, power, users or licenses.
 
 ## Status
 

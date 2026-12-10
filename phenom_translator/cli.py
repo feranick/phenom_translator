@@ -65,7 +65,11 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, api, config
+from . import __version__
+
+
+def _dumps(o) -> str:
+    return json.dumps(o, indent=1, ensure_ascii=False, default=str)
 
 
 def _studies(arg: str):
@@ -159,6 +163,62 @@ def main(argv=None) -> int:
     f.add_argument("pairs", nargs="*")
     a = ap.parse_args(argv)
 
+    if a.cmd == "panel":
+        from . import panel
+        if a.web:
+            from . import webpanel
+            src = panel.Remote(panel.ssh_command(a.ssh, a.python), a.ssh) if a.ssh else panel.Local(a.every)
+            return webpanel.main(src, port=a.port, open_browser=not a.no_browser, close_after_s=a.close_after,
+                                 network=a.network and not a.ssh, network_port=a.network_port)
+        return panel.main(every_s=a.every, close_after_s=a.close_after, ssh=a.ssh, python=a.python)
+    if a.cmd == "panel-feed":
+        from . import panel
+        return panel.feed(every_s=a.every)
+    if a.cmd == "run-request":
+        from . import runner
+        return runner.main(a.folder)
+    if a.cmd == "session":
+        from . import facility_session
+        return facility_session.main(a.port, a.network_host, console=a.no_window)
+    if a.cmd == "admin-feed":
+        from lab_translator import adminpanel
+        from . import facility
+        return adminpanel.feed(adminpanel.Local(facility.FAC))
+    if a.cmd == "admin":
+        from lab_translator import adminpanel
+        from . import facility
+        if a.action == "init":
+            try:
+                out = facility.init()
+            except (PermissionError, RuntimeError) as e:
+                out = {"ok": False, "error": str(e)}
+            print(_dumps(out))
+            return 0 if out.get("ok", True) else 1
+        remote = None
+        if a.ssh:
+            from . import panel
+            remote = panel.remote_cli(a.python, "admin-feed")
+        return adminpanel.main(facility.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
+                               remote=remote)
+    if a.cmd == "connect":
+        from . import connect
+        if a.action == "check":
+            out = connect.check()
+            print(_dumps(out))
+            return 0 if out.get("ok", True) else 1
+        info = connect.instructions(a.user, a.host)
+        print(_dumps(info) if a.json else connect.text(info), flush=True)
+        return 0
+    if a.cmd == "stop":
+        from . import runner
+        h = runner.lock_holder()
+        runner.write_stop(h.get("request", "*") if h else "*", by="phnt stop")
+        out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
+        print(_dumps(out))
+        return 0
+
+    from . import api
+
     if a.cmd == "status":
         out = api.tool_status()
     elif a.cmd == "format":
@@ -214,68 +274,20 @@ def main(argv=None) -> int:
             out = api.element_colors()
     elif a.cmd == "jobs":
         out = api.jobs()
-    elif a.cmd == "stop":
-        from . import runner
-        h = runner.lock_holder()
-        runner.write_stop(h.get("request", "*") if h else "*", by="phnt stop")
-        out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
-    elif a.cmd == "panel":
-        from . import panel
-        if a.web:
-            from . import webpanel
-            src = panel.Remote(panel.ssh_command(a.ssh, a.python), a.ssh) if a.ssh else panel.Local(a.every)
-            return webpanel.main(src, port=a.port, open_browser=not a.no_browser, close_after_s=a.close_after,
-                                 network=a.network and not a.ssh, network_port=a.network_port)
-        return panel.main(every_s=a.every, close_after_s=a.close_after, ssh=a.ssh, python=a.python)
     elif a.cmd == "panel-code":
         out = api.panel_access()
-    elif a.cmd == "panel-feed":
-        from . import panel
-        return panel.feed(every_s=a.every)
-    elif a.cmd == "run-request":
-        from . import runner
-        return runner.main(a.folder)
-    elif a.cmd == "admin":
-        from lab_translator import adminpanel
-        from . import facility
-        if a.action == "init":
-            try:
-                out = facility.init()
-            except (PermissionError, RuntimeError) as e:
-                out = {"ok": False, "error": str(e)}
-        else:
-            remote = None
-            if a.ssh:
-                from . import panel
-                remote = panel.remote_cli(a.python, "admin-feed")
-            return adminpanel.main(facility.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
-                                   remote=remote)
-    elif a.cmd == "session":
-        from . import facility_session
-        return facility_session.main(a.port, a.network_host, console=a.no_window)
-    elif a.cmd == "admin-feed":
-        from lab_translator import adminpanel
-        from . import facility
-        return adminpanel.feed(adminpanel.Local(facility.FAC))
-    elif a.cmd == "connect":
-        from . import connect
-        if a.action == "check":
-            out = connect.check()
-        else:
-            info = connect.instructions(a.user, a.host)
-            print(api.dumps(info) if a.json else connect.text(info), flush=True)
-            return 0
     elif a.cmd == "profile":
         out = _profile(a)
     elif a.cmd == "holder":
         out = _holder(a)
     else:
         out = _fake(a)
-    print(api.dumps(out))
+    print(_dumps(out))
     return 0 if (not isinstance(out, dict) or out.get("ok", True)) else 1
 
 
 def _profile(a) -> dict:
+    from . import api
     if a.action == "show":
         return api.profile_show()
     if a.action == "default":
@@ -292,7 +304,7 @@ def _profile(a) -> dict:
 
 
 def _holder(a) -> dict:
-    from . import profile
+    from . import api, profile
     usage = ("usage: phnt holder show | here CODE [--d MM] | set CODE X_MM Y_MM [--d MM] | grid [--layout xl-36] "
              "[--pitch MM] [--d MM] | exclude CODE CODE | remove CODE  [--type TYPE] [--name NAME] [--who NAME]")
     htype = a.type or str(profile.load()["instrument"].get("holder_type"))
@@ -318,6 +330,7 @@ def _holder(a) -> dict:
 
 
 def _fake(a) -> dict:
+    from . import config
     if config.mode() != "fake":
         return {"ok": False, "error": "the fake XL is used with PHNT_MODE=fake"}
     from . import fake

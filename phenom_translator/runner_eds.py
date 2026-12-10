@@ -314,7 +314,7 @@ class _EdsMixin:
             cal = (store.read(self.LIGHT) or {}).get(f"{kv_sp:.1f}") or {}
             comp["note"] = ("approximate, standardless: normalised over the elements detected (H is not seen); "
                             "absorption in the sample corrected (PDH); a sum peak's expected rate taken off its line; "
-                            + (f"N and O detector efficiency from the light_elements calibration ("
+                            + ("N and O detector efficiency from the light_elements calibration ("
                                + ", ".join(f"{el} {d['factor']:g}, {d.get('reference')} {d.get('when', '')[:10]}"
                                            for el, d in cal.items() if isinstance(d, dict)) + ")"
                                if eff else "detector efficiency from phnt's model (no light_elements calibration at "

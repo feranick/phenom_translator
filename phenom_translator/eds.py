@@ -1,5 +1,6 @@
 """eds.py — phnt's own EDS analysis, on numpy and scipy (case 1 of planning.md: raw spectra work on this XL without the
-Spectroscopy license; Thermo's identify and quantify are refused, so phnt does not quantify).
+Spectroscopy license; Thermo's identify and quantify are refused, so phnt identifies the elements itself and gives an
+approximate standardless composition, approx_composition below: not Thermo's calibrated quantification).
 
   LINES, lines_for(el)     the line table: K, L, M families with their main lines (eV) and relative weights
   fwhm(e, mn)              the detector's resolution at energy e (eV), from the Mn Ka FWHM
@@ -17,7 +18,7 @@ Spectroscopy license; Thermo's identify and quantify are refused, so phnt does n
                            detector efficiency where one is kept; spectrum_composition(...) from a fit, pile-up off
   write_msa / read_msa     EMSA/MAS 1.0 files (what Spectroscopy.WriteMsaFile writes; phnt writes its own so that
                            summed repeats are files too)
-  plot(spec, result)       a picture of the spectrum with its background, fit and labels (matplotlib)
+  plot(spec, result)       a picture of the spectrum with its background, fit and labels (Pillow)
 
 A spectrum is {"counts": array, "offset_ev": float, "ev_per_ch": float, "live_s", "real_s", "kv", "mn_fwhm_ev",
 "meta": {...}}. Energies are in eV throughout.
