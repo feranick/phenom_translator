@@ -1,16 +1,16 @@
 """Phase 2c step 1 (2026.12.03.11): the facility folder, the three modes, the policy, validation with it, refusals in
-its words, each account's own requests, the usage log and the admin page."""
+its words, each account's own requests, the usage log and the admin page. From 2026.12.09.13 (ADOPTING_LABT.md step
+12) only phnt's use of labt: the policy's checks, usage filtering, the admin page's HTTP checks and who counts as an
+administrator are labt's and tested there."""
 import json
 import sys
 import threading
-import urllib.error
-import urllib.request
 
 import pytest
 
 from lab_translator import adminpanel
 
-from phenom_translator import api, config, facility, fake, profile, runner, store
+from phenom_translator import api, config, facility, profile, runner, store
 
 IMG = {"kind": "image", "acquire": {"size_px": [128, 128], "frames": 1}}
 
@@ -52,16 +52,6 @@ def _run(studies):
     return store.read_json(f / "results.json"), f, r
 
 
-def test_not_root_the_folders_owner_is_its_administrator(tmp_path, monkeypatch):
-    # tests and a developer's Mac run as an ordinary account (2026.12.03.11 on the Mac: init refused there)
-    monkeypatch.setenv("PHNT_FACILITY", str(tmp_path / "facility"))
-    monkeypatch.setattr(facility.os, "geteuid", lambda: 4242, raising=False)
-    monkeypatch.setattr(facility.os, "getuid", lambda: tmp_path.stat().st_uid, raising=False)
-    assert facility.is_windows_admin()
-    monkeypatch.setattr(facility.os, "getuid", lambda: tmp_path.stat().st_uid + 1, raising=False)
-    assert not facility.is_windows_admin()
-
-
 def test_without_a_facility_folder_phnt_is_one_persons():
     assert facility.access()["mode"] == "single"
     assert "facility" not in api.study_format()["status"]
@@ -90,17 +80,6 @@ def test_access_user_only_lowers_rights(fac, monkeypatch):
     assert not api.instrument("discover")["ok"]
 
 
-def test_check_policy_finds_every_problem(fac):
-    prof = profile.load()
-    pol = facility.load_policy()[0]
-    pol["limits"]["kv_max"] = 99
-    pol["users"] = {"WIN\\a": {"kinds": ["image", "teleport"], "email": "nope", "colour": "red"}}
-    pol["extra"] = 1
-    errs = " | ".join(facility.check_policy(pol, prof))
-    for want in ("above the instrument's own", "teleport", "email", "colour", "extra"):
-        assert want in errs, want
-
-
 def test_an_account_not_allowed_is_refused_and_told_why(fac, monkeypatch):
     _as_user(monkeypatch)
     v = api.validate({"a": IMG})["a"]
@@ -116,6 +95,7 @@ def test_caps_kinds_and_request_time_in_the_policys_words(fac, monkeypatch):
     v = api.validate({"a": {**IMG, "setup": {"kv": 15}}, "b": {"kind": "montage", "montage": {"tiles": [2, 2]}}})
     a, b = " ".join(v["a"]["errors"]), " ".join(v["b"]["errors"])
     assert "the facility's cap for" in a and "10 kV" in a and "limits." not in a and "maintainer" not in a
+    assert "phnt profile" not in a and a.rstrip().endswith("ask the instrument's admin")
     assert "kind 'montage' is not allowed" in b
     assert "longest request" in a
     st = api.study_format()["status"]["facility"]
@@ -136,6 +116,22 @@ def test_a_users_request_keeps_its_policy_and_is_logged(fac, monkeypatch):
     assert rows[0]["type"] == "request" and rows[0]["request"] == f.name and rows[0]["outcome"] == "done"
     assert rows[0]["kinds"] == ["image"] and rows[0]["access"] == "user"
     assert "request,start,end" in facility.usage_csv(rows).splitlines()[0].replace("user,", "")
+    assert rows[0].get("beam_on_s") is not None                          # phnt's usage column (labt's Instrument)
+    assert "beam_on_s" in facility.usage_csv(rows).splitlines()[0]
+
+
+def test_the_same_request_runs_for_an_admin(fac, monkeypatch):
+    """Step 12.2: what a user's caps refuse, an admin (no PHNT_ACCESS) runs, within the instrument's own limits."""
+    _allow({"allowed": True, "kinds": ["image"], "limits": {"kv_max": 10}})
+    studies = {"a": {**IMG, "setup": {"kv": 15}}, "b": {"kind": "montage", "montage": {"tiles": [2, 2]}}}
+    monkeypatch.setenv("PHNT_ACCESS", "user")
+    v = api.validate(studies)
+    assert not v["a"]["ok"] and not v["b"]["ok"]
+    monkeypatch.delenv("PHNT_ACCESS")
+    v = api.validate(studies)
+    assert v["a"]["ok"] and v["b"]["ok"], v
+    res, f, r = _run({"a": {**IMG, "setup": {"kv": 15}}})
+    assert res["studies"]["a"]["ok"] and store.read_json(f / "request.json")["access"] == "admin"
 
 
 def test_another_accounts_request_is_named_by_its_account(fac, monkeypatch):
@@ -162,15 +158,6 @@ def test_a_survey_belongs_to_its_account(fac, monkeypatch):
     assert not r["ok"] and "survey" in json.dumps(r)
 
 
-def test_usage_filters_and_csv(fac):
-    facility.record_usage({"type": "request", "user": "WIN\\a", "start": "2026-12-01 10:00:00", "kinds": ["image"]})
-    facility.record_usage({"type": "request", "user": "WIN\\b", "start": "2026-12-03 10:00:00", "kinds": []})
-    assert [r["user"] for r in facility.read_usage()] == ["WIN\\b", "WIN\\a"]
-    assert [r["user"] for r in facility.read_usage(since="2026-12-02")] == ["WIN\\b"]
-    assert [r["user"] for r in facility.read_usage(user="win\\A")] == ["WIN\\a"]
-    assert (fac / "usage" / "WIN_a.jsonl").exists()
-
-
 # ---- the admin page: labt's, on phnt's facility (2026.12.09.9; the page itself is tested in labt) -------------------------------------------------------------------------------------------------
 def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
     src = adminpanel.Local(facility.FAC)
@@ -195,40 +182,6 @@ def test_admin_page_changes_the_policy_and_a_user_cannot(fac, monkeypatch):
     assert not src.who()["ok"]
     with pytest.raises(adminpanel.Refused):
         src.act("set_admins", {"admins": []})
-
-
-def test_admin_page_over_http_checks_its_callers(fac):
-    httpd = adminpanel.make_server(adminpanel.Local(facility.FAC), "phnt", facility.INSTRUMENT.title)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    try:
-        page = urllib.request.urlopen(f"{base}/?k={httpd.key}", timeout=5).read().decode()
-        assert "phnt admin" in page
-        st = json.loads(urllib.request.urlopen(f"{base}/state?k={httpd.key}", timeout=5).read())
-        assert st["who"]["write"]
-
-        def post(headers, body=b'{"change":"set_admins","args":{"admins":["WIN\\\\x"]}}', key=httpd.key):
-            req = urllib.request.Request(f"{base}/act?k={key}", data=body, headers=headers, method="POST")
-            try:
-                return urllib.request.urlopen(req, timeout=5).status
-            except urllib.error.HTTPError as e:
-                return e.code
-        assert post({"Content-Type": "application/json"}) == 403                   # no X-Phnt
-        assert post({"X-Phnt": "1"}, key="wrong") == 403
-        assert post({"X-Phnt": "1", "Origin": "http://evil.example"}) == 403
-        assert post({"X-Phnt": "1"}, body=b"[1]") == 400
-        assert post({"X-Phnt": "1"}) == 200
-        assert facility.load_policy()[0]["admins"] == ["WIN\\x"]
-        csv = urllib.request.urlopen(f"{base}/usage.csv?k={httpd.key}&since=2026-01-01", timeout=5)
-        assert 'filename="phnt_usage_2026-01-01.csv"' in csv.headers["Content-Disposition"]
-        try:
-            urllib.request.urlopen(f"{base}/usage.csv?k={httpd.key}&since=2026%0d%0aX", timeout=5)
-            code = 200
-        except urllib.error.HTTPError as e:
-            code = e.code
-        assert code == 400
-    finally:
-        httpd.shutdown()
 
 
 def test_admin_page_fed_over_a_pipe_as_over_ssh(fac, monkeypatch, tmp_path):

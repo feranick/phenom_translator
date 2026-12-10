@@ -806,6 +806,48 @@ spectra rastered, the stage reaching particles outside the frame and coming back
 **V10 After 2026.12.09.6.** V9 (b) again: the baking soda's particles split, spectra rastered, those near the
 frame's edge brought in by the stage, the study ok even if one particle is skipped.
 
+## Onto labt: the facility tests at the XL (ADOPTING_LABT.md step 13; 2026.12.09.13)
+
+phnt's facility layer is labt's from 2026.12.09.9 (sessions, the window, the network panel, the admin page, the
+certificate, labt-client). In this order, with the admin's own account first; a second account only from F5. Press
+only the session window's buttons. Before: write down the fingerprint a session showed before the update (or the one
+`~/.phnt-client/pins.json` or the browser has for the PC), and install phnt 2026.12.09.13 or later.
+
+**F1 `admin init` again** (ADMIN_GUIDE section 1, *After the update*), in a console run as Administrator:
+`phnt admin init`. Pass: `C:\ProgramData\phnt\tls` holds `phnt-cert.pem` / `phnt-key.pem` (no `cert.pem`); the
+learned files and `session.json` are in `live\`; `icacls C:\ProgramData\phnt\live` still `BUILTIN\Users:(OI)(CI)(M)`;
+a second run changes nothing.
+
+**F2 The admin page**: *Start > phnt > phnt admin*. Pass: the limits with their names and units (highest kV, ...),
+the kinds, every admin listed, the usage table with `beam_on_s`; a change to an account's row saved and in the
+changes list.
+
+**F3 A session's window** (the admin's account): *Start > phnt > phnt session*. Pass: labt's window with the
+Phenom's rows (instrument, door, vacuum, beam, stage, EDS), the line and its QR code; **the fingerprint the same as
+before the update**; no other window opens during a request (step 5.7).
+
+**F4 Pairing with labt-client** from the Mac: install labt-client (USER_GUIDE section 1; both entries in turn: the
+one for any instrument, then `labt-client-phnt.mcpb`), pair with the line. Pass: the PC's pins kept from the phnt
+client (no new certificate question); with the entry for any instrument, the answer asks for one restart of Claude
+desktop, after which the Phenom's tools are listed; `study_format`, `instrument` and an image through the session;
+the question in the chat and in the window, answered in the window; `panel_access` gives a link that opens the
+browser panel on the session's port, with the latest picture.
+
+**F5 Refusals** (a second account, allowed `image` only with a lower `kv_max`): a study over `kv_max` and a
+`montage`. Pass: each refused in the policy's words, ending "ask the instrument's admin", with no `limits.` and no
+`phnt profile` in the text.
+
+**F6 The admin's own SSH requests while a user's session runs**: from the Mac's SSH entry (`phnt-mcp`), `instrument`
+status and `jobs` while F5's session is open. Pass: they answer; a request of the admin's while the user's request
+runs is refused naming the account.
+
+**F7 End session during a request**: a `series` of about 1 min, then *End session* in the window. Pass: the chat
+loses access at once; the series finishes and the Phenom is put back (exclusive access freed); the request's results
+say the session ended during it; the window closes.
+
+**F8 The usage page and CSV**: in the admin page, the session's line (minutes, requests, `beam_on_s` summed) and the
+requests' lines; the CSV downloaded with the same columns.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

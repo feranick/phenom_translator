@@ -13,7 +13,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PHNT_HOME", str(tmp_path / "home"))
     for v in ("PHNT_PROFILE", "PHNT_MAX_MINUTES", "PHNT_PYPHENOM", "PHNT_ACCESS"):
         monkeypatch.delenv(v, raising=False)
-    monkeypatch.setenv("PHNT_FACILITY", "")          # no facility folder (Windows' default would be ProgramData)
+    # a facility folder that does not exist (ADOPTING_LABT.md 12.3): a developer's or the CI runner's own
+    # %ProgramData%\phnt (the installed phnt's) never leaks into a test; a test that needs one sets its own
+    monkeypatch.setenv("PHNT_FACILITY", str(tmp_path / "no-facility"))
     adapter._PPI.clear()
     from phenom_translator import runner
     monkeypatch.setattr(runner.Run, "SED_SETTLE_S", 0.01)      # 5 s on the XL

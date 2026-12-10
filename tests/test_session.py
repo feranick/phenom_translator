@@ -192,6 +192,34 @@ def test_the_page_says_which_picture_it_has(sess):
         p.close()
 
 
+def test_the_windows_question_and_its_answer(sess, monkeypatch):
+    """Step 12.2: the panel's view with a request and its question; Yes in the session window runs it."""
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    p = facility_session.Panel(0.2)
+    try:
+        r = api.run_studies({"a": IMG})
+        assert r["ok"], r
+        rv = {}
+        for _ in range(200):
+            rv = p.view()["request"]
+            if rv.get("can_answer"):
+                break
+            time.sleep(0.05)
+        assert rv["request"] == r["request"] and rv["can_answer"] and "phnt request" in rv["question"], rv
+        p.answer(r["request"], True)
+        st = {}
+        for _ in range(300):
+            st = api.study_status(r["request"])
+            if st["state"] in ("done", "failed", "stopped", "not_confirmed"):
+                break
+            time.sleep(0.1)
+        assert st["state"] == "done", st
+        res = store.read_json(config.out_dir() / r["request"] / "results.json")
+        assert res["confirmations"][-1]["by"] == facility_session.WHERE           # who said Yes, recorded
+    finally:
+        p.close()
+
+
 def test_the_session_windows_phnt_part(sess):
     p = facility_session.Panel(0.2)
     try:

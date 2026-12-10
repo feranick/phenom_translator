@@ -1,12 +1,11 @@
-"""Phase 1 audit tests: stat-keyed JSON/profile/policy caching, bounded JSONL tailing, and panel/admin deduplication."""
+"""Phase 1 audit tests: stat-keyed JSON/profile caching, bounded JSONL tailing, panel deduplication (the policy's
+cache and the admin page's reads are labt's from 2026.12.09.13: tested in labt)."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from lab_translator import adminpanel
-
-from phenom_translator import config, facility, panel, profile, store
+from phenom_translator import config, panel, profile, store
 
 
 def test_store_stat_cache_hits_and_isolates_mutations(tmp_path, monkeypatch):
@@ -120,53 +119,6 @@ def test_tail_lines_and_tail_jsonl_boundaries(tmp_path):
     assert [g["i"] for g in all_objs] == list(range(25))
 
 
-def test_facility_policy_cache_and_usage_streaming(tmp_path, monkeypatch):
-    store.clear_cache()
-    profile.clear_cache()
-    facility.clear_policy_cache()
-
-    monkeypatch.setenv("PHNT_FACILITY", str(tmp_path / "facility"))
-    out = facility.init()
-    assert out["ok"]
-
-    reads = 0
-    orig_read_text = Path.read_text
-    pol_p = facility.policy_path()
-
-    def spy_read_text(self, *args, **kwargs):
-        nonlocal reads
-        if self == pol_p:
-            reads += 1
-        return orig_read_text(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", spy_read_text)
-
-    pol1, errs1 = facility.load_policy()
-    assert not errs1 and pol1 is not None
-    assert reads == 1
-
-    # Repeated load_policy() and access() calls hit cache without re-reading disk
-    pol1["admins"].append("MUTATED")
-    pol2, errs2 = facility.load_policy()
-    assert not errs2 and "MUTATED" not in pol2["admins"]
-    assert facility.access()["mode"] == "admin"
-    assert reads == 1
-
-    # save_policy invalidates cache
-    pol2["users"]["WIN\\alice"] = {"allowed": True, "kinds": ["image"]}
-    facility.save_policy(pol2, "allow alice")
-    pol3, errs3 = facility.load_policy()
-    assert not errs3 and "WIN\\alice" in pol3["users"]
-    assert reads == 2
-
-    # Usage streaming and case-insensitive user filtering
-    facility.record_usage({"type": "request", "user": "WIN\\Alice", "start": "2026-12-01 10:00:00", "kinds": ["image"]})
-    facility.record_usage({"type": "request", "user": "WIN\\Bob", "start": "2026-12-02 10:00:00", "kinds": ["navcam"]})
-    assert [r["user"] for r in facility.read_usage()] == ["WIN\\Bob", "WIN\\Alice"]
-    assert [r["user"] for r in facility.read_usage(user="win\\alice")] == ["WIN\\Alice"]
-    assert [r["user"] for r in facility.read_usage(since="2026-12-02")] == ["WIN\\Bob"]
-
-
 def test_panel_view_deduplicates_rows_and_request_json(tmp_path, monkeypatch):
     store.clear_cache()
     profile.clear_cache()
@@ -200,41 +152,6 @@ def test_panel_view_deduplicates_rows_and_request_json(tmp_path, monkeypatch):
     assert row_calls == 1
     held = next(g for g in v["groups"] if g["title"] == "Instrument held by")
     assert ("Survey", "sv_1", panel.NONE) in held["rows"]
-
-
-def test_adminpanel_state_reads_usage_once_and_tails_policy_log(tmp_path, monkeypatch):
-    store.clear_cache()
-    profile.clear_cache()
-    facility.clear_policy_cache()
-
-    monkeypatch.setenv("PHNT_FACILITY", str(tmp_path / "facility"))
-    assert facility.init()["ok"]
-
-    # Append 120 policy log entries; admin state should return newest 100, newest-first
-    with open(facility.policy_log_path(), "a", encoding="utf-8") as fh:
-        for k in range(120):
-            fh.write(json.dumps({"time": f"2026-12-05T12:{k // 60:02d}:{k % 60:02d}", "by": "admin",
-                                 "change": f"change {k}"}) + "\n")
-
-    facility.record_usage({"type": "request", "user": "WIN\\u1", "start": "2026-12-01 09:00:00", "kinds": ["image"]})
-    facility.record_usage({"type": "request", "user": "WIN\\u2", "start": "2026-12-05 09:00:00", "kinds": ["navcam"]})
-
-    usage_calls = 0
-    orig_read_usage = facility.FAC.read_usage                 # labt's admin page reads through the Facility
-
-    def spy_read_usage(*args, **kwargs):
-        nonlocal usage_calls
-        usage_calls += 1
-        return orig_read_usage(*args, **kwargs)
-
-    monkeypatch.setattr(facility.FAC, "read_usage", spy_read_usage)
-
-    st = adminpanel.Local(facility.FAC).state(since="2026-12-03")
-    assert usage_calls == 1
-    assert len(st["usage"]) == 1 and st["usage"][0]["user"] == "WIN\\u2"
-    assert len(st["changes"]) == 100
-    assert st["changes"][0]["change"] == "change 119"
-    assert st["changes"][-1]["change"] == "change 20"
 
 
 def _fail_once(monkeypatch, target):
@@ -284,18 +201,3 @@ def test_one_failed_read_does_not_put_the_default_profile_in_use(monkeypatch):
     _fail_once(monkeypatch, config.profile_path())
     assert profile.load()["limits"]["kv_max"] == profile.DEFAULT["limits"]["kv_max"]
     assert profile.load()["limits"]["kv_max"] == 12.5
-
-
-def test_one_failed_read_does_not_refuse_every_facility_user(tmp_path, monkeypatch):
-    monkeypatch.setenv("PHNT_FACILITY", str(tmp_path / "fac"))
-    (tmp_path / "fac").mkdir()
-    facility.clear_policy_cache()
-    pol = {"version": 1, "users": {}, "default": {"allowed": False}}
-    pp = facility.policy_path()
-    store.write_json(pp, pol)
-    facility.clear_policy_cache()
-    _fail_once(monkeypatch, pp)
-    got, err = facility.load_policy()
-    assert got is None and "cannot be read" in err[0]
-    got2, err2 = facility.load_policy()
-    assert "cannot be read" not in " ".join(err2)              # read again, not the cached failure

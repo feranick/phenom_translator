@@ -69,6 +69,9 @@ run.
 
 ## 2. The admin page
 
+The page is labt's (from 2026.12.09.9), the same for ls6t, phnt and dsxt, with phnt's limits, kinds and usage
+columns.
+
 - **On the PC:** *Start > phnt > phnt admin* (administrators only; it asks Windows for administrator rights), or
   `phnt admin` in a console run as Administrator. It opens a page on 127.0.0.1 with a random key in its address. An
   admin account that is not elevated sees it read-only.
@@ -84,7 +87,8 @@ run.
 | Users | every account the policy lists or that ran a request; "(defaults)" when it has no row; admins marked, with their own row if they have one (it applies to an admin only with `--access user`, or once it is no longer an admin); in Edit, *allowed* starts ticked for a row that never set it, and an unticked one is said beside it | add an account (`DOMAIN\user`), edit (allowed, kinds, unsupervised, hours, own caps, name, email, note), remove its own settings |
 | Admins | one account per line | the list |
 | Session | the session now (from step 2) | End this session, optionally stopping its request |
-| Usage | a line per request: who, when, minutes, acquisition seconds, kinds, outcome | filter by dates and account; Download CSV |
+| Usage | a line per request and per session: who, when, minutes, acquisition seconds, beam-on seconds (`beam_on_s`), kinds, outcome | filter by dates and account; Download CSV |
+| For users | this PC's session address and certificate fingerprint (the line's third part) to give users, and whether a firewall rule allows the port (else the command that adds it) | — |
 | Changes | the policy log: who changed what, when | — |
 
 Every change is validated (no cap above the instrument's own, known kinds, valid emails), written atomically,
@@ -167,7 +171,10 @@ sem-pc.example.edu:8773 K7QM-3XRA 9591-194B-40A5-66F9
 the PC's address, a one-time code (5 minutes, 5 tries; New code for another chat) and the first 16 hex digits of the
 certificate's SHA-256, which the client checks before it sends anything. The session serves MCP at
 `https://<pc>:8773/mcp` on the network panel's port and certificate: close the network panel before starting a
-session (they share the port), and allow 8773 in the firewall once.
+session (they share the port). The installer allows 8773 in the firewall (rule *phnt session*, domain and private
+networks; check with `netsh advfirewall firewall show rule name="phnt session"`); by hand, as an administrator:
+`netsh advfirewall firewall add rule name="phnt session" dir=in action=allow protocol=TCP localport=8773
+profile=domain,private`.
 
 - **One at a time.** A second session is refused naming who has the Phenom until when (and their contact, from the
   policy). A session cannot start while another account's request runs.

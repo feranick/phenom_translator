@@ -1029,5 +1029,15 @@ phnt's client, its extension, its installers, their tests and CI jobs removed; l
 in labt as phnt's server makes it; descriptions cleaned by labt). The admin's own SSH entry (`connect.py`,
 `connect.txt`) stays, as step 10.4 says.
 
-Next: 11 (documents: USER_GUIDE done in .11-.12; ADMIN_GUIDE, INSTALL, README, TESTING's facility tests), 12 (tests:
-what is left of labt's machinery in phnt's tests), 13 (at the instrument).
+### Steps 11 and 12 (2026.12.09.13)
+
+12: labt's machinery left phnt's tests (test_facility: 4, test_phase1_cache_and_tail: 3); the translator's-use list of
+12.2 is covered (test_facility, test_session, test_20261209_8's per-limit tests for 12.5); conftest's facility folder
+a non-existent temporary one (12.3); the window driven whole under Xvfb (12.4, tests/test_session_window.py; CI's
+Linux job). 11: TESTING F1-F8 (step 13's list), README's status row, ADMIN_GUIDE's admin page and firewall.
+
+**Done when** (white paper section 9): facility.py is the Instrument and FAC (.8); sessions, sessionui, netpanel,
+adminpanel, http_util, the client gone, lifecycle a facade (.9-.12); labt pinned and built from its tag (.7, now .22);
+the suite passes with the facility tests and a session over HTTPS (.13); labt's client_tools/phnt.json is phnt's
+(labt .22); the CHANGELOG names labt and what moved; the guides point at labt-client (.11). **Left: step 13 at the
+XL** (TESTING F1-F8: `admin init` again, the fingerprint unchanged).

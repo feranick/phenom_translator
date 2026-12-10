@@ -273,3 +273,9 @@ jobs:
           python installer/labt.py install                # labt, the pinned version, from its tag (not on PyPI)
           python -m pip install ".[mcp]" cryptography pytest   # phnt with its dependencies; mcp: a session serves its tools
           python -m pytest -q -p no:cacheprovider tests/test_session.py tests/test_20261209_11.py tests/test_20261209_12.py
+
+      - name: The session window, driven whole on a virtual display (labt's window with phnt's part)
+        run: |
+          sudo apt-get install -y -q xvfb >/dev/null
+          python -c "import tkinter"                      # setup-python's Pythons bring Tk
+          xvfb-run -a python -m pytest -q -p no:cacheprovider tests/test_session_window.py tests/test_panel_window.py
