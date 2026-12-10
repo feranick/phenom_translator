@@ -158,6 +158,40 @@ def test_panel_access_in_a_session_opens_the_panel_on_its_port(sess):
     c.close()
 
 
+def test_panel_access_over_ssh_reaches_the_sessions_panel(sess, monkeypatch):
+    """The MCP server over SSH is another process than the session's: labt .19 keeps the session's panel codes in
+    live\\panel_codes.json, so its link opens the session's panel (phnt made them in the session's process before)."""
+    monkeypatch.setattr(sessions, "active", lambda: None)          # as in another process
+    out = api.panel_access()
+    assert out["ok"] and f":{sess.port}/?code=" in out["link"] and out["fingerprint"] == sess.fingerprint
+    c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=CTX, timeout=10)
+    c.request("GET", "/?code=" + out["link"].split("code=")[1], headers={"Host": f"127.0.0.1:{sess.port}"})
+    r = c.getresponse()
+    r.read()
+    assert r.status == 303
+    cookie = r.getheader("Set-Cookie").split(";")[0]
+    v = {}
+    for _ in range(100):                                           # the reader reads every 0.2 s
+        c.request("GET", "/view", headers={"Host": f"127.0.0.1:{sess.port}", "Cookie": cookie})
+        v = json.loads(c.getresponse().read())
+        if v.get("rows"):
+            break
+        time.sleep(0.05)
+    assert v["rows"]
+    c.close()
+
+
+def test_the_page_says_which_picture_it_has(sess):
+    """labt .20 passes GET /view's query to the panel: ?have=<key> leaves the latest picture's pixels out."""
+    p = facility_session.Panel(0.2)
+    try:
+        p.src.view = lambda: {"rows": [], "latest": {"key": "k1", "label": "a", "png": "AAAA"}}
+        assert p.view()["latest"]["png"] == "AAAA" and p.view({"have": "k0"})["latest"]["png"] == "AAAA"
+        assert "png" not in p.view({"have": "k1"})["latest"]
+    finally:
+        p.close()
+
+
 def test_the_session_windows_phnt_part(sess):
     p = facility_session.Panel(0.2)
     try:

@@ -39,6 +39,19 @@ It also moves what changes while the Phenom runs into `live\` and the network pa
 (making one if there is none), and sets the permissions (on Windows; the installer runs it too). Run it again after
 an update: nothing is overwritten.
 
+**After the update to 2026.12.09.9 or later** (phnt on labt, the shared facility layer of ls6t, phnt and dsxt), once
+on the PC, in a console run as Administrator:
+
+1. `phnt admin init` again. It renames phnt's own certificate (`cert.pem` / `key.pem`, which labt would read as one
+   you supplied and never renew) to `phnt-cert.pem` / `phnt-key.pem`, so labt keeps it up to date and **its
+   fingerprint stays**: the clients that paired keep working. It also moves `session.json` and the learned files into
+   `live\` and sets the permissions again. A session started before you run it does the renaming too.
+2. Start a session and check that the fingerprint in its line is the one it showed before the update.
+
+From then on labt makes the certificate again when it is near its end or when the PC's names or addresses are no
+longer in it (a new address from DHCP, a new name): its fingerprint then changes, and every user pairs again with
+the new line. A certificate of your own (`cert.pem` and `key.pem` in `tls\`) is used as it is and never remade.
+
 | Where | Users | Why |
 |---|---|---|
 | `live\` | **change** | the session (`session.json`), the instrument lock, the panel's files (status, STOP, the panel's pairing), the active survey, the learned focus and the EDS calibration: a user's own runner writes them |
@@ -173,7 +186,8 @@ session (they share the port), and allow 8773 in the firewall once.
   which install the client (one program, no Node.js or Python needed) and add it to the apps they find. Every
   release has them under `https://github.com/feranick/phenom_translator/releases/latest/download/`. The
   client checks the PC's certificate against the line's 16 digits before it sends the code, and remembers it
-  (`~/.phnt-client`): a certificate made again (`phnt admin init` on a new folder) makes every client refuse the PC
+  (`~/.phnt-client`): a certificate made again (`phnt admin init` on a new folder, or the PC's names or addresses
+  changed) makes every client refuse the PC
   until its user pairs again with the new line.
 - **Files.** `live\session.json`, the only file a session writes: the session now, or how the last one ended (never
   deleted; the next session keeps the last one's end under `previous`, for a request that outlived it).

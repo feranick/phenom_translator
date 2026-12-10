@@ -998,8 +998,19 @@ phnt's own cert.pem/key.pem (labt's `tls.adopt_self_made`) at `admin init` and a
    `?have=<key>` to skip resending the latest picture (a PNG, tens of kB, every second). `view(query)` or a
    `view(have=...)` would keep that.
 3. From .8 (section 6.1): `spot_max` lowers `spot_max_sensitive` as `kv_max` lowers `kv_max_sensitive`; phnt's title is
-   'the Phenom'; its live names include `point_times.json`.
+   'the Phenom'; its live names include `point_times.json`. **Done in labt .18** (white paper version 4).
 
-Next: 6.2 (webpanel's local server on `labt.web`, http_util removed), 8 (lifecycle on labt's `Lifecycle("phnt")`),
-9 (docs; `admin init` again on the PC), 10 (phnt's client, .mcpb and client installers removed for labt's client;
+labt's chat (2026-12-09): 1 and 2 were real gaps; fixed in labt .19 (`live\\panel_codes.json`, `sessions.panel_link`)
+and .20 (`view(query)`). phnt pins .20 from 2026.12.09.10 and uses both (its stopgaps dropped). Small, for labt's chat
+when next writing: `sessions.panel_link(fac)` raises (TypeError in `live_dir`) on a PC with no facility folder instead
+of answering ok False; phnt asks only when the facility folder is set.
+
+### Steps 6.2, 8 and 9 (2026.12.09.10)
+
+6.2: the local panel's server is `lab_translator.web` (`web.Handler`, `web.LocalServer`); http_util removed. 8:
+`lifecycle.py` is dsxt's facade on `Lifecycle("phnt")` (Appendix A.3), with `watch_parents()` in the MCP server's
+stdio mode. 9: `admin init` and a session's start adopt the old certificate (tested on a facility folder);
+ADMIN_GUIDE says to run `admin init` again after the update and to check the fingerprint. At the PC: still to do.
+
+Next: 10 (phnt's client, .mcpb and client installers removed for labt's client;
 `client_tools/phnt.json` for labt), 11-13.

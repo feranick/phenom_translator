@@ -9,17 +9,18 @@ The same panel as the tkinter window (panel.py: what it shows, from where), draw
 A small web server inside phnt, on 127.0.0.1 only, serves the page, the panel's contents as JSON once a second, and
 STOP and Yes/No. Because the page can answer a request's question and stop it, every call must carry the random key
 in the address phnt opens (a web page from elsewhere in the same browser cannot guess it), and must name this
-computer as localhost or 127.0.0.1 (no DNS rebinding). Needs nothing but the standard library: no tkinter.
+computer as localhost or 127.0.0.1 (no DNS rebinding). These checks, the headers and the bounded body are labt's
+(lab_translator.web, from 2026.12.09.9); `--network` is labt's netpanel with this page (NetPanel). No tkinter.
 """
 from __future__ import annotations
 
-import json
 import secrets
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+from lab_translator import web
 
 from . import __version__
 
@@ -134,67 +135,57 @@ refresh(); setInterval(refresh, 1000);
 """
 
 
-def without_known_picture(v: dict, path: str) -> dict:
-    """The view without the latest image's pixels when the page says it has that image already (?have=<key>)."""
-    have = (parse_qs(urlparse(path).query).get("have") or [""])[0]
+def known_picture_left_out(v: dict, have: str | None) -> dict:
+    """The view without the latest image's pixels when the page says it has that image already (have=<key>)."""
     lt = v.get("latest")
     if lt and have and lt.get("key") == have:
         v["latest"] = {k: x for k, x in lt.items() if k != "png"}
     return v
 
 
-class _Handler(BaseHTTPRequestHandler):
+def without_known_picture(v: dict, path: str) -> dict:
+    """The same from GET /view's path (?have=<key>)."""
+    return known_picture_left_out(v, (parse_qs(urlparse(path).query).get("have") or [""])[0])
+
+
+class _Handler(web.Handler):
+    """The local panel on labt's web base (2026.12.09.9, step 6.2): a loopback Host and the key, a POST only from the
+    page itself (X-Phnt and its own Origin), the bounded JSON body, the security headers."""
+    tool = "Phnt"
     server_version = f"phnt-panel/{__version__}"
 
-    def log_message(self, *a):            # quiet: the console shows the address only
-        pass
-
-    def _allowed(self) -> bool:
-        from . import http_util
-        return http_util.local_ok(self, self.server.key)
-
-    def _send(self, code: int, body: bytes, ctype: str):
-        from . import http_util
-        http_util.send(self, code, body, ctype)
-
-    def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj, default=str).encode("utf-8"), "application/json")
-
     def do_GET(self):
-        if not self._allowed():
-            return self._send(403, b"forbidden", "text/plain")
+        if not self.local_ok(self.server.key):
+            return
         path = urlparse(self.path).path
         if path == "/":
-            return self._send(200, PAGE.replace("__KEY__", self.server.key).encode("utf-8"), "text/html; charset=utf-8")
+            return self.send_body(200, PAGE.replace("__KEY__", self.server.key).encode("utf-8"),
+                                  "text/html; charset=utf-8")
         if path == "/view":
             v = dict(self.server.src.view())
             v["where"] = f"via {self.server.src.where}" if self.server.src.where != "this PC" else "this PC"
-            return self._json(200, without_known_picture(v, self.path))
-        self._send(404, b"not found", "text/plain")
+            return self.send_json(200, without_known_picture(v, self.path))
+        self.send_body(404, b"not found", "text/plain")
 
     def do_POST(self):
-        from . import http_util
-        if not self._allowed():
-            return self._send(403, b"forbidden", "text/plain")
-        body, err = http_util.read_json(self, 10000)
-        if err:
-            return self._json(err[0], {"ok": False, "error": err[1]})
-        if not http_util.post_ok(self):
-            return self._json(403, {"ok": False, "error": "missing X-Phnt, or another site's Origin"})
+        if not self.local_ok(self.server.key):
+            return
+        body = self.read_json(10000)
+        if body is None or not self.post_ok():
+            return
         path = urlparse(self.path).path
         if path == "/stop":
             self.server.src.stop(body.get("request"))
-            return self._json(200, {"ok": True})
+            return self.send_json(200, {"ok": True})
         if path == "/answer" and body.get("request"):
             self.server.src.answer(body["request"], bool(body.get("yes")))
-            return self._json(200, {"ok": True})
-        self._json(400, {"ok": False, "error": "POST /stop {request} or /answer {request, yes}"})
+            return self.send_json(200, {"ok": True})
+        self.send_json(400, {"ok": False, "error": "POST /stop {request} or /answer {request, yes}"})
 
 
-def make_server(src, port: int = 0) -> ThreadingHTTPServer:
+def make_server(src, port: int = 0) -> web.LocalServer:
     """The server on 127.0.0.1 (port 0: any free one), with a fresh random key; .url is the address to open."""
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    httpd.daemon_threads = True
+    httpd = web.LocalServer(("127.0.0.1", port), _Handler)
     httpd.src = src
     httpd.key = secrets.token_urlsafe(18)
     httpd.url = f"http://127.0.0.1:{httpd.server_address[1]}/?k={httpd.key}"
@@ -211,10 +202,11 @@ class NetPanel:
     def page(self) -> str:
         return PAGE.replace("__KEY__", "")
 
-    def view(self) -> dict:
+    def view(self, query: dict | None = None) -> dict:
+        """labt passes GET /view's query (labt .20): ?have=<key> keeps the latest picture from being sent again."""
         v = dict(self.src.view())
         v["where"] = self.where
-        return v
+        return known_picture_left_out(v, (query or {}).get("have"))
 
     def stop(self, request):
         self.src.stop(request)

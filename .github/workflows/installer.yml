@@ -307,7 +307,7 @@ jobs:
       - name: Test the client against a session
         run: |
           python installer/labt.py install                # labt, the pinned version, from its tag (not on PyPI)
-          python -m pip install . cryptography pytest     # phnt with its dependencies (scipy, Pillow, filelock...)
+          python -m pip install ".[mcp]" cryptography pytest   # phnt with its dependencies; mcp: a session serves its tools
           python -m pytest -q -p no:cacheprovider tests/test_mcpb.py tests/test_session.py
 
       - name: Build (the extension, the script, the Linux executable)

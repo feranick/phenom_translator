@@ -291,6 +291,7 @@ def main() -> None:
     from . import lifecycle
     lifecycle.watch_exit()                      # the setup's request to end (it may not see this process)
     if a.http is None:
+        lifecycle.watch_parents()               # stdio (over SSH too): end with the connection that started it
         server.run()
     elif _V2:
         server.run(transport="streamable-http", host=a.host, port=a.http)

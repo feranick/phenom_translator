@@ -25,8 +25,8 @@ class Panel(webpanel.NetPanel):
     def __init__(self, every_s: float = 1.0):
         super().__init__(panel.Local(every_s), where="this PC")
 
-    def view(self) -> dict:
-        v = super().view()
+    def view(self, query: dict | None = None) -> dict:
+        v = super().view(query)
         v["rows"] = [[r[0], r[1]] for r in v.get("rows") or [] if len(r) >= 2]
         return v
 

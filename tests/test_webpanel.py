@@ -140,7 +140,7 @@ def test_the_yes_button_waits_and_takes_only_a_click():
 
 
 def test_a_post_without_the_page_header_or_from_another_site_is_refused(web):
-    # 2026.12.03.11: the shared base (http_util), as ls6t's audit found its panels needed
+    # 2026.12.03.11: the shared base (labt's lab_translator.web from 2026.12.09.10), as ls6t's audit found its panels needed
     httpd = web
     if True:
         base = httpd.url.split("/?")[0]

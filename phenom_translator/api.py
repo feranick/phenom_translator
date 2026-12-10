@@ -77,16 +77,14 @@ PANEL_HINT = ("start it there with phnt panel --web --network (or Start > phnt >
 
 def panel_access() -> dict:
     """The operator panel in the person's own browser: a one-time link (5 minutes, one use) and the certificate's
-    fingerprint. In a facility session, its own port serves the panel (`phnt session`); otherwise the network panel
-    (`phnt panel --web --network`), through labt's netpanel."""
-    from lab_translator import codes, netpanel
-    s = _session()
-    if s is not None and getattr(s, "server", None) is not None and getattr(s.server, "panel", None) is not None:
-        code = s.server.codes.new()            # the session's server keeps its codes in its process
-        return {"ok": True, "link": f"{s.server.url}?code={code}", "url": s.server.url,
-                "link_valid_s": codes.TTL_S, "fingerprint": s.fingerprint,
-                "note": "open the link once (one browser, within 5 minutes); the first time, the browser warns about "
-                        "a certificate it does not know: accept it only if its SHA-256 fingerprint is this one"}
+    fingerprint. A facility session running on this PC serves the panel on its own port (`phnt session`): its link,
+    from any process (this MCP server inside the session, or over SSH: labt's `live\\panel_codes.json`, labt .19);
+    otherwise the network panel (`phnt panel --web --network`), through labt's netpanel."""
+    from lab_translator import netpanel, sessions
+    if facility.FAC.folder() is not None:                 # sessions run on a facility PC only (labt raises elsewhere)
+        out = sessions.panel_link(facility.FAC)
+        if out.get("ok"):
+            return out
     out = netpanel.access(facility.panel_dir(), facility.panel_code_file())
     if not out.get("ok"):
         out["error"] = f"{out.get('error')}: {PANEL_HINT}"

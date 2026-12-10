@@ -43,4 +43,4 @@ def test_the_installer_builds_labts_wheel_and_checks_its_modules():
     for mod in ("lab_translator", "cryptography", "segno"):
         assert f'"{mod}"' in w
     ci = (ROOT / ".github" / "workflows" / "installer.yml").read_text()
-    assert ci.index("installer/labt.py install") < ci.index("pip install . cryptography pytest")
+    assert ci.index("installer/labt.py install") < ci.index('pip install ".[mcp]" cryptography pytest')
