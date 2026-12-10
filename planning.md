@@ -1003,7 +1003,8 @@ phnt's own cert.pem/key.pem (labt's `tls.adopt_self_made`) at `admin init` and a
 labt's chat (2026-12-09): 1 and 2 were real gaps; fixed in labt .19 (`live\\panel_codes.json`, `sessions.panel_link`)
 and .20 (`view(query)`). phnt pins .20 from 2026.12.09.10 and uses both (its stopgaps dropped). Small, for labt's chat
 when next writing: `sessions.panel_link(fac)` raises (TypeError in `live_dir`) on a PC with no facility folder instead
-of answering ok False; phnt asks only when the facility folder is set.
+of answering ok False; phnt asks only when the facility folder is set. Fixed in labt .21 (not urgent: phnt stays
+on .20 until it next has a reason to move; its check can then go).
 
 ### Steps 6.2, 8 and 9 (2026.12.09.10)
 
@@ -1012,5 +1013,15 @@ of answering ok False; phnt asks only when the facility folder is set.
 stdio mode. 9: `admin init` and a session's start adopt the old certificate (tested on a facility folder);
 ADMIN_GUIDE says to run `admin init` again after the update and to check the fingerprint. At the PC: still to do.
 
-Next: 10 (phnt's client, .mcpb and client installers removed for labt's client;
+### Step 10, first half (2026.12.09.11)
+
+10.2: phnt's Node and Python clients pair with labt's session and call its tools (tests/test_mcpb.py, both forms,
+against `sessions.Session(FAC)`), so they ship for one more release with the guides pointing at labt-client.
+For labt's chat: labt's `client_tools/phnt.json` (labt .20) is the list from phnt's old session wrappers (their
+shorter descriptions and schemas); the list from phnt's MCP server (white paper step 4.5's one-liner;
+tests/test_20261209_11.py `labt_client_tools()`) replaces it. Its descriptions are cleaned (inspect.cleandoc):
+Python 3.13 strips a docstring's indentation and 3.12 does not, so labt's `MCPTools.list()` gives different lists on
+the two (worth doing in labt for every translator).
+
+Next: 10.3 (phnt's client, .mcpb and client installers removed for labt's client;
 `client_tools/phnt.json` for labt), 11-13.

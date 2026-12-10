@@ -11,8 +11,8 @@ From 2026.12.03.11 (phase 2c, step 1). phnt has three modes:
 The limits are guardrails on what an LLM does through phnt. They are not a security boundary: anyone with a Windows
 login at the PC can use the Phenom UI. Every refusal ends with "ask the instrument's admin".
 
-Users reach phnt from their own computers through a session they start at the PC (section 6) and the phnt client
-in their chat app (USER_GUIDE.md). An admin can see exactly what a user sees with a second chat entry that starts
+Users reach phnt from their own computers through a session they start at the PC (section 6) and labt-client in
+their chat app (USER_GUIDE.md). An admin can see exactly what a user sees with a second chat entry that starts
 `phnt-mcp --access user`.
 
 ## 1. Setting up the facility folder (once)
@@ -180,15 +180,13 @@ session (they share the port), and allow 8773 in the firewall once.
   "Also stop the request that is running" stops it too.
 - **Leaving the PC.** Lock the screen (Windows + L). Logging off or switching user ends the session's process; the
   next session or the admin page clears it, with "ended without closing" in usage.
-- **The client.** Users connect with the phnt client (USER_GUIDE.md): `phnt-client.mcpb` for the Claude desktop
-  app; for the other chat apps, `phnt-client-setup.exe` on Windows or one line in Terminal on a Mac or Linux
-  (`curl -fsSL https://github.com/feranick/phenom_translator/releases/latest/download/install-phnt-client.sh | sh`),
-  which install the client (one program, no Node.js or Python needed) and add it to the apps they find. Every
-  release has them under `https://github.com/feranick/phenom_translator/releases/latest/download/`. The
-  client checks the PC's certificate against the line's 16 digits before it sends the code, and remembers it
-  (`~/.phnt-client`): a certificate made again (`phnt admin init` on a new folder, or the PC's names or addresses
-  changed) makes every client refuse the PC
-  until its user pairs again with the new line.
+- **The client.** Users connect with labt-client, the client of every instrument on labt (USER_GUIDE.md; installing
+  it: [labt-client: the user's guide](https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md)). It checks the PC's certificate against the line's 16 digits before it
+  sends the code, and remembers it (`~/.labt-client`; it took over what the phnt client had in `~/.phnt-client`): a
+  certificate made again (`phnt admin init` on a new folder, or the PC's names or addresses changed) makes every
+  client refuse the PC until its user pairs again with the new line. The phnt client (`phnt-client.mcpb`,
+  `phnt-client-setup.exe`, the one-line installer) still pairs with this version's sessions and ships with it for
+  this one release; it is removed in the next.
 - **Files.** `live\session.json`, the only file a session writes: the session now, or how the last one ended (never
   deleted; the next session keeps the last one's end under `previous`, for a request that outlived it).
   `session_end.json`, in the facility folder itself where only admins write: the admin page's request to end it, which

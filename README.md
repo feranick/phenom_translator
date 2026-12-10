@@ -11,8 +11,10 @@ for the HORIBA Raman, and print3d_translator (p3dt) for OrcaSlicer, it lives out
 the instrument PC, one request at a time, with no SLURM and no router. Design and state: [planning.md](planning.md);
 the evidence behind every fact about the instrument: [docs/discovery](docs/discovery/README.md).
 
-On a shared facility PC, users work from their own computers: a session started at the PC and the phnt client in
-their chat app ([USER_GUIDE.md](USER_GUIDE.md)); the admin sets who may run what ([ADMIN_GUIDE.md](ADMIN_GUIDE.md)).
+On a shared facility PC, users work from their own computers: a session started at the PC and labt-client in their
+chat app ([USER_GUIDE.md](USER_GUIDE.md)); the admin sets who may run what ([ADMIN_GUIDE.md](ADMIN_GUIDE.md)). The
+facility layer (policy, usage, sessions, the admin page, the network panel, the client) is
+[labt](https://github.com/feranick/lab_translator), shared with ls6t and dsxt; phnt pins its version.
 
 **Scope.** Imaging (BSD, SED), focus, stage moves, NavCam; montages, series, particles, calibration; EDS spectra at
 spots or on grids with element identification. Out of scope: EDS quantification and EDS maps (Thermo licenses this XL

@@ -120,7 +120,17 @@ class _LazyTools:
         return self._t
 
     def list(self) -> list:
-        return self._get().list()
+        """Each description as inspect.cleandoc gives it: Python 3.13 strips a docstring's indentation and 3.12 (the
+        PC's) keeps it, so the list a session serves, the one the clients ship and labt's client_tools/phnt.json are
+        the same on both (2026.12.09.11: CI on 3.12 failed the shipped list made on 3.13)."""
+        import inspect
+        out = []
+        for t in self._get().list():
+            t = dict(t)
+            if isinstance(t.get("description"), str):
+                t["description"] = inspect.cleandoc(t["description"])
+            out.append(t)
+        return out
 
     def call(self, name: str, args: dict) -> dict:
         return self._get().call(name, args)

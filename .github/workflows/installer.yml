@@ -119,7 +119,7 @@ jobs:
           netsh advfirewall firewall show rule name="phnt session"
           if ($LASTEXITCODE -ne 0) { throw "no firewall rule 'phnt session'" }
           # the facility folder: its files, the admins, the permissions
-          foreach ($f in @("facility.json", "policy.json", "live", "usage", "tls\cert.pem", "connect.txt")) {
+          foreach ($f in @("facility.json", "policy.json", "live", "usage", "tls\phnt-cert.pem", "connect.txt")) {
             if (-not (Test-Path "$fac\$f")) { throw "the facility folder has no $f" }
           }
           $pol = Get-Content "$fac\policy.json" -Raw | ConvertFrom-Json
