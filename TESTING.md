@@ -850,6 +850,12 @@ say the session ended during it; the window closes.
 **F8 The usage page and CSV**: in the admin page, the session's line (minutes, requests, `beam_on_s` summed) and the
 requests' lines; the CSV downloaded with the same columns.
 
+**F9 A session ended by a log-off** (after installing 2026.12.10.2: labt 2026.12.10.3): open a session, log the
+account off (Start > the account > Sign out), log in again, start a session. Pass: it starts (no "... has the Phenom
+(a session since ...)"); the admin page's Usage shows the old session "ended without closing". Before this release,
+the operator's way out: rename `live\session.json` in phnt's facility folder (`C:\ProgramData\phnt\live`) to
+`session.json.stale`.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

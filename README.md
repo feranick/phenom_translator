@@ -30,7 +30,7 @@ does not have), anything that changes the instrument's calibration, alignment, p
 | 3 | `montage` (phnt's own stitching), `series`, `calibration` (grid, stage repeatability), `particles` | **written** (2026.12.01.26); K0, K1 passed, K2 to repeat (2026.12.02.4), K3–K5 to test; `navcam_offset` later |
 | 4 | `eds_point` (field or spots), `eds_grid` (element maps from spot spectra), particles with EDS, the `eds_energy` calibration; phnt's own analysis (`eds.py`: background, peaks, identification, net counts) | **written** (2026.12.02.5), to test at the XL (TESTING L0–L7) |
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
-| 2c | User mode for the facility: sessions, the window, the admin page, the network panel, the client | **on labt** from 2026.12.09.9 ([lab_translator](https://github.com/feranick/lab_translator) 2026.12.09.26, pinned; phnt's releases carry labt-client-phnt); at the XL: TESTING F1–F8 |
+| 2c | User mode for the facility: sessions, the window, the admin page, the network panel, the client | **on labt** from 2026.12.09.9 ([lab_translator](https://github.com/feranick/lab_translator) 2026.12.10.3, pinned; phnt's releases carry labt-client-phnt); at the XL: TESTING F1–F8 |
 
 Phase 2b moves the stage and the sample (tier 2: backlash-corrected `MoveTo`, `SelectImagingDevice`) but never
 loads, unloads, opens the door or changes the instrument's mode (tier 3), and every position is checked against
