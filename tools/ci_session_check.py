@@ -1,6 +1,7 @@
 """CI on the Windows runner (2026.12.03.17), with the INSTALLED phnt (C:\\Program Files\\phnt\\python\\python.exe) on the
-fake XL: a facility session (labt's, from 2026.12.09.9) on a test port; phnt's own Python client pairs over HTTPS (a
-wrong fingerprint refused first, the code not sent), runs one image through the session, waits for it, ends the session; the usage log has the
+fake XL: a facility session (labt's, from 2026.12.09.9) on a test port; labt-client (its Python form, as the Phenom's
+entry, `--name phnt`; phnt's own client until 2026.12.09.12) pairs over HTTPS (a wrong fingerprint refused first, the
+code not sent), runs one image through the session, waits for it, ends the session; the usage log has the
 session's line. As ls6t's tools/ci_session_check.py.
 
     python tools\\ci_session_check.py [PORT]
@@ -16,10 +17,10 @@ import time
 
 os.environ.setdefault("PHNT_MODE", "fake")
 os.environ.setdefault("PHNT_CONFIRM", "never")
-os.environ.setdefault("PHNT_CLIENT_DIR", tempfile.mkdtemp(prefix="phnt-client-"))
+os.environ.setdefault("LABT_CLIENT_DIR", tempfile.mkdtemp(prefix="labt-client-"))
 
-from lab_translator import sessions  # noqa: E402
-from phenom_translator import client, config, facility  # noqa: E402
+from lab_translator import client, sessions  # noqa: E402
+from phenom_translator import config, facility  # noqa: E402
 
 IMG = {"kind": "image", "acquire": {"size_px": [256, 256], "frames": 1}}
 
@@ -49,6 +50,7 @@ def main() -> int:
     threading.Thread(target=tick, daemon=True).start()
     addr, code, fp = s.line().split()
     print(f"session for {s.user} ({s.mode}) on {addr}")
+    client.NAME = "phnt"                       # the Phenom's own entry: it checks the session is phnt's
     c = client.Client()
     wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
     r = c.pair(addr, code, wrong)

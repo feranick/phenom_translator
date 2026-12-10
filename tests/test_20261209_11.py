@@ -32,4 +32,4 @@ def test_the_guides_point_at_labt_client():
     assert "labt-client" in ug and "labt-client-phnt.mcpb" in ug and "lab_translator/blob/main/USER_GUIDE.md" in ug
     assert "phnt-client-setup.exe" not in ug                   # no longer how users install
     ag = (ROOT / "ADMIN_GUIDE.md").read_text(encoding="utf-8")
-    assert "labt-client" in ag and "removed in the next" in ag
+    assert "labt-client" in ag and "removed in 2026.12.09.12" in ag

@@ -233,7 +233,8 @@ def test_phnts_own_certificate_is_adopted_and_keeps_its_fingerprint(tmp_path, mo
     from lab_translator import tls
     nm = tls.names()                                   # as phnt made it: this PC's names and addresses
     k = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"phnt panel {nm['fqdn']}")])
+    cn = f"phnt panel {nm['fqdn']}"[:64]               # a common name is at most 64 characters (CI's long names)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
     now = datetime.datetime.now(datetime.timezone.utc)
     alt = [x509.DNSName(h) for h in nm["dns"]] + [x509.IPAddress(ipaddress.ip_address(i)) for i in nm["ips"]]
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key())

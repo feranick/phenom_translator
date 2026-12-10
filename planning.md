@@ -1023,5 +1023,11 @@ tests/test_20261209_11.py `labt_client_tools()`) replaces it. Its descriptions a
 Python 3.13 strips a docstring's indentation and 3.12 does not, so labt's `MCPTools.list()` gives different lists on
 the two (worth doing in labt for every translator).
 
-Next: 10.3 (phnt's client, .mcpb and client installers removed for labt's client;
-`client_tools/phnt.json` for labt), 11-13.
+### Step 10.3 (2026.12.09.12)
+
+phnt's client, its extension, its installers, their tests and CI jobs removed; labt .22 pinned (phnt's tool list
+in labt as phnt's server makes it; descriptions cleaned by labt). The admin's own SSH entry (`connect.py`,
+`connect.txt`) stays, as step 10.4 says.
+
+Next: 11 (documents: USER_GUIDE done in .11-.12; ADMIN_GUIDE, INSTALL, README, TESTING's facility tests), 12 (tests:
+what is left of labt's machinery in phnt's tests), 13 (at the instrument).

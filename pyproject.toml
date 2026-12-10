@@ -16,7 +16,7 @@ license = { text = "MIT" }
 # (2026.12.08.8); all have Windows wheels for 3.12, which the installer bundles
 dependencies = ["numpy>=1.22", "scipy>=1.10", "Pillow>=10.1", "tifffile>=2023.7", "scikit-image>=0.21",
                 "matplotlib>=3.7", "psutil>=5.9", "filelock>=3.12",
-                "lab_translator==2026.12.9.20"]    # labt: the facility layer, not on PyPI (installer/labt.py fetches its tag)
+                "lab_translator==2026.12.9.22"]    # labt: the facility layer, not on PyPI (installer/labt.py fetches its tag)
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2", "segno>=1.5"]   # segno: the session window's QR code (pure Python)
@@ -30,7 +30,7 @@ phnt-mcp = "phenom_translator.mcp_server:main"
 packages = ["phenom_translator"]
 
 [tool.setuptools.package-data]
-phenom_translator = ["client_tools.json", "mac_table.json"]   # the session's tools, shipped with the client (listed before pairing)
+phenom_translator = ["mac_table.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "phenom_translator.__version__" }

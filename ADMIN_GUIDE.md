@@ -185,8 +185,7 @@ session (they share the port), and allow 8773 in the firewall once.
   sends the code, and remembers it (`~/.labt-client`; it took over what the phnt client had in `~/.phnt-client`): a
   certificate made again (`phnt admin init` on a new folder, or the PC's names or addresses changed) makes every
   client refuse the PC until its user pairs again with the new line. The phnt client (`phnt-client.mcpb`,
-  `phnt-client-setup.exe`, the one-line installer) still pairs with this version's sessions and ships with it for
-  this one release; it is removed in the next.
+  `phnt-client-setup.exe`, the one-line installer) was removed in 2026.12.09.12; its users install labt-client.
 - **Files.** `live\session.json`, the only file a session writes: the session now, or how the last one ended (never
   deleted; the next session keeps the last one's end under `previous`, for a request that outlived it).
   `session_end.json`, in the facility folder itself where only admins write: the admin page's request to end it, which

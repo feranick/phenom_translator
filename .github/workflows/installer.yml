@@ -67,34 +67,6 @@ jobs:
       - name: Build the installer
         run: python installer/build_installer.py
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-
-      - name: The client for users' computers (one executable, no Node needed) and its installer
-        shell: pwsh
-        run: |
-          $mk = (Get-Command makensis -ErrorAction SilentlyContinue).Source
-          if (-not $mk) { foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) { if (Test-Path $p) { $mk = $p; break } } }
-          python installer/build_client_exe.py --target windows-x64 --setup $mk
-          if ($LASTEXITCODE -ne 0) { throw "the client did not build" }
-          & dist\phnt-client-windows-x64.exe --version
-          if ($LASTEXITCODE -ne 0) { throw "phnt-client.exe --version failed" }
-          # a chat app's settings in this account, then the client's installer, silently
-          New-Item -ItemType Directory -Force "$env:USERPROFILE\.gemini" | Out-Null
-          $p = Start-Process dist\phnt-client-setup.exe -ArgumentList "/S" -Wait -PassThru
-          $dir = "$env:LOCALAPPDATA\Programs\phnt-client"
-          $exe = "$dir\phnt-client.exe"
-          if (-not (Test-Path $exe)) { throw "phnt-client.exe was not installed (exit $($p.ExitCode))" }
-          $g = Get-Content "$env:USERPROFILE\.gemini\settings.json" -Raw | ConvertFrom-Json
-          if ($g.mcpServers.'phnt-sem'.command -ne $exe) { Get-Content "$env:USERPROFILE\.gemini\settings.json"; throw "no phnt entry for Gemini CLI" }
-          $out = '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}' | & $exe
-          if (-not ($out -match '"name":"phnt-client"')) { throw "the installed client does not answer initialize: $out" }
-          & $exe status
-          $p = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
-          $g = Get-Content "$env:USERPROFILE\.gemini\settings.json" -Raw | ConvertFrom-Json
-          if ($g.mcpServers.'phnt-sem') { throw "the uninstaller left the Gemini entry" }
-
       - name: Install for every account, silently, and test (the runner is elevated, as an administrator installs)
         shell: pwsh
         run: |
@@ -172,7 +144,7 @@ jobs:
             $st | ConvertTo-Json -Depth 6; Get-Content "$env:USERPROFILE\phnt_runs\$($r.request)\runner.log"; throw "the request on the fake XL did not finish"
           }
           if (-not (Select-String -Path "$fac\usage\*.jsonl" -Pattern $r.request -SimpleMatch -Quiet)) { throw "no usage line for the request" }
-          # a session with the installed phnt, the client pairing over HTTPS, one image through it
+          # a session with the installed phnt, labt-client pairing over HTTPS, one image through it
           & "$dir\python\python.exe" tools\ci_session_check.py 18774
           if ($LASTEXITCODE -ne 0) { throw "the session check failed" }
           # an update over a running phnt and a running session: the installer ends them, the session records its end
@@ -269,8 +241,6 @@ jobs:
           name: phnt-setup
           path: |
             dist/phnt-setup-*
-            dist/phnt-client-setup.exe
-            dist/phnt-client-windows-x64.*
           if-no-files-found: ignore
 
       - name: Attach to the release
@@ -285,12 +255,10 @@ jobs:
             gh release create $tag --title $tag --notes "Windows installer: phnt-setup-$tag.exe (INSTALL.md, 'The installer')."
           }
           gh release upload $tag (Get-ChildItem dist\phnt-setup-*).FullName --clobber
-          gh release upload $tag dist\phnt-client-setup.exe dist\phnt-client-windows-x64.exe dist\phnt-client-windows-x64.sha256 --clobber
 
-  # The users' client (phase 2c, step 3): tested in both forms against a real session over HTTPS, then
-  # phnt-client.mcpb (Claude desktop) and phnt-client.js (other chat apps) attached to the tag's release.
-  # .../releases/latest/download/phnt-client.mcpb (and .js) always give the latest.
-  client:
+  # The session's tests on Linux (labt's session serving phnt's tools). phnt's own client, its extension and its
+  # installers were removed in 2026.12.09.12: facility users install labt-client (labt's releases).
+  session:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -300,106 +268,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "20"
-
-      - name: Test the client against a session
+      - name: A session, its tools, labt-client pairing with it
         run: |
           python installer/labt.py install                # labt, the pinned version, from its tag (not on PyPI)
           python -m pip install ".[mcp]" cryptography pytest   # phnt with its dependencies; mcp: a session serves its tools
-          python -m pytest -q -p no:cacheprovider tests/test_mcpb.py tests/test_session.py
-
-      - name: Build (the extension, the script, the Linux executable)
-        run: |
-          python installer/build_mcpb.py
-          python installer/build_client_exe.py --target linux-x64
-
-      - name: Test the executable and the one-line installer
-        run: |
-          dist/phnt-client-linux-x64 --version
-          printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}' | dist/phnt-client-linux-x64 | grep -q '"name":"phnt-client"'
-          mkdir rel && cp dist/phnt-client-linux-x64.gz dist/phnt-client-linux-x64.sha256 rel/
-          h=$(mktemp -d); mkdir -p "$h/.codex" "$h/.gemini"
-          HOME="$h" PHNT_CLIENT_BASE="file://$PWD/rel" sh installer/install-phnt-client.sh
-          grep -q 'phnt-sem' "$h/.codex/config.toml" && grep -q 'phnt-sem' "$h/.gemini/settings.json"
-          "$h/.phnt-client/bin/phnt-client" status --home "$h"
-          "$h/.phnt-client/bin/phnt-client" uninstall --home "$h"
-          ! grep -q 'phnt-sem' "$h/.gemini/settings.json"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: phnt-client
-          path: |
-            dist/phnt-client.mcpb
-            dist/phnt-client.js
-            dist/phnt-client-linux-x64.*
-            installer/install-phnt-client.sh
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${{ github.ref_name }}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "phnt $tag" || true
-          for i in 1 2 3; do
-            gh release upload "$tag" dist/phnt-client.mcpb dist/phnt-client.js dist/phnt-client-linux-x64.gz \
-              dist/phnt-client-linux-x64.sha256 installer/install-phnt-client.sh --clobber && break
-            sleep 10
-          done
-
-  # The client for Macs (Apple Silicon and Intel): one executable each, no Node needed, ad-hoc signed; the one-line
-  # installer (installer/install-phnt-client.sh) downloads the .gz for the Mac it runs on and checks its SHA-256.
-  client-macos:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-
-      - name: Build (Apple Silicon, then Intel with the official Node of the same version)
-        run: |
-          python installer/build_client_exe.py --target macos-arm64
-          v=$(node -p process.version)
-          curl -fsSLO "https://nodejs.org/dist/$v/node-$v-darwin-x64.tar.gz"
-          tar xzf "node-$v-darwin-x64.tar.gz"
-          python installer/build_client_exe.py --target macos-x64 --node "node-$v-darwin-x64/bin/node"
-
-      - name: Test the executable and the one-line installer
-        run: |
-          dist/phnt-client-macos-arm64 --version
-          codesign --verify dist/phnt-client-macos-arm64 && codesign --verify dist/phnt-client-macos-x64
-          printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}' | dist/phnt-client-macos-arm64 | grep -q '"name":"phnt-client"'
-          mkdir rel && cp dist/phnt-client-macos-arm64.gz dist/phnt-client-macos-arm64.sha256 rel/
-          h=$(mktemp -d); mkdir -p "$h/.codex" "$h/Library/Application Support/Claude"
-          HOME="$h" PHNT_CLIENT_BASE="file://$PWD/rel" sh installer/install-phnt-client.sh
-          grep -q 'phnt-sem' "$h/.codex/config.toml"
-          test ! -e "$h/Library/Application Support/Claude/claude_desktop_config.json"   # Claude desktop only when asked
-          "$h/.phnt-client/bin/phnt-client" install --home "$h" --apps claude
-          grep -q 'phnt-sem' "$h/Library/Application Support/Claude/claude_desktop_config.json"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: phnt-client-macos
-          path: dist/phnt-client-macos-*
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${{ github.ref_name }}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "phnt $tag" || true
-          for i in 1 2 3; do
-            gh release upload "$tag" dist/phnt-client-macos-arm64.gz dist/phnt-client-macos-arm64.sha256 \
-              dist/phnt-client-macos-x64.gz dist/phnt-client-macos-x64.sha256 --clobber && break
-            sleep 10
-          done
+          python -m pytest -q -p no:cacheprovider tests/test_session.py tests/test_20261209_11.py tests/test_20261209_12.py

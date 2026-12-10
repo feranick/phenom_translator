@@ -69,7 +69,7 @@ Var AdminsBox
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "This installs phnt for every account on this PC: LLM apps read and drive the Thermo Scientific Phenom XL through PyPhenom, with checked limits. Facility users start a session here (Start > phnt > phnt session) and work from their own computers; you set who may run what on the admin page.$\r$\n$\r$\nIt goes to C:\Program Files\phnt, with the instrument's state in C:\ProgramData\phnt. A per-user phnt of before is removed first; its profile and results are kept and copied in. PyPhenom is not part of it: phnt uses the one the Phenom software installed.$\r$\n$\r$\nphnt's running processes are ended for the update (a session is asked to end; a running request is stopped cleanly first). The Phenom software can stay open."
 !define MUI_FINISHPAGE_TITLE "phnt is installed"
-!define MUI_FINISHPAGE_TEXT "Next steps:$\r$\n$\r$\n1. Start > phnt > phnt admin: allow accounts and set their limits (ADMIN_GUIDE).$\r$\n2. Users: Start > phnt > phnt session, and the client on their computer (USER_GUIDE).$\r$\n3. Your own Claude app over SSH: connect.txt (below) has the entry; it is now phnt-mcp."
+!define MUI_FINISHPAGE_TEXT "Next steps:$\r$\n$\r$\n1. Start > phnt > phnt admin: allow accounts and set their limits (ADMIN_GUIDE).$\r$\n2. Users: Start > phnt > phnt session, and labt-client on their computer (USER_GUIDE).$\r$\n3. Your own Claude app over SSH: connect.txt (below) has the entry; it is now phnt-mcp."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Show how to connect from another computer"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenConnect

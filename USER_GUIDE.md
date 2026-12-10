@@ -24,10 +24,9 @@ What matters for the Phenom:
   restart the chat app once when it says so: the app then lists the Phenom's tools.
 - **The Phenom beside another instrument at the same time:** the Phenom's own entry, `labt-client-phnt.mcpb` in
   Claude desktop, or `--name phnt` with the installers. It is the SEM's and refuses another instrument's session.
-- **Used the phnt client before?** labt-client keeps the PCs you paired with (it reads `~/.phnt-client` once). The
-  phnt client (`phnt-sem`, `phnt-client.mcpb`) still works with this version, for this one release; then it is gone.
-  Install labt-client and remove `phnt-sem` from your apps (`phnt-client uninstall`, or *Settings > Extensions* in
-  Claude desktop), so that a chat does not see the Phenom twice.
+- **Used the phnt client before?** It is gone from 2026.12.09.12: install labt-client, which keeps the PCs you
+  paired with (it reads `~/.phnt-client` once), and remove `phnt-sem` from your apps (`phnt-client uninstall`, or
+  *Settings > Extensions* in Claude desktop), so that a chat does not see the Phenom twice.
 
 **More than one Phenom** (each has its own PC and phnt): each question and the pairing name the instrument ("phnt
 request ... on the Phenom Pure: ..."): check it before you answer Yes. labt's guide, section 6, has the entries for
