@@ -148,6 +148,35 @@ def text_size(s: str, scale: int = 2) -> tuple[int, int]:
     return int(x1), int(y1)
 
 
+class _Canvas:
+    """Batch Pillow drawing calls onto an RGB uint8 array with a single round-trip."""
+
+    def __init__(self, img: np.ndarray):
+        self._img = img
+        self._im = None
+        self._d = None
+
+    def __enter__(self):
+        self._im = Image.fromarray(self._img)
+        self._d = ImageDraw.Draw(self._im)
+        return self
+
+    def __exit__(self, *exc):
+        self._img[...] = np.asarray(self._im)
+        return False
+
+    def text(self, x: int, y: int, s: str, color=(0, 0, 0), scale: int = 2) -> None:
+        self._d.text((x, y), s, fill=tuple(int(c) for c in color), font=font(scale))
+
+    def line(self, x0: float, y0: float, x1: float, y1: float, color=(0, 0, 0), width: int = 1) -> None:
+        self._d.line([(x0, y0), (x1, y1)], fill=tuple(int(c) for c in color), width=int(width))
+
+
+def canvas(img: np.ndarray) -> _Canvas:
+    """Context manager to batch multiple text/line draws onto img in one PIL round-trip."""
+    return _Canvas(img)
+
+
 def _draw(img: np.ndarray, fn) -> None:
     """Draw on img (an RGB uint8 array) in place with Pillow."""
     im = Image.fromarray(img)
@@ -209,6 +238,7 @@ def contact_sheet(tiles: dict, nx: int, ny: int, labels: dict, tile_px: int = 24
     cw, ch = tw0 // f, th0 // f
     gap, bar = 4, 22
     out = np.full((ny * (ch + bar + gap) + gap, nx * (cw + gap) + gap, 3), 30, np.uint8)
+    draws = []
     for (i, j), t in tiles.items():
         p = to_u8(preview(t, max(cw, ch)))
         p = p[:ch, :cw]
@@ -219,6 +249,9 @@ def contact_sheet(tiles: dict, nx: int, ny: int, labels: dict, tile_px: int = 24
         num, line_ = labels.get((i, j), ("", ""))
         tw, th = text_size(str(num), 2)
         out[y:y + th + 6, x:x + tw + 6] = (0, 0, 0)
-        text(out, x + 3, y + 3, str(num), (255, 220, 40), 2)
-        text(out, x + 2, y + ch + 6, str(line_)[: max(1, (cw - 4) // 6)], (220, 220, 220), 1)
+        draws.append((x, y, str(num), str(line_)[: max(1, (cw - 4) // 6)]))
+    with canvas(out) as c:
+        for x, y, num_s, line_s in draws:
+            c.text(x + 3, y + 3, num_s, (255, 220, 40), 2)
+            c.text(x + 2, y + ch + 6, line_s, (220, 220, 220), 1)
     return out

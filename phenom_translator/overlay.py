@@ -257,15 +257,19 @@ def legend(img, info: dict, title: str = "", cell_um=None, note: str | None = No
     grid = (info.get("grid_text") or f"{info['grid'][0]} x {info['grid'][1]} points") + \
         (f", cell {cell_um:.3g} µm" if cell_um else "")
     head = (title + "  " if title else "") + f"{info['mode']}, {info['cells']}, {grid}"
-    render.text(strip, 6 * sc, 4 * sc, head[: max(10, w // (6 * sc) - 2)], (40, 40, 40), sc)
     for k, el in enumerate(names):
         r, c = divmod(k, per_row)
         x0, y0 = 6 * sc + c * (w // per_row), 4 * sc + line * (r + 1)
         strip[y0:y0 + 7 * sc, x0:x0 + 10 * sc] = info["colors"][el]
-        lo, hi = info["ranges_counts"][el]
-        render.text(strip, x0 + 14 * sc, y0, f"{el} {lo:g}-{hi:g} counts", (20, 20, 20), sc)
     note = note or "net counts at each point (no quantification)"
-    render.text(strip, 6 * sc, 4 * sc + line * (rows + 1), note, (110, 110, 110), sc)
+    with render.canvas(strip) as cv:
+        cv.text(6 * sc, 4 * sc, head[: max(10, w // (6 * sc) - 2)], (40, 40, 40), sc)
+        for k, el in enumerate(names):
+            r, c = divmod(k, per_row)
+            x0, y0 = 6 * sc + c * (w // per_row), 4 * sc + line * (r + 1)
+            lo, hi = info["ranges_counts"][el]
+            cv.text(x0 + 14 * sc, y0, f"{el} {lo:g}-{hi:g} counts", (20, 20, 20), sc)
+        cv.text(6 * sc, 4 * sc + line * (rows + 1), note, (110, 110, 110), sc)
     return np.concatenate([img, strip], axis=0)
 
 

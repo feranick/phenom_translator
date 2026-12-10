@@ -378,11 +378,12 @@ class _EdsMixin:
             a = np.stack([a] * 3, axis=-1)
         a = a.copy()
         h, w = a.shape[:2]
-        for n, (x, y) in enumerate(spots, 1):
-            cx, cy = (x + 0.5) * w, y * w + h / 2.0
-            render.line(a, cx - 8, cy, cx + 8, cy, (255, 40, 40), 2)
-            render.line(a, cx, cy - 8, cx, cy + 8, (255, 40, 40), 2)
-            render.text(a, int(cx + 6), int(cy + 4), tag_fmt.format(n=n), (255, 220, 40), 2)
+        with render.canvas(a) as c:
+            for n, (x, y) in enumerate(spots, 1):
+                cx, cy = (x + 0.5) * w, y * w + h / 2.0
+                c.line(cx - 8, cy, cx + 8, cy, (255, 40, 40), 2)
+                c.line(cx, cy - 8, cx, cy + 8, (255, 40, 40), 2)
+                c.text(int(cx + 6), int(cy + 4), tag_fmt.format(n=n), (255, 220, 40), 2)
         return a
 
     def _eds_go(self, s: dict):

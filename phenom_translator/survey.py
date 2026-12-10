@@ -490,6 +490,9 @@ def chain_of(rec: dict) -> list:
     return out
 
 
+_REPORT_CACHE: dict[str, tuple[str, dict]] = {}
+
+
 def write_report(rec: dict) -> dict:
     """The survey's report material (2026-12-04): report.md and report.html in its folder, per stub every image of
     its studies with a caption (kind, sample, kV, detector, field, WD, frames, time) and its request and study, to
@@ -499,9 +502,15 @@ def write_report(rec: dict) -> dict:
     from pathlib import Path
     import base64
     import html as _h
+    import json
     from . import render
     folder = Path(rec.get("folder") or (config.out_dir() / str(rec.get("id"))))
     parts = chain_of(rec)
+    sig = json.dumps([(p.get("id"), p.get("state"), p.get("ended"), p.get("used_s"), p.get("stubs")) for p in parts],
+                     sort_keys=True, default=str)
+    hit = _REPORT_CACHE.get(str(folder))
+    if hit is not None and hit[0] == sig and (folder / "report.html").exists() and (folder / "report.md").exists():
+        return dict(hit[1])
     md = [f"# Survey {rec.get('id')}", ""]
     body = []
     n_img = 0
@@ -554,8 +563,10 @@ def write_report(rec: dict) -> dict:
             "figcaption{font-size:13px;margin-top:4px}</style></head><body>"
             + f"<h1>Survey {_h.escape(str(rec.get('id')))}</h1>" + "".join(body) + "</body></html>")
     (folder / "report.html").write_text(page, encoding="utf-8")
-    return {"report": str(folder / "report.html"), "markdown": str(folder / "report.md"), "images": n_img,
-            "parts": [p.get("id") for p in parts]}
+    res = {"report": str(folder / "report.html"), "markdown": str(folder / "report.md"), "images": n_img,
+           "parts": [p.get("id") for p in parts]}
+    _REPORT_CACHE[str(folder)] = (sig, res)
+    return dict(res)
 
 
 def status(prof: dict) -> dict:
