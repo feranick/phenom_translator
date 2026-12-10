@@ -33,7 +33,7 @@ PPI_ALLOWED = {
     "Application": 1, "ToWorld": 1, "RoughFocus": 1, "Spectroscopy": 1, "WriteMsaFile": 1, "LineEnergy": 1,
     "EstimateIcr": 1, "Processing": 1, "GetShift": 1, "GetFocusCriteria": 1, "CamParams": 1, "DetectorMixFactors": 1,
     "AutoFocusAlgorithm": 1, "VacuumChargeReduction": 1,
-    "GetSemContrast": 0, "GetSemBrightness": 0, "SemViewingMode": 1, "ScanMode": 1,
+    "GetSemContrast": 0, "GetSemBrightness": 0, "SemViewingMode": 1,
     # tier 0: reads
     "GetInstrumentMode": 0, "GetOperationalMode": 0, "GetSemDeviceMode": 0, "GetDoorStatus": 0,
     "GetSampleHolder": 0, "GetStageModeAndPosition": 0, "GetStageStroke": 0, "GetHFW": 0, "GetHFWRange": 0,

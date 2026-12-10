@@ -465,13 +465,6 @@ def feed(every_s: float = 1.0, out=None, inp=None) -> int:
     return 0
 
 
-def default_remote_python(user_at_host: str) -> str:
-    """The per-user installer's Python on the PC (before 2026.12.03.17), for the user in USER@PC: give it with
-    --python on a PC that still has that install."""
-    user = user_at_host.split("@", 1)[0] if "@" in user_at_host else "%USERNAME%"
-    return f"C:\\Users\\{user}\\AppData\\Local\\Programs\\phnt\\python\\python.exe"
-
-
 def remote_cli(python: str | None, args: str) -> str:
     """The command line for phnt on the PC: `phnt <args>` (the per-machine installer puts phnt on every account's
     PATH, 2026.12.03.17), or that Python's when --python is given."""

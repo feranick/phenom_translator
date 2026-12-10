@@ -67,14 +67,6 @@ def _cross_spectrum(a, b, p):
     return R, fx ** 2 + fy ** 2
 
 
-def _corr_surface(a, b, p, sigma):
-    """The cross-correlation of a and b with each frequency's magnitude raised to (1 - p) (p = 1: phase
-    correlation, 0: plain correlation) and a Gaussian blur of sigma pixels."""
-    hh, ww = a.shape
-    R, f2 = _cross_spectrum(a, b, p)
-    return np.fft.irfft2(R * np.exp(-2 * (math.pi * sigma) ** 2 * f2), s=(hh, ww))
-
-
 def _peak(r, iy, ix, half=2):
     """Sub-pixel position of the peak at (iy, ix): the centroid of the (2 half + 1)^2 neighbourhood above its
     minimum; and the peak's curvature along y and x (negative for a peak)."""

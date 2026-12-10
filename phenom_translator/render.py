@@ -164,12 +164,6 @@ def line(img: np.ndarray, x0: float, y0: float, x1: float, y1: float, color=(0, 
     _draw(img, lambda d: d.line([(x0, y0), (x1, y1)], fill=tuple(int(c) for c in color), width=int(width)))
 
 
-def polyline(img: np.ndarray, xs, ys, color=(0, 0, 0), width: int = 1) -> None:
-    pts = [(float(a), float(b)) for a, b in zip(xs, ys)]
-    if len(pts) > 1:
-        _draw(img, lambda d: d.line(pts, fill=tuple(int(c) for c in color), width=int(width)))
-
-
 def _nice(x: float) -> float:
     """1, 2 or 5 times a power of ten, at most x."""
     if x <= 0:
