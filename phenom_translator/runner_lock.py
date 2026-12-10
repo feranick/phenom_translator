@@ -57,15 +57,34 @@ def panel_dir() -> Path:
     return store.path("panel")
 
 
-def pid_alive(pid: int) -> bool:
+def pid_alive(pid: int, started: float | None = None) -> bool:
     """A process with this id exists (psutil: on Windows it checks the exit code, as phnt's own ctypes code did
-    until 2026.12.08.7; another account's process counts)."""
+    until 2026.12.08.7; another account's process counts) and, given its start time, is that same process: after a
+    log-off Windows soon gives the pid to another process (2026.12.10.3; labt's procs, as for its sessions)."""
     if not pid or pid <= 0:
         return False
+    if started is not None:
+        from lab_translator import procs
+        return procs.pid_alive(pid, started)
     try:
         return psutil.pid_exists(int(pid))
     except (OverflowError, ValueError):
         return False
+
+
+def record_alive(d: dict) -> bool:
+    """The process a record names (its 'pid', and 'pid_started' when the record has it) still runs."""
+    try:
+        pid = int(d.get("pid") or 0)
+    except (TypeError, ValueError):
+        return False
+    return pid_alive(pid, d.get("pid_started"))
+
+
+def started_at() -> float | None:
+    """This process's start time, recorded beside its pid."""
+    from lab_translator import procs
+    return procs.started_at()
 
 
 def lock_holder() -> dict | None:
@@ -73,7 +92,7 @@ def lock_holder() -> dict | None:
     d = store.read_json(lock_path())
     if not d:
         return None
-    if not pid_alive(int(d.get("pid") or 0)):
+    if not record_alive(d):
         try:
             lock_path().unlink()
         except OSError:
@@ -124,11 +143,7 @@ def request_active() -> bool:
     st = store.read_json(panel_dir() / "status.json")
     if not st or st.get("state") in FINAL:
         return False
-    try:
-        pid = int(st.get("pid") or 0)
-    except (TypeError, ValueError):
-        pid = 0
-    return bool(pid) and pid_alive(pid)
+    return record_alive(st)
 
 
 def interrupted(folder) -> dict | None:
@@ -141,8 +156,7 @@ def interrupted(folder) -> dict | None:
     st = store.read_json(folder / "state.json")
     if not st or st.get("state") in FINAL:
         return None
-    pid = int(st.get("pid") or 0)
-    if not pid or pid_alive(pid):
+    if not int(st.get("pid") or 0) or record_alive(st):
         return None
     req = store.read_json(folder / "request.json")
     studies = req.get("studies") or {}
@@ -182,8 +196,11 @@ def _os_lock_path() -> Path:
 def take_lock(request: str) -> dict | None:
     """None when taken; else the holder. Two parts (from 2026.12.08.8): an operating-system lock on lock.json.lock
     (filelock, held open until release_lock: the system frees it when the process dies, and on Windows nobody can
-    delete an open file), and lock.json, who holds it, for everyone to read. A holder recorded in lock.json and
-    alive is respected too (a phnt from before, or a test's)."""
+    delete an open file), and lock.json, who holds it, for everyone to read.
+
+    Holding the operating system's lock means its last holder is gone: lock.json is then taken over whatever pid it
+    names (2026.12.10.3: a runner ended by a log-off left its record, and Windows had given its pid to another process,
+    which was taken for the runner still holding the Phenom). The record keeps this process's start time too."""
     p = lock_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     fl = filelock.FileLock(str(_os_lock_path()), timeout=0, thread_local=False)
@@ -191,13 +208,9 @@ def take_lock(request: str) -> dict | None:
         fl.acquire()
     except filelock.Timeout:
         return lock_holder() or {"request": "?", "pid": None}
-    holder = lock_holder()
-    if holder:
-        fl.release()
-        return holder
     from . import facility
-    store.write_json(p, {"request": request, "pid": os.getpid(), "since": time.strftime("%Y-%m-%d %H:%M:%S"),
-                         "user": facility.current_user()})
+    store.write_json(p, {"request": request, "pid": os.getpid(), "pid_started": started_at(),
+                         "since": time.strftime("%Y-%m-%d %H:%M:%S"), "user": facility.current_user()})
     _HELD[request] = fl
     return None
 

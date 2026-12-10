@@ -204,6 +204,7 @@ def test_the_end_puts_back_what_was_found():
     r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)
     _wait(r["request"], ("done",))
     assert fake.state()["charge_reduction"]["target"] == "Low"
+    _free()
     e = api.end_survey()
     assert e["ok"], e
     _wait(e["request"], ("done",))
@@ -362,6 +363,7 @@ def test_few_frames_on_a_low_signal_stub_are_warned():
     r = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=sid)    # 5.3 kV, 1 frame
     assert r["ok"] and any("B1" in w and "frames" in w for w in r["warnings"]), r
     _wait(r["request"], ("done", "failed"))
+    _free()                                    # the runner lets the lock go just after its final state
     r = api.run_studies({"1_a": {"kind": "image", "stub": "A1", **IMG}}, survey=sid)    # 15 kV: no warning
     assert not r.get("warnings"), r
     _wait(r["request"], ("done", "failed"))

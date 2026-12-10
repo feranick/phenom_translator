@@ -253,3 +253,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-09, 2026.12.09.14: CI: the window test waits for the window to be drawn (GitHub's runner: over 1 s).
 - 2026-12-10, 2026.12.10.1: white paper section 10: labt .26; phnt's own client_tools/phnt.json and labt-client-phnt from its release (labt's reusable workflow); each question numbered so a click answers only the question it showed.
 - 2026-12-10, 2026.12.10.2: labt 2026.12.10.3 (a session ended by a log-off blocked the account's next one on the Phenom: a reused pid taken for the session); TESTING F9.
+- 2026-12-10, 2026.12.10.3: phnt's lock and runner records: a reused pid told apart (pid_started), the OS lock takes a stale lock.json over (labt's chat); TESTING F10. At the XL today: F1-F3 passed (fingerprint unchanged). Found: Acquisition s 0 for particles and EDS requests in usage; the window shows the account's last request even from an earlier day.

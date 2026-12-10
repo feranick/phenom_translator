@@ -63,6 +63,8 @@ from .runner_lock import (
     panel_alive,
     panel_dir,
     pid_alive,
+    record_alive,
+    started_at,
     plan_hfw,
     release_lock,
     request_active,
@@ -1210,7 +1212,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         final = "failed"
         exclusive = False
         try:
-            self.state(state="starting", pid=os.getpid())
+            self.state(state="starting", pid=os.getpid(), pid_started=started_at())   # a reused pid told apart
             self.a = adapter.get()
             if self.req.get("survey_new"):
                 final = self.approve_survey()

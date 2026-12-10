@@ -670,7 +670,7 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
             if st.get("state") == "awaiting_confirmation" and st.get("question") and st.get("question") != asked:
                 break                                  # a new question (PHNT_CONFIRM=study): the person is asked
             # (not when the runner clears the answered question: the wait went on to the end of the run, 2026-12-01)
-            if st.get("pid") and not runner.pid_alive(int(st["pid"])):
+            if st.get("pid") and not runner.record_alive(st):
                 runner.interrupted(f)
                 st = store.read_json(f / "state.json")
                 break

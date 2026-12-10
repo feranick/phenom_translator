@@ -856,6 +856,11 @@ account off (Start > the account > Sign out), log in again, start a session. Pas
 the operator's way out: rename `live\session.json` in phnt's facility folder (`C:\ProgramData\phnt\live`) to
 `session.json.stale`.
 
+**F10 A request cut short by a log-off** (2026.12.10.3): start a `series` of a few minutes, log the account off
+during it, log in again. Pass: `jobs` shows no one holding the Phenom (the request marked `interrupted`, its studies
+finished before kept), and a new request starts at once, also when Windows has given the old runner's process id to
+another process (nothing to do by hand: a stale `live\lock.json` is taken over).
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

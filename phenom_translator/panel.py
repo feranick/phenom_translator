@@ -189,7 +189,7 @@ def groups(s: dict, ctx: dict | None = None, when: str = "", _rows: list | None 
     se = ctx.get("session") or {}
     if not ctx.get("facility"):
         held.append(("Session", "– (single mode)", NONE))
-    elif se.get("started_at") and not se.get("ended") and runner.pid_alive(int(se.get("pid") or 0)):
+    elif se.get("started_at") and not se.get("ended") and runner.record_alive(se):
         held.append(("Session", f"{se.get('user')}, {'paired' if se.get('paired') else 'waiting for the code'}"
                      + (f", until {se['until']}" if se.get("until") else ""), OK))
     else:
