@@ -71,8 +71,12 @@ def test_a_whole_session_in_its_window(tmp_path, monkeypatch):
                 break
         assert line, p.stderr.read()
         addr, code, fp = line.split()
-        time.sleep(1.0)                                       # the window drawn
-        assert _screen_not_blank()
+        for _ in range(80):                                   # the window drawn (CI's runner: over a second)
+            if _screen_not_blank():
+                break
+            time.sleep(0.25)
+        assert _screen_not_blank(), ("the session window was not drawn within 20 s", p.poll(),
+                                     p.stderr.read() if p.poll() is not None else "")
         monkeypatch.setattr(labt_client, "NAME", "phnt")
         c = labt_client.Client()
         r = c.pair(addr, code, fp)

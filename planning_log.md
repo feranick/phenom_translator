@@ -250,3 +250,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-09, 2026.12.09.11: step 10 first half: the guides point at labt-client; phnt's client kept one release (it pairs with labt's session); phnt's tool list for labt-client made from the MCP server, for labt's chat (labt's phnt.json came from the old wrappers).
 - 2026-12-09, 2026.12.09.12: step 10.3: phnt's client and its installers removed; labt .22 (phnt's tool list in labt, descriptions cleaned by labt); labt-client tested against phnt's session; CI on labt-client.
 - 2026-12-09, 2026.12.09.13: steps 11-12: labt's machinery out of phnt's tests; the step 12.2 list covered; the session window driven whole under Xvfb (labt-client, End session during a series); TESTING F1-F8 for the XL; README, ADMIN_GUIDE. Only step 13, at the XL, is left.
+- 2026-12-09, 2026.12.09.14: CI: the window test waits for the window to be drawn (GitHub's runner: over 1 s).
