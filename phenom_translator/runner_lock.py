@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import psutil
 
 from . import config, store
 
@@ -56,18 +55,12 @@ def panel_dir() -> Path:
 
 
 def pid_alive(pid: int, started: float | None = None) -> bool:
-    """A process with this id exists (psutil: on Windows it checks the exit code, as phnt's own ctypes code did
-    until 2026.12.08.7; another account's process counts) and, given its start time, is that same process: after a
-    log-off Windows soon gives the pid to another process (2026.12.10.3; labt's procs, as for its sessions)."""
+    """A process with this id exists (psutil via labt.procs: checks exit code on Windows and filters zombies) and,
+    given its start time, is that same process: after a log-off Windows soon gives the pid to another process."""
     if not pid or pid <= 0:
         return False
-    if started is not None:
-        from lab_translator import procs
-        return procs.pid_alive(pid, started)
-    try:
-        return psutil.pid_exists(int(pid))
-    except (OverflowError, ValueError):
-        return False
+    from lab_translator import procs
+    return procs.pid_alive(pid, started)
 
 
 def record_alive(d: dict) -> bool:

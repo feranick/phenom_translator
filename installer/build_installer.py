@@ -47,7 +47,7 @@ EXTRAS = "mcp"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
 WINDOWS_ONLY = ["pywin32>=306", "colorama"]
-DOCS = ["README.md", "INSTALL.md", "ADMIN_GUIDE.md", "USER_GUIDE.md", "TESTING.md", "CHANGELOG.md"]
+DOCS = ["README.md", "INSTALL.md", "ADMIN_GUIDE.md", "USER_GUIDE.md"]
 
 CSS = """body{font-family:Segoe UI,system-ui,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;
 color:#1d1d1f}code,pre{font-family:Consolas,monospace;background:#f3f3f3}pre{padding:.8em;overflow-x:auto}
@@ -138,10 +138,11 @@ def install_packages(whl: Path, site: Path, tag: str, wheels: str | None):
         cmd += ["--find-links", labt_wheel(None)]
     run(cmd + [f"{whl}[{EXTRAS}]"] + WINDOWS_ONLY)
     shutil.rmtree(site / "bin", ignore_errors=True)            # scripts made for the build computer
-    for pkg in ("numpy", "scipy", "skimage"):                 # their test suites: never imported (~15 MB)
+    for pkg in ("numpy", "scipy", "skimage", "matplotlib"):   # their test suites: never imported (~20+ MB)
         for t in sorted((site / pkg).rglob("tests"), key=lambda p: -len(p.parts)):
             if t.is_dir():
                 shutil.rmtree(t, ignore_errors=True)
+    shutil.rmtree(site / "matplotlib" / "mpl-data" / "sample_data", ignore_errors=True)
     for junk in site.rglob("__pycache__"):
         shutil.rmtree(junk, ignore_errors=True)
 
