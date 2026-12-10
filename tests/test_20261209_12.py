@@ -1,7 +1,6 @@
 """2026.12.09.12: ADOPTING_LABT.md step 10.3. phnt's own client, its Claude extension and its installers are gone;
-labt-client (labt .22) pairs with labt's session serving phnt's tools, and labt ships phnt's tool list as phnt's MCP
-server makes it."""
-import importlib.resources
+labt-client pairs with labt's session serving phnt's tools (phnt's own tool list for labt-client: test_client_tools.py,
+from 2026.12.10.1)."""
 import json
 from pathlib import Path
 
@@ -9,7 +8,6 @@ import pytest
 
 from lab_translator import client as labt_client
 
-from phenom_translator import facility
 from test_session import fac, sess  # noqa: F401 - fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,11 +19,6 @@ def test_phnts_own_client_is_gone():
         assert not (ROOT / p).exists(), p
     ci = (ROOT / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     assert "phnt-client" not in ci and "setup-node" not in ci
-
-
-def test_labt_ships_phnts_tool_list_as_its_session_serves_it():
-    shipped = json.loads((importlib.resources.files("lab_translator") / "client_tools" / "phnt.json").read_text())
-    assert shipped == facility.INSTRUMENT.tools.list()
 
 
 @pytest.fixture

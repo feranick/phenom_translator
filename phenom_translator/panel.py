@@ -303,7 +303,8 @@ def request_view(st: dict | None) -> dict:
              WARN if state == "awaiting_confirmation" else OK)
     asking = state == "awaiting_confirmation"
     return {"line": line, "level": level, "question": (st.get("question") or "") if asking else "",
-            "can_stop": state not in runner.FINAL, "can_answer": asking, "request": st["request"]}
+            "can_stop": state not in runner.FINAL, "can_answer": asking, "request": st["request"],
+            "question_n": st.get("question_n") if asking else None}
 
 
 # A Yes in the panel only after the question has been on screen YES_DELAY_S, and never from the keyboard: two
@@ -333,8 +334,9 @@ def stop(request: str | None):
         api.cancel(request, by="panel")
 
 
-def answer(request: str, yes: bool) -> dict:
-    return api.confirm(request, "yes" if yes else "no", by="panel")
+def answer(request: str, yes: bool, question_n: int | None = None) -> dict:
+    """The operator's answer to the question the panel showed (question_n: refused if another is asked by then)."""
+    return api.confirm(request, "yes" if yes else "no", by="panel", question_n=question_n)
 
 
 class Reader(threading.Thread):
@@ -403,8 +405,8 @@ class Local:
     def stop(self, request):
         stop(request)
 
-    def answer(self, request, yes: bool):
-        answer(request, yes)
+    def answer(self, request, yes: bool, question_n: int | None = None) -> dict:
+        return answer(request, yes, question_n)
 
     def close(self):
         self.reader.done.set()
@@ -433,7 +435,9 @@ def feed(every_s: float = 1.0, out=None, inp=None) -> int:
                 if c.get("cmd") == "stop":
                     stop(c.get("request"))
                 elif c.get("cmd") == "answer" and c.get("request"):
-                    answer(c["request"], bool(c.get("yes")))
+                    r = answer(c["request"], bool(c.get("yes")), c.get("question_n"))
+                    if not r.get("ok"):
+                        print(json.dumps({"error": r.get("error")}), file=out, flush=True)
             except Exception as e:  # noqa: BLE001 - a bad line must not end the feed
                 print(json.dumps({"error": f"{type(e).__name__}: {e}"}), file=out, flush=True)
         done.set()
@@ -541,8 +545,9 @@ class Remote:
     def stop(self, request):
         self._send({"cmd": "stop", "request": request})
 
-    def answer(self, request, yes: bool):
-        self._send({"cmd": "answer", "request": request, "yes": bool(yes)})
+    def answer(self, request, yes: bool, question_n: int | None = None) -> dict:
+        self._send({"cmd": "answer", "request": request, "yes": bool(yes), "question_n": question_n})
+        return {"ok": True}                       # the PC's refusal, if any, comes back as the feed's error line
 
     def close(self):
         self.done.set()
@@ -628,12 +633,20 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     q.pack(fill="x")
     buttons = tk.Frame(rq)
     buttons.pack(fill="x", pady=(6, 2))
-    state = {"request": None, "key": None, "asked": time.monotonic(), "img": None, "img_key": None}
+    state = {"request": None, "key": None, "asked": time.monotonic(), "img": None, "img_key": None,
+             "question_n": None, "note": ("", 0.0)}
+
+    def answer(yes: bool):
+        # the question shown (its number): another asked by the time of the click is not answered (2026.12.10.1)
+        r = src.answer(state["request"], yes, state.get("question_n"))
+        if isinstance(r, dict) and not r.get("ok", True):
+            state["note"] = (r.get("error") or "not answered", time.monotonic())
+
     # No first and apart from Yes, each with its own colour and words: they were easy to mix up (2026-12-01, H6)
     no = tk.Button(buttons, text="No, do not run", width=14, bg="#e8e8e8", takefocus=0,
-                   command=lambda: src.answer(state["request"], False))
+                   command=lambda: answer(False))
     yes = tk.Button(buttons, text="Yes, go ahead", width=16, bg="#d8f0dc", fg="#1b5e20", takefocus=0,
-                    command=lambda: src.answer(state["request"], True)
+                    command=lambda: answer(True)
                     if time.monotonic() - state.get("asked", 0.0) >= YES_DELAY_S else None)
     for b in (no, yes):                    # the mouse only: Space and Enter do nothing on them
         b.bind("<KeyPress-space>", lambda e: "break")
@@ -667,9 +680,12 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
                 if c is not None:
                     c.configure(text=text, fg=COLORS.get(level, COLORS[NONE]) if level != NONE else "black")
         cells["when"].configure(text=v.get("when", ""))
-        warn.configure(text="\n".join(v.get("warnings") or []))
+        note, at = state["note"]
+        warn.configure(text="\n".join(list(v.get("warnings") or []) + ([note] if note and time.monotonic() - at < 8
+                                                                        else [])))
         rv = v["request"]
         state["request"] = rv.get("request")
+        state["question_n"] = rv.get("question_n")
         req.configure(text=rv["line"], fg=COLORS.get(rv["level"], COLORS[NONE]))
         q.configure(text=rv["question"])
         key = (rv.get("request"), rv["question"]) if rv["can_answer"] else None

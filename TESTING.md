@@ -827,10 +827,12 @@ Phenom's rows (instrument, door, vacuum, beam, stage, EDS), the line and its QR 
 before the update**; no other window opens during a request (step 5.7).
 
 **F4 Pairing with labt-client** from the Mac: install labt-client (USER_GUIDE section 1; both entries in turn: the
-one for any instrument, then `labt-client-phnt.mcpb`), pair with the line. Pass: the PC's pins kept from the phnt
+one for any instrument from labt's release, then `labt-client-phnt.mcpb` from phnt's own release), pair with the
+line. Pass: the PC's pins kept from the phnt
 client (no new certificate question); with the entry for any instrument, the answer asks for one restart of Claude
 desktop, after which the Phenom's tools are listed; `study_format`, `instrument` and an image through the session;
-the question in the chat and in the window, answered in the window; `panel_access` gives a link that opens the
+the question in the chat and in the window, answered in the window (with `PHNT_CONFIRM=study` and two studies: a
+Yes clicked as the second question appears is refused, saying the question changed); `panel_access` gives a link that opens the
 browser panel on the session's port, with the latest picture.
 
 **F5 Refusals** (a second account, allowed `image` only with a lower `kv_max`): a study over `kv_max` and a

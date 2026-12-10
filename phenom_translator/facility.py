@@ -134,7 +134,8 @@ INSTRUMENT = Instrument(
     live_names=tuple(n for n in LIVE_NAMES if n not in ("instrument.lock", "panel", "session.json")),
     init_skip=("survey.json", "session_end.json"), usage_columns=("beam_on_s",),
     tools=_LazyTools(), instrument_name=profile.instrument_name,
-    lock_holder=_holder, cancel=_cancel, reach_check=_reach, interrupted=_interrupted)
+    lock_holder=_holder, cancel=_cancel, reach_check=_reach, interrupted=_interrupted,
+    repo="https://github.com/feranick/phenom_translator")    # its releases hold labt-client-phnt (labt .26)
 FAC = Facility(INSTRUMENT)
 
 

@@ -36,9 +36,12 @@ class Panel(webpanel.NetPanel):
         if request:
             api.cancel(request, by=WHERE)
 
-    def answer(self, request, yes: bool):
+    def answer(self, request, yes: bool, body: dict | None = None):
+        """The window's Yes / No (labt passes the request it showed as body) or the browser panel's: only for the
+        question shown (its question_n); otherwise refused, the error shown where the click was."""
         from . import api
-        api.confirm(request, "yes" if yes else "no", by=WHERE)
+        r = api.confirm(request, "yes" if yes else "no", by=WHERE, question_n=(body or {}).get("question_n"))
+        return r if not r.get("ok") else None
 
     def close(self):
         self.src.close()

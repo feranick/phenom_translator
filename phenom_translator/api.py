@@ -689,7 +689,9 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     return out
 
 
-def confirm(request: str, answer: str, by: str = "chat") -> dict:
+def confirm(request: str, answer: str, by: str = "chat", question_n: int | None = None) -> dict:
+    """The person's answer to the request's question now. question_n (the panels: the question they showed) refuses
+    the answer if another question is asked by then; the answer is bound to the question asked when it is given."""
     f = _folder(request)
     if f is None:
         return {"ok": False, "error": f"no request {request!r}"}
@@ -699,7 +701,11 @@ def confirm(request: str, answer: str, by: str = "chat") -> dict:
     a = str(answer).strip().lower()
     if a not in ("yes", "no"):
         return {"ok": False, "error": "answer is yes or no: the person's own answer"}
-    store.write_json(f / "answer.json", {"answer": a, "by": by, "time": time.time()})
+    if question_n is not None and st.get("question_n") is not None and int(question_n) != st.get("question_n"):
+        return {"ok": False, "error": f"the question changed since it was shown (now: {st.get('question')}): "
+                "not answered; answer the question shown now"}
+    store.write_json(f / "answer.json", {"answer": a, "by": by, "time": time.time(),
+                                         "question_n": st.get("question_n")})
     return {"ok": True, "request": f.name, "answer": a}
 
 

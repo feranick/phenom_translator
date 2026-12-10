@@ -561,7 +561,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def confirm(self, names, q: str | None = None):
         q = q or self.question(study_order({n: None for n in names}))
         where = "in the chat" + (" or in the panel on the PC" if panel_alive() else "")
-        self.state(state="awaiting_confirmation", question=q, answer_where=where)
+        # each question numbered (2026.12.10.1): an answer given for an earlier one (a click just as the question
+        # changed: the panels poll about once a second) never answers this one
+        self._qn = getattr(self, "_qn", 0) + 1
+        self.state(state="awaiting_confirmation", question=q, question_n=self._qn, answer_where=where)
         self.log(f"asking ({where}): {q}")
         ans = self.folder / "answer.json"
         end = time.time() + confirm_timeout_s()
@@ -591,6 +594,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     ans.unlink()
                 except OSError:
                     pass
+                if d.get("question_n") is not None and d.get("question_n") != self._qn:
+                    self.log(f"an answer for question {d.get('question_n')} set aside: question {self._qn} is asked")
+                    continue
                 yes = str(d.get("answer", "")).lower() in ("yes", "y", "true", "1")
                 self.results.setdefault("confirmations", []).append({"studies": names, "answer": "yes" if yes
                                                                      else "no", "by": d.get("by")})

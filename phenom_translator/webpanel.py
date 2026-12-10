@@ -79,18 +79,23 @@ const KEY = "__KEY__";
 let request = null, haveImg = "";
 const $ = id => document.getElementById(id);
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c])); }
+let note = "", noteAt = 0;            // a refused answer, shown for a few seconds
 async function post(path, body) {
-  try { await fetch(path + "?k=" + KEY, {method: "POST", headers: {"Content-Type": "application/json", "X-Phnt": "1"},
-                                         body: JSON.stringify(body)}); } catch (e) {}
+  try { const r = await fetch(path + "?k=" + KEY, {method: "POST", headers: {"Content-Type": "application/json",
+                                                   "X-Phnt": "1"}, body: JSON.stringify(body)});
+        const a = await r.json().catch(() => ({}));
+        if (a && a.ok === false) { note = a.error || "not answered"; noteAt = Date.now(); } } catch (e) {}
   refresh();
 }
 // Yes only after the question has been on screen 2 s, and only from a real click (event.detail 0: Enter or
 // Space on a focused button): two mistaken Yes clicks within ~3 s of the question (H6, K1)
 const YES_DELAY_MS = 2000;
 let asked = null, askedAt = 0, canAnswer = false;
-$("no").onclick = (e) => e.detail > 0 && request && post("/answer", {request, yes: false});
+// with the number of the question shown: an answer for a question that changed meanwhile is refused (2026.12.10.1)
+let questionN = null;
+$("no").onclick = (e) => e.detail > 0 && request && post("/answer", {request, yes: false, question_n: questionN});
 $("yes").onclick = (e) => e.detail > 0 && request && Date.now() - askedAt >= YES_DELAY_MS &&
-  post("/answer", {request, yes: true});
+  post("/answer", {request, yes: true, question_n: questionN});
 function yesButton() {
   const wait = YES_DELAY_MS - (Date.now() - askedAt);
   $("yes").disabled = !canAnswer || wait > 0;
@@ -114,8 +119,9 @@ async function refresh() {
   const gs = v.groups || [{title: "The SEM now", rows: v.rows}];      // a PC before 2026.12.04.2
   $("boxes").innerHTML = gs.map(g => box(g.title, g.rows)).join("") +
     `<fieldset><legend>Window</legend><div id="when">${esc(v.when || "")}</div></fieldset>`;
-  $("warnings").innerHTML = (v.warnings || []).map(w => `<li>${esc(w)}</li>`).join("");
-  const q = v.request; request = q.request;
+  const ws = (v.warnings || []).concat(note && Date.now() - noteAt < 8000 ? [note] : []);
+  $("warnings").innerHTML = ws.map(w => `<li>${esc(w)}</li>`).join("");
+  const q = v.request; request = q.request; questionN = q.question_n ?? null;
   $("req").textContent = q.line; $("req").className = q.level;
   $("question").textContent = q.question || "";
   const key = q.can_answer ? `${q.request} ${q.question}` : null;
@@ -178,8 +184,8 @@ class _Handler(web.Handler):
             self.server.src.stop(body.get("request"))
             return self.send_json(200, {"ok": True})
         if path == "/answer" and body.get("request"):
-            self.server.src.answer(body["request"], bool(body.get("yes")))
-            return self.send_json(200, {"ok": True})
+            r = self.server.src.answer(body["request"], bool(body.get("yes")), body.get("question_n"))
+            return self.send_json(200, r if isinstance(r, dict) and r.get("ok") is False else {"ok": True})
         self.send_json(400, {"ok": False, "error": "POST /stop {request} or /answer {request, yes}"})
 
 
@@ -211,8 +217,11 @@ class NetPanel:
     def stop(self, request):
         self.src.stop(request)
 
-    def answer(self, request, yes: bool):
-        self.src.answer(request, yes)
+    def answer(self, request, yes: bool, body: dict | None = None):
+        """labt .24 passes the page's POST (or the window's shown request) as body: its question_n is the question
+        the click was for; a refusal (another question asked by then) goes back to the page or the window."""
+        r = self.src.answer(request, yes, (body or {}).get("question_n"))
+        return r if isinstance(r, dict) and r.get("ok") is False else None
 
 
 def main(src, port: int = 0, open_browser: bool = True, close_after_s: float | None = None,

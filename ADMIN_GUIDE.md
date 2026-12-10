@@ -187,7 +187,8 @@ profile=domain,private`.
   "Also stop the request that is running" stops it too.
 - **Leaving the PC.** Lock the screen (Windows + L). Logging off or switching user ends the session's process; the
   next session or the admin page clears it, with "ended without closing" in usage.
-- **The client.** Users connect with labt-client, the client of every instrument on labt (USER_GUIDE.md; installing
+- **The client.** Users connect with labt-client, the client of every instrument on labt: the entry for any
+  instrument from labt's releases, the Phenom's own (`labt-client-phnt`) from phnt's (USER_GUIDE.md; installing
   it: [labt-client: the user's guide](https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md)). It checks the PC's certificate against the line's 16 digits before it
   sends the code, and remembers it (`~/.labt-client`; it took over what the phnt client had in `~/.phnt-client`): a
   certificate made again (`phnt admin init` on a new folder, or the PC's names or addresses changed) makes every

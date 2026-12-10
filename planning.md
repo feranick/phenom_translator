@@ -1041,3 +1041,12 @@ adminpanel, http_util, the client gone, lifecycle a facade (.9-.12); labt pinned
 the suite passes with the facility tests and a session over HTTPS (.13); labt's client_tools/phnt.json is phnt's
 (labt .22); the CHANGELOG names labt and what moved; the guides point at labt-client (.11). **Left: step 13 at the
 XL** (TESTING F1-F8: `admin init` again, the fingerprint unchanged).
+
+### Section 10: phnt's own client (2026.12.10.1, labt .26)
+
+client_tools/phnt.json in phnt's repository (made from INSTRUMENT, its test), the `client` job calling labt's
+reusable workflow at the pinned tag, `Instrument(repo=...)`, USER_GUIDE's two sources. Built here with labt .26's
+builder: the extension lists pair, check_connection and the 18 tools. Also labt .24's body: each question numbered,
+a click answers only the question it showed. **For labt's chat once 2026.12.10.1's release has its client files:**
+phnt releases labt-client-phnt; labt can stop building it and delete its copy of phnt's tool list (10.1, item 8).
+

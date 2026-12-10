@@ -19,11 +19,18 @@ updating and removing it, and what to do when something goes wrong.
 
 What matters for the Phenom:
 
-- **One instrument at a time** (most people): the entry for *any instrument* (`labt-client.mcpb` in Claude desktop;
-  the Windows setup or the one-line installer with nothing else chosen). The first time you pair it with the Phenom,
-  restart the chat app once when it says so: the app then lists the Phenom's tools.
-- **The Phenom beside another instrument at the same time:** the Phenom's own entry, `labt-client-phnt.mcpb` in
-  Claude desktop, or `--name phnt` with the installers. It is the SEM's and refuses another instrument's session.
+- **One instrument at a time** (most people): the entry for *any instrument*, from
+  [labt's releases](https://github.com/feranick/lab_translator/releases/latest) (`labt-client.mcpb` in Claude
+  desktop, `labt-client-setup.exe` on Windows, `install-labt-client.sh` on macOS and Linux). The first time you pair
+  it with the Phenom, restart the chat app once when it says so: the app then lists the Phenom's tools.
+- **The Phenom beside another instrument at the same time:** the Phenom's own entry, from
+  [phnt's releases](https://github.com/feranick/phenom_translator/releases/latest): `labt-client-phnt.mcpb` in
+  Claude desktop, `labt-client-phnt-setup.exe` on Windows, `install-labt-client-phnt.sh` on macOS and Linux. It
+  carries the Phenom's tools (no restart) and refuses another instrument's session before sending the code. It is
+  self-contained: installing or removing it never touches another instrument's entry or labt's.
+- **A second Phenom at the same time** (another PC with its own phnt, e.g. the Pure): a second entry of the Phenom's
+  program under its own name, `labt-client-phnt install --name phnt-pure` (or the one-line installer with
+  `--name phnt-pure`); it pairs only with phnt sessions.
 - **Used the phnt client before?** It is gone from 2026.12.09.12: install labt-client, which keeps the PCs you
   paired with (it reads `~/.phnt-client` once), and remove `phnt-sem` from your apps (`phnt-client uninstall`, or
   *Settings > Extensions* in Claude desktop), so that a chat does not see the Phenom twice.
