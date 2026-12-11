@@ -889,6 +889,11 @@ every point alike, means the beam stayed on the first spot (.12 moves a parked s
 scan, untried at the XL before). After it, the live view scans again, the Phenom UI is not locked. If .11 is to
 hand, the same field with it: the maps alike.
 
+**G6 An image, then the NavCam, in one request** (2026.12.10.18): `image` at the widest field, then `navcam`, then
+an `image` again. All three done; no "the operating mode changed to SelectingNavCam (the Phenom UI?)" (at 22:52 on
+10 Dec, with .17, the NavCam study stopped so). Then, during a `series` of a few frames 5 s apart, someone presses
+NavCam in the Phenom UI: the request stops, the message naming the mode, within a second or so.
+
 Results at the XL, 10 Dec (2026.12.10.4): **G1 pass** (Yes in the session window; the confirmation by "the session
 window at the PC" with its question id; no holder after), **G2 pass** (STOP in 0.21 s, 8 of 30 frames kept, cancel.json
 by the window), **G3 pass** (End session ended the request too; usage beam_on_s 80); over SSH with the panel **G1

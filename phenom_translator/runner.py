@@ -91,6 +91,30 @@ def _image_point_mm(m: dict) -> str:
 
 
 class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
+    @property
+    def allowed_modes(self) -> tuple:
+        """The operating modes the watchdog accepts now (empty: none checked, as while phnt switches the device)."""
+        return self._allowed_modes
+
+    @allowed_modes.setter
+    def allowed_modes(self, modes):
+        self._allowed_modes = tuple(modes or ())
+        self._allowed_gen = getattr(self, "_allowed_gen", 0) + 1     # a read begun before this is not judged by it
+
+    def _judge_mode(self, om, gen0: int, allowed: tuple):
+        """The watchdog's verdict on an operating mode read on its own connection: a reason to stop, or None. Only
+        when the accepted modes were the same before and after the read (2026-12-10 at the XL: a read begun while
+        phnt switched to the NavCam came back 'SelectingNavCam' just after the switch set the NavCam's modes, and
+        the request stopped as if the Phenom UI had been used), and only on the second such read in a row (the second
+        connection may lag the first by a read)."""
+        if not allowed or om is None or om in allowed or self._allowed_gen != gen0:
+            self._mode_strike = None
+            return None
+        if self._mode_strike == (gen0, om):
+            return f"the operating mode changed to {om} (the Phenom UI?)"
+        self._mode_strike = (gen0, om)
+        return None
+
     def note(self, warning: str):
         """A warning for the study now running, put in its result's warnings at its end (and in the log): what the
         data cannot be trusted for, said where the result is read (2026-12-07: a white image and charged spectra
@@ -115,6 +139,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.prof = facility.apply_limits(self.prof, pol["limits"])
         self.stop = threading.Event()
         self.stop_reason = None
+        self._allowed_gen = 0
+        self._mode_strike = None
         self.allowed_modes: tuple = ()
         self.a = None
         self.found = None
@@ -187,11 +213,17 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return None
 
     def _saved_since(self, t0: float) -> list:
-        """The image and data files this request wrote since t0 (a stopped study's focus check, its first frames)."""
-        out = []
+        """The image and data files this request wrote since t0 (a stopped study's focus check, its first frames);
+        not the files of the studies before it (2026.12.10.18: a second's slack listed the study before's image)."""
+        out, earlier = [], set()
+        for r in (self.results.get("studies") or {}).values():
+            for v in (r.get("files") or {}).values() if isinstance(r, dict) else ():
+                if isinstance(v, str):
+                    earlier.add(v)
+                    earlier.add(Path(v).with_suffix(".tiff").name)
         try:
             for f in sorted(self.folder.iterdir()):
-                if f.is_file() and f.suffix.lower() in (".png", ".tiff", ".tif", ".msa") \
+                if f.is_file() and f.suffix.lower() in (".png", ".tiff", ".tif", ".msa") and f.name not in earlier \
                         and f.stat().st_mtime >= t0 - 1:
                     out.append(f.name)
         except OSError:
@@ -273,6 +305,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.trip(why)
             elif w is not None:
                 try:
+                    gen0, allowed = self._allowed_gen, self.allowed_modes
                     q = w.quick(adapter.QUIET_WHILE_RUNNING)
                     self._watch_info["reads"] += 1
                     self._beam_tick(q.get("operational_mode"))
@@ -280,8 +313,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         self.trip("the sample door opened")
                     elif q.get("instrument_mode") not in (None, "Operational"):
                         self.trip(f"the instrument left Operational ({q.get('instrument_mode')})")
-                    elif self.allowed_modes and q.get("operational_mode") not in (None,) + self.allowed_modes:
-                        self.trip(f"the operating mode changed to {q.get('operational_mode')} (the Phenom UI?)")
+                    else:
+                        why_mode = self._judge_mode(q.get("operational_mode"), gen0, allowed)
+                        if why_mode:
+                            self.trip(why_mode)
                     if q.get("read_errors"):
                         self._watch_info["read_errors"] += 1
                         self._watch_info["last_error"] = q["read_errors"]
