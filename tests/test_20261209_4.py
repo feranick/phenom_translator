@@ -9,6 +9,7 @@ import threading
 import pytest
 
 from phenom_translator import api, facility, fake, runner, store
+from helpers import run_done
 
 IMG = {"acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 200}}
 MT = {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15}}
@@ -21,13 +22,7 @@ def never(monkeypatch):
 
 
 def _done(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    t = threading.Thread(target=runner.Run(f).run, daemon=True)
-    t.start()
-    t.join(180)
-    return store.read_json(f / "results.json")["studies"]
+    return run_done(studies, timeout=180)[0]["studies"]
 
 
 def test_a_first_tile_blank_after_the_contrast_is_tried_again_after_the_beam_settles():

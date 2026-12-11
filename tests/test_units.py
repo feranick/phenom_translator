@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from phenom_translator import api, eds, fake, overlay, runner, store
+from helpers import run_done
 
 
 @pytest.fixture(autouse=True)
@@ -19,13 +20,8 @@ def never(monkeypatch):
 
 
 def _done(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    t = threading.Thread(target=runner.Run(f).run, daemon=True)
-    t.start()
-    t.join(180)
-    return store.read_json(f / "results.json"), f
+    res, f, _ = run_done(studies, timeout=180)
+    return res, f
 
 
 def _cfg(html: str) -> dict:

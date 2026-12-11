@@ -18,6 +18,7 @@ import pytest
 
 from phenom_translator import adapter, analysis, api, fake, runner, store
 from phenom_translator.runner_lock import STAGE_MEMORY
+from helpers import run_done
 
 IMG = {"acquire": {"size_px": [512, 512], "frames": 2, "hfw_um": 100}}
 
@@ -30,13 +31,7 @@ def never(monkeypatch):
 
 
 def _done(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    t = threading.Thread(target=runner.Run(f).run, daemon=True)
-    t.start()
-    t.join(180)
-    return store.read_json(f / "results.json")
+    return run_done(studies, timeout=180)[0]
 
 
 def _record(x_m, y_m):

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from phenom_translator import api, fake, overlay, plan, profile, runner, store
+from helpers import start_run
 
 IMG = {"acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 200}}
 MT = {**IMG, "kind": "montage", "eds": {"live_s": 0.5}, "montage": {"tiles": [2, 2], "overlap": 0.15, "eds_grid": [4, 4]}}
@@ -21,11 +22,7 @@ def never(monkeypatch):
 
 
 def _run(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    t = threading.Thread(target=runner.Run(f).run, daemon=True)
-    t.start()
+    f, t, _ = start_run(studies)
     return f, t
 
 

@@ -8,6 +8,7 @@ import pytest
 
 from phenom_translator import adapter, api, facility, fake, profile, runner, store
 from phenom_translator import format as fmt
+from helpers import start_run
 
 IMG = {"kind": "image", "acquire": {"size_px": [128, 96], "frames": 1}}
 
@@ -18,11 +19,7 @@ def never(monkeypatch):
 
 
 def _run(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    t = threading.Thread(target=runner.Run(f).run, daemon=True)
-    t.start()
+    f, t, _ = start_run(studies)
     return f, t
 
 

@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from phenom_translator import api, eds, fake, runner, store
+from helpers import run_done
 
 FILM_ON_GLASS = {"C": 0.88, "N": 0.07, "O": 0.025, "Cu": 0.024, "Si": 0.001}
 
@@ -26,14 +27,8 @@ def never(monkeypatch):
 
 
 def _run(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    r = runner.Run(f)
-    t = threading.Thread(target=r.run, daemon=True)
-    t.start()
-    t.join(180)
-    return store.read_json(f / "results.json")["studies"], r
+    res, _, r = run_done(studies, timeout=180)
+    return res["studies"], r
 
 
 # ---- Si, not Rb ------------------------------------------------------------------------------------------------------

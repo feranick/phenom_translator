@@ -12,6 +12,7 @@ import time
 import numpy as np
 import pytest
 
+from helpers import start_run
 from phenom_translator import adapter, api, eds, fake, runner, store
 from phenom_translator.runner_focus import _FocusMixin
 
@@ -29,12 +30,7 @@ def never(monkeypatch):
 
 
 def _run(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    r = runner.Run(f)
-    t = threading.Thread(target=r.run, daemon=True)
-    t.start()
+    f, t, _ = start_run(studies)
     return f, t
 
 

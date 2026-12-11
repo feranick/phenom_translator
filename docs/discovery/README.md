@@ -13,8 +13,9 @@ What was read and measured on the instrument before phnt was written. The conclu
 | `eds_tests2_20261123_144016/` | EDS round 2 (`scripts/eds_tests2.py`): stopping a spectrum, the spot preset, a 10-point spot grid, 960×540 scan-centre images, EdsLiveMap |
 | `eds_tests3_20261123_150632/` | EDS round 3 (`scripts/eds_tests3.py`): when spectra accumulate, and `ClearSpectrum` |
 
-Spectra are JSON (`offset` and `dispersion` in eV, `data` per channel, `metadata` as PyPhenom gave it); images are
-TIFFs written by `PyPhenom.Save`. Conditions: the C–Ni sample (C, Ni, O, P from electroless Ni–P, traces of Al, Si,
+Spectra are JSON (`offset` and `dispersion` in eV, `data` per channel, `metadata` as PyPhenom gave it); the six raw
+TIFF images (~1.5 MB) were removed from git history in 2026.12.10.15 (their metadata and conclusions remain in
+`console.txt` and `planning.md`). Conditions: the C–Ni sample (C, Ni, O, P from electroless Ni–P, traces of Al, Si,
 Cl), 15 kV, spot 5.1 (Map preset), WD 6.3 mm, HFW 877 µm, live imaging.
 
 Note for later readers: in rounds 2 and 3 several "asynchronous" spectra are running totals of the ones before them

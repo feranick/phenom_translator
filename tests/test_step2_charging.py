@@ -9,6 +9,7 @@ import time
 import pytest
 
 from phenom_translator import api, eds, fake, runner, store
+from helpers import start_run
 
 IMG = {"acquire": {"size_px": [256, 256], "frames": 1, "hfw_um": 100}}
 FILM = {"C": 0.9, "N": 0.05, "O": 0.05}
@@ -24,11 +25,7 @@ def never(monkeypatch):
 
 
 def _run(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    t = threading.Thread(target=runner.Run(f).run, daemon=True)
-    t.start()
+    f, t, _ = start_run(studies)
     return f, t
 
 

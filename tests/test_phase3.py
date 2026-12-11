@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from phenom_translator import analysis, api, fake, render, runner, store
+from helpers import run_done
 
 IMG = {"kind": "image", "acquire": {"size_px": [512, 512], "frames": 2, "hfw_um": 300}}
 
@@ -18,14 +19,8 @@ def never(monkeypatch):
 
 
 def _done(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    r = runner.Run(f)
-    t = threading.Thread(target=r.run, daemon=True)
-    t.start()
-    t.join(120)
-    return store.read_json(f / "results.json"), f
+    res, f, _ = run_done(studies, timeout=120)
+    return res, f
 
 
 def test_a_montage_is_stitched_by_its_overlaps_and_the_stage_comes_home():

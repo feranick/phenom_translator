@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from phenom_translator import api, fake, runner, store
+from helpers import run_done
 
 
 @pytest.fixture(autouse=True)
@@ -21,14 +22,8 @@ def never(monkeypatch):
 
 
 def _run(studies):
-    f = api._new_folder()
-    store.write_json(f / "request.json", {"request": f.name, "studies": studies})
-    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
-    r = runner.Run(f)
-    t = threading.Thread(target=r.run, daemon=True)
-    t.start()
-    t.join(180)
-    return store.read_json(f / "results.json"), r
+    res, _, r = run_done(studies, timeout=180)
+    return res, r
 
 
 PT = {"kind": "eds_point", "setup": {"kv": 5, "charge_reduction": "Low"},
