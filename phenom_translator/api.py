@@ -8,6 +8,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import secrets
 import sys
 import time
@@ -102,7 +103,7 @@ def _version_of(dist: str):
         return None
 
 
-def study_format() -> dict:
+def study_format(kind: str | None = None) -> dict:
     prof = profile.load()
     fr = facility.for_request({}, prof)          # a facility user's template shows that account's own caps
     st = tool_status()
@@ -117,6 +118,22 @@ def study_format() -> dict:
         used = {b for v in out["kinds"].values() for b in (v.get("blocks") or ())}
         if used and isinstance(out.get("blocks"), dict):
             out["blocks"] = {b: v for b, v in out["blocks"].items() if b in used}    # and only the blocks they use
+        if isinstance(out.get("example"), dict):
+            out["example"] = {n: ex for n, ex in out["example"].items() if ex.get("kind") in out["kinds"]}
+    if kind and isinstance(out.get("kinds"), dict):
+        avail = list(out["kinds"])
+        req = [x.strip() for x in re.split(r"[,\s]+", str(kind)) if x.strip()]
+        picked = [k for k in req if k in out["kinds"]]
+        unknown = [k for k in req if k not in out["kinds"]]
+        out["kinds"] = {k: out["kinds"][k] for k in picked}
+        used = {b for v in out["kinds"].values() for b in (v.get("blocks") or ())}
+        if isinstance(out.get("blocks"), dict):
+            out["blocks"] = {b: v for b, v in out["blocks"].items() if b in used}
+        if isinstance(out.get("example"), dict):
+            out["example"] = {n: ex for n, ex in out["example"].items() if ex.get("kind") in picked}
+        out["all_kinds"] = avail
+        if unknown:
+            out["unknown_kinds"] = unknown
     return out
 
 
@@ -638,6 +655,30 @@ def _folder(request: str | None) -> Path | None:
 
 
 WAIT_MAX_S = 50.0      # an MCP call should come back well within the apps' tool timeouts
+
+
+def _compact_study_result(r: dict) -> dict:
+    """Trim oversized per-tile / long focus-curve arrays for LLM context while keeping full data in results.json."""
+    out = dict(r)
+    tf = out.get("tile_files")
+    if isinstance(tf, list) and len(tf) > 20:
+        out["tile_files"] = tf[:3] + [f"... ({len(tf) - 6} more in results.json)"] + tf[-3:]
+        out["tile_files_count"] = len(tf)
+    for target in (out, out.get("focus") if isinstance(out.get("focus"), dict) else None):
+        if target is None:
+            continue
+        cv = target.get("curve")
+        if isinstance(cv, list) and len(cv) > 25:
+            step = max(1, len(cv) // 15)
+            sample = cv[::step]
+            if sample[-1] != cv[-1]:
+                sample.append(cv[-1])
+            if target is out:
+                out["curve"] = sample
+                out["curve_points"] = len(cv)
+            else:
+                out["focus"] = {**target, "curve": sample, "curve_points": len(cv)}
+    return out
 
 
 def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:

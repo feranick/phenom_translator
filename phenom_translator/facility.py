@@ -120,7 +120,17 @@ class _LazyTools:
         return self._t
 
     def list(self) -> list:
-        return self._get().list()          # descriptions cleaned by labt (.22): the same on Python 3.12 and 3.13
+        out = []
+        for t in self._get().list():
+            if t.get("name") == "instrument":
+                desc = ("status: the instrument now, read only (instrument and operational mode, door, sample holder, "
+                        "stage position and stroke, kV, spot, emission, WD, HFW, SED, vacuum / charge reduction, "
+                        "exclusive access, EDS detector temperature, health, PPI licenses; summary.can_image, "
+                        "eds_ready, warnings). In a facility session only action 'status' answers.")
+                out.append({**t, "description": desc})
+                continue
+            out.append(t)
+        return out          # descriptions cleaned by labt (.22): the same on Python 3.12 and 3.13
 
     def call(self, name: str, args: dict) -> dict:
         return self._get().call(name, args)

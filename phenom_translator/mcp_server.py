@@ -26,51 +26,32 @@ except ImportError:  # 1.x
     from mcp.server.fastmcp.exceptions import ToolError
     _V2 = False
 
-INSTRUCTIONS = """phenom-translator (phnt) runs SEM studies on a Thermo Scientific Phenom XL with EDS, through
-PyPhenom on the instrument PC, while a person can watch (the panel on the PC) and stop it.
-This is phase 5: surveys of a holder's stubs (below), and it runs `image` (an SEM image at the current spot, or one at each stage point, with kV, spot, WD,
-field width, detector (BSD or SED) and frames as asked, focusing first if a focus block says so), `navcam` (a NavCam
-image, or the Phenom's overview), `move` (the stage to an offset from the start, back to it, or a new start with
-stay), `focus` (the Phenom's autofocus, fine, a fixed WD, or a focus curve), `montage` (tiles centred on the start,
-stitched by phnt: one mosaic), `series` (images at one spot over time: drift and brightness), `calibration` (grid:
-pixel size, rotation and the stage axes on a grid of known pitch; stage_repeatability; eds_energy: the EDS energy
-axis from known elements, kept per kV), `particles` (sizes, shapes and stage positions from one BSD image; a CSV;
-with an eds block, a spot spectrum on each particle and its elements), `eds_point` (an image, then EDS spectra at
-spots in it, or over the field) and `eds_grid` (an image, then spot spectra on a grid: element maps). EDS gives raw
-spectra (.msa), peaks, the elements identified (with what else a peak could be), net counts per element, and an
-approximate standardless composition (wt%/at% with absorption correction; full calibrated quantification needs
-Thermo's Spectroscopy license — always report compositions as approximate). A spectrum cannot be stopped early: STOP waits for the one in progress. It moves the sample under the SEM or
-the NavCam when a study needs it. Stage positions are offsets in µm from where the stage was when the request
-started; at the end the stage goes back there (unless a move stayed) and the sample under the device it was under.
-An image without points is taken where the stage is (after a move or a points study, where that ended): give
-points [[0, 0]] for the start. Stage +y moves the view up in the image. Switching NavCam <-> SEM takes ~30 s each
-way.
-Only these tools reach the instrument. Never use scripts, shell commands or PyPhenom directly: they bypass phnt's
+INSTRUCTIONS = """phenom-translator (phnt, phase 5) runs SEM and EDS studies on a Thermo Scientific Phenom XL through
+PyPhenom on the instrument PC, while a person can watch (the PC panel) and stop it. Call study_format(kind=...) for
+the exact schema of any kind (`image`, `navcam`, `move`, `focus`, `montage`, `series`, `calibration`, `particles`,
+`eds_point`, `eds_grid`, `select`, `wake`). EDS gives raw spectra (.msa), peaks, identified elements, net counts,
+and an approximate standardless composition (wt%/at% with absorption correction; full calibrated quantification
+needs Thermo's Spectroscopy license — always report compositions as approximate). A spectrum cannot stop early:
+STOP waits for the one in progress. Stage positions are µm offsets from home (+x right, +y up; scan_center/eds.spots
+are fractions of field width, +y down); settings and stage are restored at the end (unless a move stayed). Switching
+NavCam <-> SEM takes ~30 s each way.
+
+Only these tools reach the instrument. Never use scripts, shell commands, or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
-Workflow: study_format once (kinds, blocks, units, ranges, presets, limits); instrument status (summary.can_image,
-warnings); write {name: study}; validate_studies and fix every error (each says the fix); run_studies; then
-study_status until the state is final (done, stopped, failed, refused, not_confirmed); get_image to look.
-Confirmation: when study_status says awaiting_confirmation, show its question to the person word for word and call
-confirm only with the person's own answer, never on your own. The person may answer in the panel instead: if you
-can keep working while they read it, call study_status with wait_s 50 (again while it is not final), and report the
-result when it comes; otherwise end your turn with the question, and when they reply (an answer, or "done in the
-panel"), confirm with their answer or call study_status with wait_s.
-STOP: cancel, at any time; also when the person asks to stop.
-Panel from the person's own computer: when they ask for it, panel_access gives a one-time link (with its code)
-and the certificate's fingerprint: give both (the link is for them only; never open it yourself).
-At the end the runner puts kV, spot, field width, WD, the stage and the device back as it found them; report what
-study_status says.
-Studies run in the order of their names (numbers as numbers): number them (1_..., 2_...) when the order matters.
-Surveys (phase 5): to go through the stubs loaded in a holder, see survey_format: holder_map, one NavCam overview,
-then start_survey (the operator's one Yes for the whole survey), then run_studies(..., survey=<id>) with each
-study's stub, survey_status, end_survey. Inside a survey no question is asked: never present a survey's steps as
-approved by anyone but the person who answered its question.
-Conventions: scan_center as fractions of the field width (+x right, +y down); kV positive; presets by name
-(setup.kv "Analysis", setup.spot "Map"). Limits come from the profile a person reviewed; the LLM cannot change them:
-give the person the command (phnt profile set KEY VALUE) when a limit is in the way. Units: µm, mm, kV, s.
-Facility PC: study_format's status.facility says whom you act for. As a facility user, the admin's policy sets the
-kinds and caps: a refusal that names the facility's policy or ends "ask the instrument's admin" means tell the person
-to ask the instrument's admin (never try to get round it); only this account's own requests are reachable."""
+
+Workflow: study_format once (use `kind` to save context); instrument status (summary.can_image, warnings); write
+{name: study} (number names 1_..., 2_... when order matters); validate_studies and fix every error; run_studies;
+study_status(request, wait_s=50) until final (done, stopped, failed, refused, not_confirmed); get_image to look.
+Confirmation: when study_status says awaiting_confirmation, show its question word for word and call confirm only
+with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
+STOP: cancel at any time. Panel from another computer: panel_access only when asked (give link and fingerprint;
+never open it yourself). Surveys: see survey_format (holder_map, NavCam overview, start_survey for one Yes,
+run_studies(..., survey=<id>), survey_status, end_survey).
+
+Limits come from the profile a person reviewed (phnt profile set KEY VALUE); units: µm, mm, kV, s. On a facility
+PC (status.facility), the admin's policy sets kinds and caps: a refusal naming the facility's policy or ending
+"ask the instrument's admin" means tell the person to ask the admin (never work around it); only this account's
+requests are reachable."""
 
 # A facility user's session (labt's, `phnt session`): what its chat reads, and the tools it serves
 SESSION_INSTRUCTIONS = """phnt session: a Thermo Phenom SEM (its name: pair's instrument_name) at a shared facility, through a session the person started at
@@ -138,11 +119,12 @@ server.tool = _tool_said
 
 
 @server.tool()
-def study_format() -> dict:
+def study_format(kind: str = "") -> dict:
     """The study format (kinds with the phase that runs them, blocks with types, units, ranges and defaults,
     conventions, an example), this instrument's ranges, presets, limits and licenses from its profile, and phnt's
-    status (version, phase, mode, whether the profile is reviewed)."""
-    return api.study_format()
+    status (version, phase, mode, whether the profile is reviewed). Optional kind (e.g. 'image' or
+    'image,eds_point') returns only those kinds and their blocks."""
+    return api.study_format(kind=kind or None)
 
 
 @server.tool()
@@ -219,7 +201,10 @@ def study_status(request: str = "", wait_s: float = 0) -> dict:
     what was put back at the end. The newest request when none is given. wait_s (up to 50): wait until the request
     is final or asks a new question; use it after showing the question (the person may answer in the panel) and
     while it runs, instead of calling again and again."""
-    return api.study_status(request or None, wait_cap(float(wait_s or 0)))
+    res = api.study_status(request or None, wait_cap(float(wait_s or 0)))
+    if isinstance(res, dict) and isinstance(res.get("results"), dict):
+        res = {**res, "results": {n: api._compact_study_result(r) for n, r in res["results"].items()}}
+    return res
 
 
 @server.tool()
