@@ -4,11 +4,9 @@
   beam is waited for and the contrast tried once more; still blank, the montage stops instead.
 - the facility's refusal put the account (DOMAIN\\name) through re.sub as a replacement string: PC\\nina gave a line
   break, PC\\1x an error. The replacement is a function now."""
-import threading
-
 import pytest
 
-from phenom_translator import api, facility, fake, runner, store
+from phenom_translator import facility, fake
 from helpers import run_done
 
 IMG = {"acquire": {"size_px": [256, 160], "frames": 1, "hfw_um": 200}}

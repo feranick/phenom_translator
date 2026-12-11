@@ -169,3 +169,19 @@ def test_eds_choice_fields_reject_invalid_values():
         assert not r_bad["ok"] and any(key in e for e in r_bad["errors"]), r_bad
         r_good = v({**base, "eds": {**base["eds"], key: good}})
         assert r_good["ok"], r_good
+
+
+def test_study_format_filtered_always_has_example(monkeypatch):
+    """A filtered study_format (by kind= or facility allowed kinds) never returns an empty example."""
+    from phenom_translator import facility
+    for k in F.KINDS:
+        d = api.study_format(kind=k)
+        assert d["example"], f"empty example for kind={k!r}"
+    assert set(api.study_format(kind="image")["example"]) == {"overview"}
+    assert set(api.study_format(kind="eds_point")["example"]) == {"three_spots"}
+    assert api.study_format(kind="montage")["example"] == F.EXAMPLE
+    orig = facility.for_request
+    monkeypatch.setattr(facility, "for_request", lambda s, p: {
+        **orig(s, p), "mode": "user", "effective": {"allowed": True, "kinds": ["navcam", "focus"]},
+    })
+    assert api.study_format()["example"] == F.EXAMPLE

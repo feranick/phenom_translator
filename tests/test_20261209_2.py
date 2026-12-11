@@ -8,8 +8,6 @@
 - the question named 17.70 mm 'last in focus' on a holder whose face focuses at 9.23 mm: a WD found at a request's
   start (kept since J5) is now said as what it is;
 - fixed_wd with setup.wd_mm (no focus.wd_mm) asked 'WD None mm': it uses setup.wd_mm, and neither is refused."""
-import threading
-
 import numpy as np
 import pytest
 

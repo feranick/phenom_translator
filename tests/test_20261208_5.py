@@ -5,13 +5,11 @@
   (BEAM_SETTLE_S) before counting, and a first repeat still low is said;
 - 4 cps at 1.72 keV on glass was named Rb La: an uncommon element's unconfirmed L or M line gives way to a common
   element's K line about as close (Si Ka)."""
-import threading
 import time
 
-import numpy as np
 import pytest
 
-from phenom_translator import api, eds, fake, runner, store
+from phenom_translator import eds, fake, runner
 from helpers import run_done
 
 FILM_ON_GLASS = {"C": 0.88, "N": 0.07, "O": 0.025, "Cu": 0.024, "Si": 0.001}

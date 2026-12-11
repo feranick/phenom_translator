@@ -2,8 +2,6 @@
 way left, and setup.charge_reduction, validated, was never applied outside a survey (the operator found no switch in
 the UI: under Advanced). Now applied, said in the question, put back at the end. And the status message is cleared
 when a study starts ('waiting for the image signal' stood through 24 studies)."""
-import threading
-
 import pytest
 
 from phenom_translator import api, fake, runner, store

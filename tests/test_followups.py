@@ -1,6 +1,5 @@
 """2026.12.04.1: follow-ups of the U tests and the open items: a request whose runner was ended (a log-off) is marked
 interrupted; the session's start check; the autofocus fallback; survey additions; a region on the NavCam image."""
-import json
 import os
 import time
 

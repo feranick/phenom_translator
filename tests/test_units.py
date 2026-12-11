@@ -3,12 +3,11 @@ weight %, with a selector): each point's values and the physics carried in the p
 finds the kV, the families and the live time in the run's own files."""
 import json
 import re
-import threading
 
 import numpy as np
 import pytest
 
-from phenom_translator import api, eds, fake, overlay, runner, store
+from phenom_translator import eds, fake, overlay, runner, store
 from helpers import run_done
 
 

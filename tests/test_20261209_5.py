@@ -10,13 +10,12 @@
 - packed grains touched and were counted as few 'particles': touching blobs are split (watershed), lines (a grid,
   a scratch) are not."""
 import math
-import threading
 import time
 
 import numpy as np
 import pytest
 
-from phenom_translator import adapter, analysis, api, fake, runner, store
+from phenom_translator import adapter, analysis, fake, runner, store
 from phenom_translator.runner_lock import STAGE_MEMORY
 from helpers import run_done
 

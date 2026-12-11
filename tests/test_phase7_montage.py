@@ -2,7 +2,6 @@
 stitched, drawn on the mosaic and on its 3D page."""
 import json
 import re
-import threading
 
 import numpy as np
 import pytest

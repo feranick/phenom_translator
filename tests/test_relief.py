@@ -7,7 +7,7 @@ import threading
 import numpy as np
 import pytest
 
-from phenom_translator import analysis, api, fake, images, relief, render, runner, store
+from phenom_translator import analysis, api, fake, images, relief, runner, store
 from helpers import run_done
 
 IMG = {"acquire": {"size_px": [256, 256], "frames": 2, "hfw_um": 200}}

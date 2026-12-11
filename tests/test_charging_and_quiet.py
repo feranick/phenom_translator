@@ -7,7 +7,6 @@
 - an image still saturated or black after the automatic contrast says so in the study's warnings."""
 import os
 import threading
-import time
 
 import numpy as np
 import pytest

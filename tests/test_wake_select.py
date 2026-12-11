@@ -1,7 +1,6 @@
 """2026.12.07.1 on the fake XL: a wake study (Activate, Standby -> Operational) before anything is read, asked like
 any other study; a select study (the sample under the SEM or the NavCam, left there); the status no longer sends an
 LLM to the Phenom UI for what phnt does itself."""
-import threading
 import time
 
 import pytest

@@ -2,8 +2,6 @@
 (with 2 % Cr) or of nickel-phosphorus; its spectra come from fake.eds_spectrum (bremsstrahlung, K/L/M lines through
 the detector's window, Si escape peaks, Poisson counts) on an axis reading 12 eV low, as the XL's did (Q18)."""
 import math
-import sys
-import threading
 import time
 
 import numpy as np
@@ -670,7 +668,7 @@ def test_a_relief_page_without_layers_is_as_before():
 
 def test_an_eds_grid_with_topography_takes_its_heights_from_the_bsd_slopes():
     # phase 7, step 3: two images more at the field (EastWest, NorthSouth), the page's heights from them
-    from phenom_translator import format as fmt, plan
+    from phenom_translator import plan
     res, f = _done({"gr": {**IMG, "kind": "eds_grid", "eds": {"live_s": 0.5},
                            "eds_grid": {"grid": [8, 8], "relief": "topography"}}})
     g = res["studies"]["gr"]

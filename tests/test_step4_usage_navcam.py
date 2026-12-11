@@ -3,9 +3,7 @@
   the usage line (requests and sessions), the CSV and the admin page;
 - a plain NavCam image mapped to the stage by the holder's socket holes found on it, so move.image takes a point on
   it (fitted when it is taken, or on the first move for older images). Checked on the 7 Dec NavCam image."""
-import json
 import math
-import threading
 from pathlib import Path
 
 import numpy as np

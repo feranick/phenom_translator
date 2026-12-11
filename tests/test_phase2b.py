@@ -2,7 +2,6 @@
 sample moved under the SEM or the NavCam and back, the SED, STOP during a move, the limits."""
 import json
 import math
-import threading
 import time
 
 import pytest

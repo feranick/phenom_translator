@@ -299,6 +299,13 @@ EXAMPLE = {
 }
 
 
+def _example_for(kinds) -> dict:
+    """The examples of these kinds; never empty (a format without an example leaves a model guessing the shape of a
+    study)."""
+    out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in kinds}
+    return out or dict(EXAMPLE)
+
+
 def study_format(prof: dict) -> dict:
     blocks = {b: ({k: f.describe(prof) for k, f in fields.items()} if fields else
                   {"(list)": {"type": "pairs", "unit": "µm", "doc": "stage offsets [[x_um, y_um], ...] from home"}})

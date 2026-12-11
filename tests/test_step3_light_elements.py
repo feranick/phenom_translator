@@ -4,8 +4,6 @@
 - an approximate composition in every spectrum's result (pile-up taken off);
 - a light_elements calibration (Kapton, melamine): N and O detector efficiency against C, kept per kV;
 - a peak no given element explains: its likely line said (the carbon films' 0.93 keV peak: Cu La)."""
-import threading
-
 import pytest
 
 from phenom_translator import api, eds, fake, runner, store
