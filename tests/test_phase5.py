@@ -68,6 +68,7 @@ def _approved(sv=SV):
     assert "without asking again" in st["question"] and "nobody at the microscope" in st["question"]
     assert api.confirm(r["request"], "yes")["ok"]
     _wait(r["request"], ("done",))
+    _free()               # "done" is written just before the lock goes (a flaky busy refusal on 3.13, 2026-12-10)
     return r["survey"]
 
 

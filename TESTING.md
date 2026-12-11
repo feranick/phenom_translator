@@ -882,6 +882,13 @@ shows no holder; `instrument.lock` and `instrument.lock.lock` are in `live\`.
 still has the study, `stopped`, `points_done` 0. Then a `particles` request with EDS: End session; the usage line's
 `acquisition_s` is above 0.
 
+**G5 An EDS grid with the beam kept parked between its spots** (2026.12.10.12 on): an `eds_grid` of 6 x 6 at 0.5 s
+on a field with two phases side by side (a Cu grid on carbon tape, a steel particle on carbon). The element maps show
+the field's structure: the Cu (or Fe) map bright where the image is, C where the tape is; a map with no structure,
+every point alike, means the beam stayed on the first spot (.12 moves a parked spot without going back to the
+scan, untried at the XL before). After it, the live view scans again, the Phenom UI is not locked. If .11 is to
+hand, the same field with it: the maps alike.
+
 Results at the XL, 10 Dec (2026.12.10.4): **G1 pass** (Yes in the session window; the confirmation by "the session
 window at the PC" with its question id; no holder after), **G2 pass** (STOP in 0.21 s, 8 of 30 frames kept, cancel.json
 by the window), **G3 pass** (End session ended the request too; usage beam_on_s 80); over SSH with the panel **G1

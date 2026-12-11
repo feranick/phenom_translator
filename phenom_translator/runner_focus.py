@@ -306,7 +306,7 @@ class _FocusMixin:
         """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
         neighbouring pixels correlate in an image of something, not in noise. A saturated frame gets the automatic
         contrast once. The field is put back after. No detail within timeout_s: a warning, and the study goes on."""
-        t0, checks, corr, cb_done, beam = time.time(), 0, None, False, None
+        t0 = time.time()
         hfw0 = self.a.hfw()["hfw_m"]
         lo, hi = self.a.hfw().get("range_m") or (0, hfw_um * 1e-6)
         self.changed.add("hfw_m")

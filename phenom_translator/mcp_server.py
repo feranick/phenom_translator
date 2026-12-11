@@ -33,8 +33,9 @@ the exact schema of any kind (`image`, `navcam`, `move`, `focus`, `montage`, `se
 and an approximate standardless composition (wt%/at% with absorption correction; full calibrated quantification
 needs Thermo's Spectroscopy license — always report compositions as approximate). A spectrum cannot stop early:
 STOP waits for the one in progress. Stage positions are µm offsets from home (+x right, +y up; scan_center/eds.spots
-are fractions of field width, +y down); settings and stage are restored at the end (unless a move stayed). Switching
-NavCam <-> SEM takes ~30 s each way.
+are fractions of field width, +y down); settings and stage are restored at the end (unless a move stayed). An image
+without points is taken where the stage is (after a move or a points study, where that ended): points [[0, 0]] for
+the start. Switching NavCam <-> SEM takes ~30 s each way.
 
 Only these tools reach the instrument. Never use scripts, shell commands, or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
@@ -46,9 +47,11 @@ Confirmation: when study_status says awaiting_confirmation, show its question wo
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
 STOP: cancel at any time. Panel from another computer: panel_access only when asked (give link and fingerprint;
 never open it yourself). Surveys: see survey_format (holder_map, NavCam overview, start_survey for one Yes,
-run_studies(..., survey=<id>), survey_status, end_survey).
+run_studies(..., survey=<id>), survey_status, end_survey); inside a survey no question is asked: never present its
+steps as approved by anyone but the person who answered its question.
 
-Limits come from the profile a person reviewed (phnt profile set KEY VALUE); units: µm, mm, kV, s. On a facility
+Limits come from the profile a person reviewed; you cannot change them: when one is in the way, give the person the
+command (phnt profile set KEY VALUE). Units: µm, mm, kV, s. On a facility
 PC (status.facility), the admin's policy sets kinds and caps: a refusal naming the facility's policy or ending
 "ask the instrument's admin" means tell the person to ask the admin (never work around it); only this account's
 requests are reachable."""

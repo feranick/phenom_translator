@@ -581,7 +581,7 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
     if threshold in ("low", "dim"):
         # the scan's bands out (a grid's bars running across the field would go too: only with "low")
         rp = np.percentile(s, 10, axis=1)
-        rpm = ndimage.median_filter(rp, size=31, mode="nearest")
+        rpm = running_median(rp, 15)
         s = s - rpm[:, None] + float(np.median(rpm))
     lo, hi = float(s.min()), float(s.max())
     if threshold in (None, "auto"):
@@ -642,6 +642,16 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
              if kept else {"count": 0})
     return {"particles": kept, "stats": stats, "threshold": round(t, 4), "found": n, "edge_dropped": edge,
             "small_dropped": small, "more_than_max": max(0, len(out) - max_particles), "labels": lab}
+
+
+def running_median(v, half: int):
+    """The median of v over i-half..i+half at each i, the window shortened at the ends (not padded): scipy's filter
+    inside, the ends' few windows one by one (2026.12.10.14: .12's mode "nearest" padded them with the end value)."""
+    v = np.asarray(v, dtype=float)
+    out = ndimage.median_filter(v, size=2 * half + 1, mode="nearest")
+    for i in sorted({*range(min(half, len(v))), *range(max(0, len(v) - half), len(v))}):
+        out[i] = np.median(v[max(0, i - half):i + half + 1])
+    return out
 
 
 def _inside_point(m: np.ndarray, cx: float, cy: float) -> tuple[int, int]:
