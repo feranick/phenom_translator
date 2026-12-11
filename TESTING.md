@@ -894,6 +894,13 @@ an `image` again. All three done; no "the operating mode changed to SelectingNav
 10 Dec, with .17, the NavCam study stopped so). Then, during a `series` of a few frames 5 s apart, someone presses
 NavCam in the Phenom UI: the request stops, the message naming the mode, within a second or so.
 
+Results at the XL, 10 Dec (2026.12.10.18, labt 2026.12.10.18): **G6 first part pass**, run_20261210_233658_5dce4f,
+done, 3 of 3 (and run_20261210_232337_5ebe5e before it): `1_wide_before` 877 µm, autofocus WD 11.17 mm; `2_navcam`
+31 s, 47 socket holes placing it on the stage (rms 0.23 mm, worst 0.55 mm); `3_wide_after` 877 µm, the same top-left
+corner (-8.3756, -2.6840) mm as before the NavCam. 189 s in all, most of it the vacuum settling after the move back
+under the SEM; live SEM, WD, field, contrast and brightness put back. Run through the client's generic tools, all
+reaching the SEM with two other instruments paired. Second part (a switch in the Phenom UI during a series): not yet.
+
 Results at the XL, 10 Dec (2026.12.10.4): **G1 pass** (Yes in the session window; the confirmation by "the session
 window at the PC" with its question id; no holder after), **G2 pass** (STOP in 0.21 s, 8 of 30 frames kept, cancel.json
 by the window), **G3 pass** (End session ended the request too; usage beam_on_s 80); over SSH with the panel **G1
