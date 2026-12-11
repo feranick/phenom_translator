@@ -745,7 +745,7 @@ class _FocusMixin:
         lo, hi = (v * 1e-3 for v in self.prof["ranges"]["wd_mm"])
         wds = [min(hi, max(lo, wd0 - r + 2 * r * i / (n - 1))) for i in range(n)]
         acq = {"size_px": [256, 256], "frames": 1, "detector": (s.get("setup") or {}).get("detector", "All")}
-        scores, imgs = [], []
+        scores, best_score, best_img = [], float("-inf"), None
         for wd in wds:
             self.check()
             self.a.set_wd(wd)
@@ -755,8 +755,10 @@ class _FocusMixin:
             a = np.asarray(img, dtype=float)
             if a.ndim == 3:
                 a = a.mean(axis=-1)
-            scores.append(_runner_mod().sharpness(a))
-            imgs.append(a)
+            sc = _runner_mod().sharpness(a)
+            scores.append(sc)
+            if best_img is None or sc > best_score:
+                best_score, best_img = sc, a
         i = int(np.argmax(scores))
         toward = None
         if r >= 1e-3 and n >= 9 and min(i, n - 1 - i) <= 1:
@@ -794,7 +796,7 @@ class _FocusMixin:
             snr = None
             try:
                 from . import analysis
-                snr = round(float(analysis.tile_metrics(imgs[int(np.argmax(scores))]).get("snr", 99.0)), 1)
+                snr = round(float(analysis.tile_metrics(best_img).get("snr", 99.0)), 1)
             except Exception:  # noqa: BLE001 - the plain warning then
                 pass
             if snr is not None and snr < self.NOISE_SNR:

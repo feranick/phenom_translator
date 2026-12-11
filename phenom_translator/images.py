@@ -168,18 +168,17 @@ NAVCAM_FIELD_MM = 99.6     # a plain NavCam image's width on the holder, when it
 MIN_SOCKETS = 6
 
 
-def _disk_ring_means(g, r: float):
-    """The mean of g over a disk of radius r and over the ring 1.4r-2.2r around each pixel (FFT convolution,
-    scipy.signal.fftconvolve; outside the image counts as 0)."""
+def _disk_ring_diff(g, r: float):
+    """Mean over the ring 1.4r-2.2r minus mean over the disk of radius r around each pixel, in one FFT convolution."""
     import numpy as np
     from scipy.signal import fftconvolve
     R = int(math.ceil(2.2 * r))
     yy, xx = np.mgrid[-R:R + 1, -R:R + 1]
     d = np.hypot(xx, yy)
-    out = []
-    for k in ((d <= r).astype(float), ((d >= 1.4 * r) & (d <= 2.2 * r)).astype(float)):
-        out.append(fftconvolve(np.asarray(g, dtype=float), k / k.sum(), mode="same"))
-    return out
+    kd = (d <= r).astype(float)
+    kr = ((d >= 1.4 * r) & (d <= 2.2 * r)).astype(float)
+    k = kr / kr.sum() - kd / kd.sum()
+    return fftconvolve(np.asarray(g, dtype=float), k, mode="same")
 
 
 def find_holes(img, mm_per_px: float, hole_d_mm: float = HOLE_D_MM, max_n: int = 200) -> list:
@@ -191,10 +190,10 @@ def find_holes(img, mm_per_px: float, hole_d_mm: float = HOLE_D_MM, max_n: int =
     if g.ndim == 3:
         g = g[..., :3].mean(axis=2)
     r = max(2.0, hole_d_mm / 2.0 / mm_per_px)
-    dm, rm = _disk_ring_means(g, r)
-    score = rm - dm
-    n_top = int(10 * r * r)
-    top = np.sort(score.ravel())[-n_top:]
+    score = _disk_ring_diff(g, r)
+    flat = score.ravel()
+    n_top = min(int(10 * r * r), flat.size)
+    top = np.partition(flat, flat.size - n_top)[-n_top:]
     thr = max(8.0, 0.35 * float(np.median(top)))
     ys, xs = np.nonzero(score > thr)
     taken, sep2 = [], (3.0 * r) ** 2

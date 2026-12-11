@@ -59,12 +59,13 @@ class _EdsMixin:
             return acq["size_px"]
         return None
 
-    def _park(self, x: float, y: float, size_px, settle_s: float | None = None) -> dict:
+    def _park(self, x: float, y: float, size_px, settle_s: float | None = None,
+              frame_px=None, read_sem: bool = True) -> dict:
         """The beam parked at (x, y) for a spot spectrum, and what the Phenom reads back: the scan mode must read
         Spot (waited for up to 3 s), then EDS_SETTLE_S more. L2 at the XL (2026-12-02): spot spectra on a crystal
         and on bare carbon came out alike, as if the field were still scanned; the readback says what happened."""
         t0 = time.time()
-        frame = size_px
+        frame = size_px or frame_px
         if not frame:                       # the live view's frame, as the spots were placed in it
             try:
                 now = self.a.viewing_mode()
@@ -77,10 +78,12 @@ class _EdsMixin:
             time.sleep(0.1)
             seen = self.a.viewing_mode()
         time.sleep(self.EDS_SETTLE_S if settle_s is None else settle_s)
-        try:
-            sem = self.a.sem_mode()
-        except Exception:  # noqa: BLE001 - a readback for the record only
-            sem = None
+        sem = None
+        if read_sem:
+            try:
+                sem = self.a.sem_mode()
+            except Exception:  # noqa: BLE001 - a readback for the record only
+                sem = None
         beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
                 "size_px": seen.get("size_px"), "scale": seen.get("scale"), "frames": seen.get("frames"),
                 "frame_px": list(frame), "supported": seen.get("supported"), "sem_mode": sem,
@@ -244,12 +247,16 @@ class _EdsMixin:
                 "method": e.get("method") or "phenom",
                 "elements": e.get("elements") or None}
 
-    def _spectrum_out(self, tag: str, sp: dict, kv: float, e: dict, title: str, extra: dict | None = None) -> dict:
+    def _spectrum_out(self, tag: str, sp: dict, kv: float, e: dict, title: str, extra: dict | None = None,
+                      analysis_res: dict | None = None) -> dict:
         """The spectrum analysed and written: .msa, a JSON of the analysis, a PNG. Returns what the results show."""
         from . import eds, render
         sp.setdefault("kv", kv)
-        corr = self.eds_corr(sp.get("kv") or kv)
-        r = eds.analyse(sp, elements=e["elements"], corr=corr)
+        if analysis_res is not None:
+            r = analysis_res
+        else:
+            corr = self.eds_corr(sp.get("kv") or kv)
+            r = eds.analyse(sp, elements=e["elements"], corr=corr)
         eds.write_msa(self.folder / f"{tag}.msa", sp, title=title)
         render.png(self.folder / f"{tag}.png", eds.plot(sp, r, title=title))
         keep = {k: v for k, v in r.items() if not k.startswith("_")}
@@ -287,8 +294,8 @@ class _EdsMixin:
                               "same vacuum")
         if sp.get("stability"):
             out["stability"] = sp["stability"]
-        ch = eds.charging_signs(sp, float(kv), sp.get("stability"))     # the beam's kV as set, not the spectrum's
         end = eds.continuum_end_kev(sp, float(kv))
+        ch = eds.charging_signs(sp, float(kv), sp.get("stability"), end_kev=end)  # the beam's kV as set, not the spectrum's
         if end is not None:
             out["continuum_end_kev"] = end      # every spectrum: what a sound sample gives, for the threshold (E3)
         if ch:
@@ -503,7 +510,7 @@ class _EdsMixin:
                 maps[el][j, i] = v
         tag = f"{name}_sum"
         o = self._spectrum_out(tag, dict(total, kv=total.get("kv") or kv), kv, e,
-                               f"{name}: sum of {nx} x {ny} points, {kv:g} kV")
+                               f"{name}: sum of {nx} x {ny} points, {kv:g} kV", analysis_res=r_sum)
         o.pop("_result")
         np.save(self.folder / f"{name}_maps.npy", np.stack([maps[el] for el in names]) if names else np.zeros((0, ny, nx)))
         render.png(self.folder / f"{name}_maps.png",
@@ -584,23 +591,33 @@ class _EdsMixin:
         return out
 
     def _count_grid(self, s, acq, xs, ys, e, each=None, total=None):
-        """A spot spectrum at each point of a grid on the field now (snake order: shorter beam jumps), the beam back
-        to scanning after each and at the end. Returns ({(i, j): counts}, (ny, nx) total counts, the running sum
-        spectrum, the first point's beam readback, points done); each(done, i, j) after every point."""
+        """A spot spectrum at each point of a grid on the field now (snake order: shorter beam jumps), the beam kept
+        parked between consecutive spots and returned to scanning at the end (and on error/stop). Returns
+        ({(i, j): counts}, (ny, nx) total counts, the running sum spectrum, the first point's beam readback, points
+        done); each(done, i, j) after every point."""
         nx, ny = len(xs), len(ys)
         cube, counts_map, done, first_beam = {}, np.zeros((ny, nx)), 0, None
+        spot_frame = self._spot_frame(s, acq)
+        frame_px = spot_frame
+        if not frame_px:
+            try:
+                now = self.a.viewing_mode()
+            except Exception:  # noqa: BLE001 - the profile's then
+                now = {}
+            frame_px = now.get("size_px") if now.get("scan_mode") == "Imaging" else None
+            frame_px = frame_px or self.prof["ranges"].get("live_view_px") or [960, 540]
         try:
             for j, y in enumerate(ys):
                 order = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)
                 for i in order:
                     # the settle only at the first point: the beam moves a few µm between points (L4 at the XL,
                     # 2026-12-02: 1.5 s a point at 0.5 s live, 0.6 s of it parking)
-                    beam = self._park(xs[i], y, self._spot_frame(s, acq),
-                                      None if done == 0 else self.EDS_SETTLE_GRID_S)
+                    beam = self._park(xs[i], y, spot_frame,
+                                      None if done == 0 else self.EDS_SETTLE_GRID_S,
+                                      frame_px=frame_px, read_sem=(done == 0))
                     if done == 0:
                         first_beam = beam
                     sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
-                    self._unpark(s, acq)
                     cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
                     counts_map[j, i] = float(cube[(i, j)].sum())
                     total = dict(sp, counts=cube[(i, j)].copy()) if total is None else \
@@ -611,7 +628,7 @@ class _EdsMixin:
                         each(done, i, j)
         finally:
             try:
-                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
+                self.a.eds_scan([0.0, 0.0], spot_frame)
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
         return cube, counts_map, total, first_beam, done

@@ -248,13 +248,16 @@ def _continuum_end_threshold(spec: dict, kv: float, bin_kev: float = 0.2) -> flo
     return round(float(mid[ok[-1]] + bin_kev / 2), 2) if ok.size else None
 
 
-def charging_signs(spec: dict, kv: float, stability: dict | None = None) -> dict | None:
+_UNSET = object()
+
+
+def charging_signs(spec: dict, kv: float, stability: dict | None = None, end_kev=_UNSET) -> dict | None:
     """The two signs of a charging sample seen at the XL (2026-12-07, carbon films on glass, 5 kV, high vacuum: the
     images white or streaked): the continuum ending far below the beam energy (there ~1.2 keV at 5 kV: the charge
     slows the beam, so lines above that energy are not excited and light-element ratios are wrong), and the count
     rate falling between repeats far beyond counting statistics (there 51 500 -> 9 000 cps). None when neither."""
     signs, out = [], {}
-    end = continuum_end_kev(spec, kv)
+    end = continuum_end_kev(spec, kv) if end_kev is _UNSET else end_kev
     if end is not None:
         out["continuum_end_kev"] = end
         if end < CHARGING_END_FRACTION * kv:
@@ -581,7 +584,8 @@ def _families(elements, kv, e_lo, e_hi):
     return out
 
 
-def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr, e_min: float):
+def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr, e_min: float,
+           col_cache: dict | None = None):
     """Precompute (families, channel_mask, basis_matrix) for Gaussian family least squares."""
     e_hi = min(float(e[-1]), kv * 1000.0)
     sel = (e >= e_min) & (e <= e_hi)
@@ -589,12 +593,17 @@ def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr
     cols = []
     inv_sqrt2pi = 1.0 / math.sqrt(2.0 * math.pi)
     for el, fam, ls in fams:
-        g = np.zeros_like(e)
-        tot = sum(w for _, _, w in ls)
-        for _, le, w in ls:
-            ea = _uncorrect(le, corr)
-            s = float(fwhm(le, mn)) / 2.3548
-            g += (w / tot) * np.exp(-0.5 * ((e - ea) / s) ** 2) * (ev_per_ch * inv_sqrt2pi / s)
+        ckey = (el, fam)
+        g = col_cache.get(ckey) if col_cache is not None else None
+        if g is None:
+            g = np.zeros_like(e)
+            tot = sum(w for _, _, w in ls)
+            for _, le, w in ls:
+                ea = _uncorrect(le, corr)
+                s = float(fwhm(le, mn)) / 2.3548
+                g += (w / tot) * np.exp(-0.5 * ((e - ea) / s) ** 2) * (ev_per_ch * inv_sqrt2pi / s)
+            if col_cache is not None:
+                col_cache[ckey] = g
         cols.append(g)
     cols_T = np.column_stack(cols) if cols else None
     return fams, sel, cols_T
@@ -618,7 +627,7 @@ def _nnls_active(G: np.ndarray, t: np.ndarray, wts: np.ndarray, *, need_cov: boo
     return coef, active, cov
 
 
-def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0) -> dict:
+def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0, _col_cache: dict | None = None) -> dict:
     """Net counts per element family (the area of its lines together) by least squares on the spectrum less its
     background, weighted by 1/counts, with each family's lines Gaussian at their energies (the axis read through the
     calibration) and the detector's widths; families going negative are dropped and the fit made again. Returns
@@ -629,7 +638,7 @@ def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0) -> dict:
     kv = float(spec.get("kv") or 15.0)
     if bg is None:
         bg = background(y, e, mn)
-    fams, sel, cols_T = _basis(e, float(spec["ev_per_ch"]), kv, mn, elements, corr, e_min)
+    fams, sel, cols_T = _basis(e, float(spec["ev_per_ch"]), kv, mn, elements, corr, e_min, col_cache=_col_cache)
     live = float(spec.get("live_s") or 1.0)
     res = {"families": [], "model": bg.copy(), "chi2_per_ch": None}
     if cols_T is None:
@@ -669,12 +678,20 @@ def fit_batch(cube: dict, total: dict, elements, bg_sum, corr=None, e_min: float
                 out[el][key] = 0.0
         return out
     G = cols_T[sel]
-    bg_sel = np.asarray(bg_sum, dtype=float)[sel]
+    active_ch = G.max(axis=1) > 1e-12
+    sel_idx = np.flatnonzero(sel)[active_ch]
+    if sel_idx.size == 0:
+        for key in cube:
+            for el in names:
+                out[el][key] = 0.0
+        return out
+    G = G[active_ch]
+    bg_sel = np.asarray(bg_sum, dtype=float)[sel_idx]
     tot_counts = max(float(np.asarray(total["counts"], dtype=float).sum()), 1.0)
     fam_els = [el for el, _, _ in fams]
     for key, c in cube.items():
         y = np.asarray(c, dtype=float)
-        y_sel = y[sel]
+        y_sel = y[sel_idx]
         scale = float(y.sum()) / tot_counts
         wts = 1.0 / np.sqrt(np.maximum(y_sel, 1.0))
         coef, _, _ = _nnls_active(G, y_sel - bg_sel * scale, wts, need_cov=False)
@@ -724,7 +741,8 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
         if corr is None:
             seen = axis_offset_seen(idn)
     use = corr if corr is not None else ({"offset_ev": -seen, "gain": 1.0} if seen and abs(seen) < 40 else None)
-    f = fit(spec, names, bg=bg, corr=use)
+    col_cache: dict = {}
+    f = fit(spec, names, bg=bg, corr=use, _col_cache=col_cache)
     if not elements:
         kv = float(spec.get("kv") or 15.0)
         e_top = min(float(e[-1]), kv * 1000.0)
@@ -776,14 +794,14 @@ def analyse(spec: dict, elements=None, corr=None, z_min: float = 6.0) -> dict:
             names.append(add[1])
             idn["elements"].append({"element": add[1], "family": add[2], "line": add[3], "line_ev": add[4],
                                     "peak_ev": None, "alternatives": [], "from": "the fit's residual"})
-            f = fit(spec, names, bg=bg, corr=use)
+            f = fit(spec, names, bg=bg, corr=use, _col_cache=col_cache)
             # a family the fit leaves at nothing is not evidence: the element goes again
             if not any(fa["element"] == add[1] and fa["detected"] for fa in f["families"]):
                 names.remove(add[1])
                 idn["elements"].pop()
-                f = fit(spec, names, bg=bg, corr=use)
+                f = fit(spec, names, bg=bg, corr=use, _col_cache=col_cache)
                 break
-        f = _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any)
+        f = _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any, col_cache=col_cache)
     live = float(spec.get("live_s") or 0.0)
     real = float(spec.get("real_s") or 0.0)
     total = float(y.sum())
@@ -922,8 +940,56 @@ def approx_composition(net: dict, families: dict, kv: float, absorb: bool = True
         return {el: 0.0 for el in net}, {el: 0.0 for el in net}
     w = {el: v / tot for el, v in k.items()}
     if absorb:
+        els = [el for el in k if el in MATRIX_ONLY or el in ATOMIC_WEIGHT]
+        csc = 1.0 / math.sin(math.radians(takeoff_deg))
+        h_c = {el: 1.2 * _za(el)[1] / _za(el)[0] ** 2 for el in els}
+        # Precompute energy-dependent MACs and detector efficiencies once outside the PDH iteration loop
+        pre: dict[str, tuple[float, list[tuple[float, dict[str, float]]]] | None] = {}
+        for el in k:
+            d = lines_for(el).get(families.get(el, "K"))
+            ec = (d["edge_ev"] / 1000.0) if d else None
+            if not d or kv <= ec or not els:
+                pre[el] = None
+                continue
+            sigma = 4.5e5 / (kv ** 1.65 - ec ** 1.65)
+            rows = []
+            ok = True
+            for _, le, lw in d["lines"]:
+                e_kev = le / 1000.0
+                mus = {}
+                for ab in els:
+                    m = mac(ab, e_kev)
+                    if m is None:
+                        ok = False
+                        break
+                    mus[ab] = m * csc / sigma
+                if not ok:
+                    break
+                rows.append((lw * float(detector_eff(e_kev)), mus))
+            den = sum(wd for wd, _ in rows)
+            pre[el] = (den, rows) if (ok and den) else None
         for _ in range(60):
-            new = {el: k[el] / absorption(el, families.get(el, "K"), kv, w, takeoff_deg) for el in k}
+            cw = {ab: w[ab] for ab in els if w[ab] > 0}
+            ctot = sum(cw.values())
+            if ctot > 0:
+                cw = {ab: v / ctot for ab, v in cw.items()}
+                h_val = sum(v * h_c[ab] for ab, v in cw.items())
+                hf = h_val / (1.0 + h_val)
+            else:
+                hf = 0.0
+            new = {}
+            for el in k:
+                info = pre[el]
+                if info is None or not cw:
+                    ab_f = 1.0
+                else:
+                    den, rows = info
+                    num = 0.0
+                    for wd, mus in rows:
+                        x = sum(v * mus[ab] for ab, v in cw.items())
+                        num += wd / ((1.0 + x) * (1.0 + hf * x))
+                    ab_f = num / den
+                new[el] = k[el] / ab_f
             t = sum(new.values())
             new = {el: v / t for el, v in new.items()}
             done = max(abs(new[el] - w[el]) for el in w) < 1e-8
@@ -1045,7 +1111,7 @@ PRUNE_LOSS = 0.05       # an element from the residual that the fit hardly misse
 UNSUPPORTED_LOSS = 0.10  # ... or a common one stands for it, its other excited family seen at nothing
 
 
-def _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any):
+def _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any, col_cache=None):
     """Elements hidden under another's peak, told apart by the shape of their whole families (2026-12-07, MoS2 on
     Si at the XL: S Ka 2.308 and Mo La 2.293 keV in one peak; the search of the residual, a line at a time, named
     Tl Ma; the Phenom's software, fitting Mo's Lb too, gave Mo and S at 1 : 1.97). For each element whose main line
@@ -1088,13 +1154,13 @@ def _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any):
             for trial, need in [(names + [c], OVERLAP_GAIN)] + \
                     [([x for x in names if x != r] + [c], -(UNSUPPORTED_LOSS if r in weak else PRUNE_LOSS))
                      for r in swaps]:
-                ft = fit(spec, trial, bg=bg, corr=use)
+                ft = fit(spec, trial, bg=bg, corr=use, _col_cache=col_cache)
                 det = {fa["element"] for fa in ft["families"] if fa["detected"]}
                 if c not in det:
                     continue
                 keep = [x for x in trial if x in det or x not in det0]  # made redundant: detected before, not now
                 if keep != trial:
-                    ft = fit(spec, keep, bg=bg, corr=use)
+                    ft = fit(spec, keep, bg=bg, corr=use, _col_cache=col_cache)
                 if not ft.get("chi2_per_ch"):
                     continue
                 gain = (base - ft["chi2_per_ch"]) / base
@@ -1116,7 +1182,7 @@ def _overlaps(spec, names, idn, bg, use, f, kv, e_top, mn, near_any):
     # a rare element from the residual the fit hardly needs goes (Tl beside Mo and S)
     for e in [e for e in idn["elements"] if e.get("from") == "the fit's residual" and e["element"] not in COMMON]:
         rest = [x for x in names if x != e["element"]]
-        fr = fit(spec, rest, bg=bg, corr=use)
+        fr = fit(spec, rest, bg=bg, corr=use, _col_cache=col_cache)
         if f.get("chi2_per_ch") and fr.get("chi2_per_ch") is not None and \
                 fr["chi2_per_ch"] <= f["chi2_per_ch"] * (1 + PRUNE_LOSS):
             names[:] = rest

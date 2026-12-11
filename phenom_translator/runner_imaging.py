@@ -472,7 +472,8 @@ class _ImagingMixin:
             "maps": {el: [round(float(v), 1) for v in values[el]] for el in names},
             "counts": [int(v) for v in counts], **quant})
         o = self._spectrum_out(f"{name}_sum", total, kv, e,
-                               f"{name}: sum of {nx} x {ny} tiles x {gx} x {gy} points, {kv:g} kV")
+                               f"{name}: sum of {nx} x {ny} tiles x {gx} x {gy} points, {kv:g} kV",
+                               analysis_res=r_sum)
         o.pop("_result")
         fw = grid["field_um"][0]
         out = {"elements": names, "grid": [gx, gy], "points": grid["points"], "live_s": e["live_s"],

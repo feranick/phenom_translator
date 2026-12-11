@@ -38,12 +38,13 @@ def phase_corr(a, b) -> dict:
     h, w = a.shape
     win = _window(h, w)
     aw, bw = (a - a.mean()) * win, (b - b.mean()) * win
+    A, B = np.fft.fft2(aw), np.fft.fft2(bw)
     from skimage.registration import phase_cross_correlation
-    shift, _, _ = phase_cross_correlation(bw, aw, upsample_factor=20, normalization="phase")
+    shift, _, _ = phase_cross_correlation(B, A, upsample_factor=20, space="fourier", normalization="phase")
     dy, dx = float(shift[0]), float(shift[1])
-    R = np.fft.rfft2(bw) * np.conj(np.fft.rfft2(aw))
+    R = B * np.conj(A)
     R /= np.abs(R) + 1e-12
-    r = np.fft.irfft2(R, s=(h, w))
+    r = np.fft.irfft2(R[:, :w // 2 + 1], s=(h, w))
     strength = float((r.max() - r.mean()) / (r.std() + 1e-12))
     return {"dx": dx, "dy": dy, "strength": strength}
 
@@ -580,7 +581,7 @@ def particles(img, pixel_um: float, threshold="auto", min_diameter_um: float = 1
     if threshold in ("low", "dim"):
         # the scan's bands out (a grid's bars running across the field would go too: only with "low")
         rp = np.percentile(s, 10, axis=1)
-        rpm = np.array([np.median(rp[max(0, i - 15):i + 16]) for i in range(len(rp))])
+        rpm = ndimage.median_filter(rp, size=31, mode="nearest")
         s = s - rpm[:, None] + float(np.median(rpm))
     lo, hi = float(s.min()), float(s.max())
     if threshold in (None, "auto"):
@@ -648,19 +649,9 @@ def _inside_point(m: np.ndarray, cx: float, cy: float) -> tuple[int, int]:
     The centroid when m is empty."""
     if not m.any():
         return int(round(cx)), int(round(cy))
-    cur = m.copy()
-    last = cur
-    while cur.any():
-        last = cur
-        e = cur.copy()
-        e[1:, :] &= cur[:-1, :]
-        e[:-1, :] &= cur[1:, :]
-        e[:, 1:] &= cur[:, :-1]
-        e[:, :-1] &= cur[:, 1:]
-        e[0, :] = e[-1, :] = False
-        e[:, 0] = e[:, -1] = False
-        cur = e
-    ys, xs = np.nonzero(last)
+    padded = np.pad(m.astype(bool, copy=False), 1, mode="constant", constant_values=False)
+    dist = ndimage.distance_transform_cdt(padded, metric="taxicab")[1:-1, 1:-1]
+    ys, xs = np.nonzero(dist == dist.max())
     k = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
     return int(xs[k]), int(ys[k])
 
