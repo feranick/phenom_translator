@@ -172,16 +172,21 @@ def test_eds_choice_fields_reject_invalid_values():
 
 
 def test_study_format_filtered_always_has_example(monkeypatch):
-    """A filtered study_format (by kind= or facility allowed kinds) never returns an empty example."""
+    """A filtered study_format (by kind= or facility allowed kinds) never returns an empty example, and flags fallback."""
     from phenom_translator import facility
     for k in F.KINDS:
         d = api.study_format(kind=k)
         assert d["example"], f"empty example for kind={k!r}"
-    assert set(api.study_format(kind="image")["example"]) == {"overview"}
-    assert set(api.study_format(kind="eds_point")["example"]) == {"three_spots"}
-    assert api.study_format(kind="montage")["example"] == F.EXAMPLE
+    img = api.study_format(kind="image")
+    assert set(img["example"]) == {"overview"} and "example_note" not in img
+    eds = api.study_format(kind="eds_point")
+    assert set(eds["example"]) == {"three_spots"} and "example_note" not in eds
+    mon = api.study_format(kind="montage")
+    assert mon["example"] == F.EXAMPLE and mon["example_note"] == F.EXAMPLE_FALLBACK_NOTE
+    assert "example_note" not in api.study_format()
     orig = facility.for_request
     monkeypatch.setattr(facility, "for_request", lambda s, p: {
         **orig(s, p), "mode": "user", "effective": {"allowed": True, "kinds": ["navcam", "focus"]},
     })
-    assert api.study_format()["example"] == F.EXAMPLE
+    restricted = api.study_format()
+    assert restricted["example"] == F.EXAMPLE and restricted["example_note"] == F.EXAMPLE_FALLBACK_NOTE

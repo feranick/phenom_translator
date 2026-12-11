@@ -299,11 +299,14 @@ EXAMPLE = {
 }
 
 
-def _example_for(kinds) -> dict:
-    """The examples of these kinds; never empty (a format without an example leaves a model guessing the shape of a
-    study)."""
+EXAMPLE_FALLBACK_NOTE = "no example of the kinds shown: these show a study's shape; use a kind listed in kinds"
+
+
+def _example_for(kinds) -> tuple[dict, bool]:
+    """The examples of these kinds, plus whether the full EXAMPLE was used as a fallback (never empty: a format
+    without an example leaves a model guessing the shape of a study)."""
     out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in kinds}
-    return out or dict(EXAMPLE)
+    return (out, False) if out else (dict(EXAMPLE), True)
 
 
 def study_format(prof: dict) -> dict:

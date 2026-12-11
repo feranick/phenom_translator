@@ -119,7 +119,9 @@ def study_format(kind: str | None = None) -> dict:
         if used and isinstance(out.get("blocks"), dict):
             out["blocks"] = {b: v for b, v in out["blocks"].items() if b in used}    # and only the blocks they use
         if isinstance(out.get("example"), dict):
-            out["example"] = fmt._example_for(out["kinds"])
+            out["example"], fb = fmt._example_for(out["kinds"])
+            if fb:
+                out["example_note"] = fmt.EXAMPLE_FALLBACK_NOTE
     if kind and isinstance(out.get("kinds"), dict):
         avail = list(out["kinds"])
         req = [x.strip() for x in re.split(r"[,\s]+", str(kind)) if x.strip()]
@@ -130,7 +132,11 @@ def study_format(kind: str | None = None) -> dict:
         if isinstance(out.get("blocks"), dict):
             out["blocks"] = {b: v for b, v in out["blocks"].items() if b in used}
         if isinstance(out.get("example"), dict):
-            out["example"] = fmt._example_for(picked)
+            out["example"], fb = fmt._example_for(picked)
+            if fb:
+                out["example_note"] = fmt.EXAMPLE_FALLBACK_NOTE
+            else:
+                out.pop("example_note", None)
         out["all_kinds"] = avail
         if unknown:
             out["unknown_kinds"] = unknown
