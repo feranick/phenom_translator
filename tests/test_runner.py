@@ -118,7 +118,8 @@ def test_stop_during_an_acquisition(never, how):
     t.join(20)
     assert time.time() - t0 < 2.0                                    # the fake XL's acquisition aborts at once
     res = store.read_json(f / "results.json")
-    assert res["state"] == "stopped" and "STOP" in res["stopped"] and "b" not in res["studies"]
+    assert res["state"] == "stopped" and "STOP" in res["stopped"]
+    assert res["studies"]["b"]["not_started"] and not res["studies"]["b"]["ok"]       # recorded, not run (2026.12.12.1)
     s = fake.state()
     assert abs(s["high_tension_v"]) == 15000.0 and not s["exclusive"]["held"] and runner.lock_holder() is None
     assert not (runner.panel_dir() / "stop").exists()                # a STOP does not outlive its request

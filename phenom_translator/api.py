@@ -576,7 +576,8 @@ def start_survey(sv: dict) -> dict:
         return {"ok": False, "error": f"survey {act['id']} is active: end_survey first" if mine else
                 f"another account's survey is active ({who}): wait for it to end, or ask them or {facility.ASK[4:]}"}
     if config.mode() == "phenom" and not prof.get("reviewed"):
-        return {"ok": False, "error": "the machine profile is not reviewed"}
+        return {"ok": False, "error": "the machine profile is not reviewed: a person imports it first "
+                                      "(phnt profile import FILE --who NAME)"}
     holder = _runner().lock_holder()
     if holder:
         return {"ok": False, "error": busy(holder)}

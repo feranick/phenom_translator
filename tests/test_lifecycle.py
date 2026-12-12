@@ -66,7 +66,8 @@ def test_a_running_request_stops_cleanly_on_it(tmp_path, monkeypatch):
     p.write_text("1")
     t.join(20)
     res = store.read_json(f / "results.json")
-    assert res["state"] == "stopped" and "setup" in res["stopped"] and "b" not in res["studies"]
+    assert res["state"] == "stopped" and "setup" in res["stopped"]
+    assert res["studies"]["b"]["not_started"] and res["studies"]["b"]["message"] == "STOP before it started"
     s = fake.state()
     assert abs(s["high_tension_v"]) == 15000.0 and not s["exclusive"]["held"] and runner.lock_holder() is None
 

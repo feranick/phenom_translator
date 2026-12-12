@@ -1389,6 +1389,15 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     "files_saved": self._saved_since(t0)}
             final = ("refused" if isinstance(e, Refused) else
                      "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped")
+            if final == "stopped":
+                # the studies a STOP kept from starting say so, as in labt's template (2026.12.12.1): a request's
+                # results list all its studies, and the panel's "stopped" counts them
+                done = self.results.setdefault("studies", {})
+                for name in study_order(self.studies):
+                    if name not in done:
+                        done[name] = {"ok": False, "kind": (self.studies.get(name) or {}).get("kind"),
+                                      "stopped": True, "not_started": True, "points_done": 0,
+                                      "of": self._planned(name), "message": "STOP before it started"}
             self.results["stopped"] = str(e)
             self.log(f"stopped: {e}")
         except Exception as e:  # noqa: BLE001

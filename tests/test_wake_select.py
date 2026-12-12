@@ -100,7 +100,7 @@ def test_a_failed_wake_runs_nothing_else(monkeypatch):
     t.join(60)
     res = store.read_json(f / "results.json")
     assert not res["studies"]["1_wake"]["ok"] and "vacuum" in res["studies"]["1_wake"]["error"]
-    assert "2_img" not in res["studies"] and res["state"] == "stopped"
+    assert res["studies"]["2_img"]["not_started"] and res["state"] == "stopped"
 
 
 def test_select_sem_moves_the_sample_and_leaves_it_there(monkeypatch):

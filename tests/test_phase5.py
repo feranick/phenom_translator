@@ -601,7 +601,7 @@ def test_a_health_flag_stops_a_request_between_studies(monkeypatch):
     assert r["ok"], r
     st = _wait(r["request"], ("stopped", "done", "failed"))
     assert st["state"] == "stopped" and "VacuumOK" in st["message"], st
-    assert st["results"]["1_a"]["ok"] and "2_b" not in st["results"]
+    assert st["results"]["1_a"]["ok"] and st["results"]["2_b"]["not_started"]     # recorded, not run (2026.12.12.1)
 
 
 def test_the_arrival_never_leaves_the_wd_at_the_false_autofocus_end(monkeypatch):
