@@ -259,10 +259,11 @@ jobs:
   # labt-client-phnt, the Phenom's own entry for facility users' computers (labt .26: each translator releases its
   # own; labt releases only the entry for any instrument): labt's reusable workflow builds it from
   # client_tools/phnt.json, tests it on Linux, macOS and Windows and attaches labt-client-phnt.mcpb,
-  # labt-client-phnt-setup.exe, install-labt-client-phnt.sh and the programs to the tag's release. Its @tag is the
-  # labt that pyproject.toml pins (tests/test_client_tools.py checks they move together).
+  # labt-client-phnt-setup.exe, install-labt-client-phnt.sh and the programs to the tag's release. It builds the labt
+  # that pyproject.toml pins (labt_install below); client-v1 is labt's tag for this workflow's own steps (labt
+  # 2026.12.12.4), so moving the pin is pyproject.toml alone (tests/test_client_tools.py checks both).
   client:
-    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.12.3
+    uses: feranick/lab_translator/.github/workflows/client.yml@client-v1
     permissions:
       contents: write
     with:

@@ -19,13 +19,14 @@ def test_the_clients_tool_list_is_up_to_date():
 
 
 def test_the_client_job_uses_the_labt_phnt_pins():
+    """labt's client.yml@client-v1 (labt 2026.12.12.4) builds the labt pyproject.toml pins, through labt_install:
+    moving the pin is pyproject.toml alone."""
     pin = next(d for d in tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
                ["dependencies"] if d.startswith("lab_translator=="))
-    y, m, d, n = pin.split("==")[1].split(".")
-    tag = f"{y}.{m}.{int(d):02d}.{n}"
+    assert pin.startswith("lab_translator==2026.")
     ci = (ROOT / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     uses = re.findall(r"uses: feranick/lab_translator/\.github/workflows/client\.yml@(\S+)", ci)
-    assert uses == [tag], (uses, tag)
+    assert uses == ["client-v1"], uses
     job = ci[ci.index("  client:"):]
     assert "tool: phnt" in job and "labt_install: python installer/labt.py install" in job
     assert "contents: write" in job
