@@ -270,3 +270,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-12, 2026.12.12.1: labt 2026.12.12.3 pinned (the session line's address, the reach recheck); unstarted studies recorded on STOP (labt's template); the survey's unreviewed-profile refusal names the command.
 - 2026-12-12, 2026.12.12.2: the client job on labt's client.yml@client-v1 (moving the labt pin is pyproject.toml alone).
 - 2026-12-12, 2026.12.12.3: labt 2026.12.12.5; long lists in run_studies and study_status cut by labt's compact (30 evenly spaced items, said so), replacing .13's own cut.
+- 2026-12-12, 2026.12.12.4: labt 2026.12.12.6; EDS spectra kept whole in MCP answers (labt's keep), the rest cut as in .3.

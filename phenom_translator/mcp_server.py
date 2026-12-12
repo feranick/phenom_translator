@@ -148,19 +148,26 @@ def instrument(action: str = "status") -> dict:
     return api.instrument(action)
 
 
+# Tables the chat needs whole: an EDS study's spectra, one record per spot (its position, the elements found, their
+# counts); cut, the spots left out would be analyses the chat never sees (2026.12.12.4). Everything else long (a
+# montage's tiles and points, a series' frames) is cut to evenly spaced items.
+WHOLE_IN_CHAT = ("spectra",)
+
+
 def compacted(res):
     """The answer with every list longer than labt's 30 items cut to evenly spaced ones, the first and the last among
     them (labt's compact, 2026.12.12.3: phnt's own cut only a montage's tile_files and a focus curve). `compacted` says
     which and from what length; the full data stays in the request's results.json on the Phenom PC, and the command
     line there answers in full."""
     from lab_translator import compact
-    out = compact.answer(res)
+    out = compact.answer(res, keep=WHOLE_IN_CHAT)
     if isinstance(out, dict) and out.get("compacted"):
         where = res.get("folder") if isinstance(res, dict) else None
         out["compacted_note"] = (
             f"lists longer than {compact.MAX_ITEMS} items are shown as {compact.MAX_ITEMS} evenly spaced items, the "
             "first and the last among them (compacted: each list's path, shown and of): never take them as every "
-            "value. The full data: the request's results.json" + (f" in {where}" if where else "")
+            "value; anything not in compacted is whole (an EDS study's spectra always are). The full data: the "
+            "request's results.json" + (f" in {where}" if where else "")
             + " on the Phenom PC (phnt request status <request> there answers in full).")
     return out
 
