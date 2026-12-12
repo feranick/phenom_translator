@@ -43,6 +43,7 @@ limits and the operator. If no tool does it, say so; do not look for a way.
 Workflow: study_format once (use `kind` to save context); instrument status (summary.can_image, warnings); write
 {name: study} (number names 1_..., 2_... when order matters); validate_studies and fix every error; run_studies;
 study_status(request, wait_s=50) until final (done, stopped, failed, refused, not_confirmed); get_image to look.
+A list named in an answer's `compacted` is shown in part: never take it as every value.
 Confirmation: when study_status says awaiting_confirmation, show its question word for word and call confirm only
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
 STOP: cancel at any time. Panel from another computer: panel_access only when asked (give link and fingerprint;
@@ -147,6 +148,23 @@ def instrument(action: str = "status") -> dict:
     return api.instrument(action)
 
 
+def compacted(res):
+    """The answer with every list longer than labt's 30 items cut to evenly spaced ones, the first and the last among
+    them (labt's compact, 2026.12.12.3: phnt's own cut only a montage's tile_files and a focus curve). `compacted` says
+    which and from what length; the full data stays in the request's results.json on the Phenom PC, and the command
+    line there answers in full."""
+    from lab_translator import compact
+    out = compact.answer(res)
+    if isinstance(out, dict) and out.get("compacted"):
+        where = res.get("folder") if isinstance(res, dict) else None
+        out["compacted_note"] = (
+            f"lists longer than {compact.MAX_ITEMS} items are shown as {compact.MAX_ITEMS} evenly spaced items, the "
+            "first and the last among them (compacted: each list's path, shown and of): never take them as every "
+            "value. The full data: the request's results.json" + (f" in {where}" if where else "")
+            + " on the Phenom PC (phnt request status <request> there answers in full).")
+    return out
+
+
 @server.tool()
 def run_studies(studies: dict, survey: str = "") -> dict:
     """Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake): validated, then a request folder and a runner in the background.
@@ -154,7 +172,7 @@ def run_studies(studies: dict, survey: str = "") -> dict:
     (study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub
     ("stub": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs
     without a new question (the survey's Yes); anything outside the survey is refused."""
-    return api.run_studies(studies, survey or None)
+    return compacted(api.run_studies(studies, survey or None))
 
 
 @server.tool()
@@ -204,10 +222,7 @@ def study_status(request: str = "", wait_s: float = 0) -> dict:
     what was put back at the end. The newest request when none is given. wait_s (up to 50): wait until the request
     is final or asks a new question; use it after showing the question (the person may answer in the panel) and
     while it runs, instead of calling again and again."""
-    res = api.study_status(request or None, wait_cap(float(wait_s or 0)))
-    if isinstance(res, dict) and isinstance(res.get("results"), dict):
-        res = {**res, "results": {n: api._compact_study_result(r) for n, r in res["results"].items()}}
-    return res
+    return compacted(api.study_status(request or None, wait_cap(float(wait_s or 0))))
 
 
 @server.tool()

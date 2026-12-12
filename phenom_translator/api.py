@@ -664,30 +664,6 @@ def _folder(request: str | None) -> Path | None:
 WAIT_MAX_S = 50.0      # an MCP call should come back well within the apps' tool timeouts
 
 
-def _compact_study_result(r: dict) -> dict:
-    """Trim oversized per-tile / long focus-curve arrays for LLM context while keeping full data in results.json."""
-    out = dict(r)
-    tf = out.get("tile_files")
-    if isinstance(tf, list) and len(tf) > 20:
-        out["tile_files"] = tf[:3] + [f"... ({len(tf) - 6} more in results.json)"] + tf[-3:]
-        out["tile_files_count"] = len(tf)
-    for target in (out, out.get("focus") if isinstance(out.get("focus"), dict) else None):
-        if target is None:
-            continue
-        cv = target.get("curve")
-        if isinstance(cv, list) and len(cv) > 25:
-            step = max(1, len(cv) // 15)
-            sample = cv[::step]
-            if sample[-1] != cv[-1]:
-                sample.append(cv[-1])
-            if target is out:
-                out["curve"] = sample
-                out["curve_points"] = len(cv)
-            else:
-                out["focus"] = {**target, "curve": sample, "curve_points": len(cv)}
-    return out
-
-
 def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     """The request's state. wait_s (at most 50): wait on the PC until the request is final or asks a (new) question,
     so an answer given in the panel, and the run after it, come back without the person having to say so
