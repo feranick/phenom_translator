@@ -91,6 +91,15 @@ def test_build_script_matches_the_package_and_the_nsis_script():
     # the previous files moved aside, not deleted in place (delete-pending files blocked the new ones: _bz2.pyd);
     # phnt-installing while the files are replaced, removed after and on failure or cancel
     assert all(f"!insertmacro MoveAside {d}" in nsi for d in ("python", "bin", "docs", "examples"))
+    # the session on the common desktop (every account sees it), removed by the uninstaller (2026.12.15.1, as labt
+    # 2026.12.15.4's template); both Tk and no-Tk builds make it, like the Start menu's
+    desk = nsi[nsi.index('Section "Session on every account\'s desktop" SecDesktop'):]
+    desk = desk[:desk.index("SectionEnd")]
+    assert desk.count('CreateShortcut "$DESKTOP\\phnt session.lnk"') == 2 and "!ifdef HAS_TK" in desk
+    assert 'Delete "$DESKTOP\\phnt session.lnk"' in nsi[nsi.index('Section "Uninstall"'):]
+    for fn in ("Function .onInit", "Function un.onInit"):
+        body = nsi[nsi.index(fn):]
+        assert "SetShellVarContext all" in body[:body.index("FunctionEnd")], fn      # $DESKTOP: the common desktop
     assert nsi.index('FileOpen $0 "$INSTDIR\\phnt-installing" w') < nsi.index("!insertmacro EndPhnt\n  !insertmacro WaitUnlocked")
     assert 'File /r "${STAGEFILES}"\n  Call RemoveMarker' in nsi
     assert "Function .onInstFailed" in nsi and "!define MUI_CUSTOMFUNCTION_ABORT PhntAbort" in nsi

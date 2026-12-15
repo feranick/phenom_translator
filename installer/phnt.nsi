@@ -358,6 +358,18 @@ Section "Start menu for every account" SecMenu
   !insertmacro AdminsOnly "$SMPROGRAMS\phnt\Uninstall phnt.lnk"
 SectionEnd
 
+; The session on the common desktop (Public Desktop: SetShellVarContext all, in .onInit), so every account that logs
+; on finds it there (Nicola, 2026-12-15; as labt 2026.12.15.4's template). The uninstaller removes it.
+Section "Session on every account's desktop" SecDesktop
+!ifdef HAS_TK
+  CreateShortcut "$DESKTOP\phnt session.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli session" \
+    "$INSTDIR\python\pythonw.exe" 0
+!else
+  CreateShortcut "$DESKTOP\phnt session.lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli session --no-window" \
+    "$INSTDIR\python\python.exe" 0
+!endif
+SectionEnd
+
 Section "Allow sessions through the Windows firewall (TCP ${PORT})" SecFirewall
   nsExec::Exec 'netsh advfirewall firewall delete rule name="phnt session"'
   Pop $0
@@ -389,6 +401,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides; the facility folder C:\ProgramData\phnt with its permissions."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "phnt and phnt-mcp for every account, also over SSH (the Claude app's entry is then simply phnt-mcp)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: phnt session, phnt panel, phnt PowerShell, the guides. Administrators only: phnt admin, the network panel, Connect from another computer, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "phnt session on the common desktop: every account that logs on to this PC sees it (removed by the uninstaller)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Lets users' computers reach a session here: TCP ${PORT}, domain and private networks (rule 'phnt session'; removed by the uninstaller)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -425,6 +438,7 @@ Section "Uninstall"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="phnt session"'
   Pop $0
   RMDir /r "$SMPROGRAMS\phnt"
+  Delete "$DESKTOP\phnt session.lnk"
   Delete "$SMSTARTUP\phnt panel.lnk"
   Delete "$SMSTARTUP\phnt panel (browser).lnk"
   Delete "$SMSTARTUP\phnt panel (network).lnk"

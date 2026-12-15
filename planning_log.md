@@ -271,3 +271,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-12, 2026.12.12.2: the client job on labt's client.yml@client-v1 (moving the labt pin is pyproject.toml alone).
 - 2026-12-12, 2026.12.12.3: labt 2026.12.12.5; long lists in run_studies and study_status cut by labt's compact (30 evenly spaced items, said so), replacing .13's own cut.
 - 2026-12-12, 2026.12.12.4: labt 2026.12.12.6; EDS spectra kept whole in MCP answers (labt's keep), the rest cut as in .3.
+- 2026-12-15, 2026.12.15.1: the installer's "Session on every account's desktop" option (on): phnt session on the Public Desktop, removed by the uninstaller (as labt 2026.12.15.4's template).

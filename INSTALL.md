@@ -33,6 +33,7 @@ license", seen on the Pure, 2026-12-04). To see what is installed without showin
    | phnt | always | `C:\Program Files\phnt`: the commands, the MCP server, a private Python, the guides; the facility folder `C:\ProgramData\phnt` |
    | Add phnt to every account's PATH | on | `phnt` and `phnt-mcp` for every account, and over SSH |
    | Start menu for every account | on | *phnt session*, *phnt panel*, *phnt panel (browser)*, *phnt PowerShell*, *phnt guides*; for administrators only: *phnt admin*, *phnt panel (network)*, *Connect from another computer (SSH)*, *Uninstall phnt* |
+   | Session on every account's desktop | on | *phnt session* on the common desktop (Public Desktop): every account that logs on to this PC sees it; the uninstaller removes it |
    | Allow sessions through the Windows firewall | on | rule *phnt session*: TCP 8773, domain and private networks (sessions, and the network panel) |
    | **Admins** page | your account | more accounts with every tool (for example the account your Claude app logs in as over SSH), `DOMAIN\name;DOMAIN\name2` |
 
