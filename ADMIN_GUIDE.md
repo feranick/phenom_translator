@@ -198,3 +198,30 @@ profile=domain,private`.
   deleted; the next session keeps the last one's end under `previous`, for a request that outlived it).
   `session_end.json`, in the facility folder itself where only admins write: the admin page's request to end it, which
   only the session reads (a user cannot end another's session).
+
+## 7. The sample exchange (admins only)
+
+From 2026.12.17.1 an admin unloads and loads the sample without the Phenom UI. A chat asks with `sample_exchange`
+(`phnt sample unload`, `phnt sample load [--sem]` on the command line); the question waits in **the session window
+at the PC**, and only a Yes there runs it: not from the chat, the SSH panel or `phnt request confirm`, whoever asked.
+So it needs a session open at the PC, and the person who answers is the one at the instrument.
+
+- **Unload:** the sample to the loading position (about 33 s from the SEM, the chamber venting; about 5 s from the
+  NavCam), then, on the XL, the door opens (its motor: keep clear). Swap the sample.
+- **Load:** on the XL the door closes (its motor: hands clear), the XL loads by itself and the sample arrives under
+  the NavCam (about 10 s); with `then="sem"` (`--sem`) on under the SEM (about a minute, pumping). Checked first: the
+  sample at the loading position and a holder reading in.
+- **Admins only:** an account in the policy's admins (or an elevated Administrator). It is not a kind on the admin
+  page: no user row turns it on, a user's session does not offer it, and a user's request is refused. Users load and
+  unload in the Phenom UI, as the facility shows them.
+- **The door per instrument:** the profile's `instrument.door`: `"motor"` (the XL: phnt calls OpenDoor and CloseDoor),
+  `"manual"` (the Pure: the person opens and closes it, phnt calls Load), or `null` (from the model: an XL's is a
+  motor). Set it with `phnt profile set instrument.door manual` if needed.
+- **Refused before the question:** the Phenom in Standby (wake it first: a request with a wake study), a survey active
+  (end it first), unloading what is at the loading position already, loading with nothing there or no holder in, a
+  manual door left open.
+- **STOP** ends phnt's wait, not the Phenom's own sequence (which cannot be interrupted); after an unload stopped
+  before the door, the door stays shut.
+- **After a load** phnt forgets what it had learned about that holder (its stage position under the SEM, the WD in
+  focus): it may carry another sample.
+

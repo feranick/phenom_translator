@@ -121,7 +121,10 @@ class _LazyTools:
 
     def list(self) -> list:
         out = []
+        user = is_user()
         for t in self._get().list():
+            if t.get("name") == "sample_exchange" and user:
+                continue            # admins only (2026.12.17.1): a user's session does not offer it; api refuses it
             if t.get("name") == "instrument":
                 desc = ("status: the instrument now, read only (instrument and operational mode, door, sample holder, "
                         "stage position and stroke, kV, spot, emission, WD, HFW, SED, vacuum / charge reduction, "

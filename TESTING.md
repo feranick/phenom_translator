@@ -947,6 +947,13 @@ door read `Closed` **4.7 s** later (the motor), and **the XL began loading by it
 None of the four calls needed exclusive access; 223 reads, slowest 0.74 s. So on the XL closing the door is the
 load; the door calls do not block (wait on the door's reads); the holder read shows it out and back, by its id.
 
+**X2 The exchange from phnt** (2026.12.17.1, at the XL, a session open at the PC as an admin): from the chat,
+`sample_exchange` unload, from the SEM. The question shows in the session window (not answerable in the chat: try,
+it is refused); Yes there. Pass: about 33 s, then the door opens by itself; `exchange.steps` has `unload_s` and
+`open_door_s`. Swap the sample, then `sample_exchange` load with then="sem": Yes in the window; the door closes, the
+XL loads by itself (`loaded_by_itself` true), the sample under the SEM; an image after it works. Then a facility
+user's session: `sample_exchange` is not among its tools.
+
 **X1d On the Phenom Pure** (a manual door; once the Pure has its PyPhenom license, which phnt needs: not yet on
 17 Dec): the same probe at the Pure, typing SKIP at OPEN and at CLOSE and moving
 the door by hand. It shows whether `UnloadSample()` unlocks the Pure's door, whether its door reads `Open` while open

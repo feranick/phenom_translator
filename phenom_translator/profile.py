@@ -35,7 +35,11 @@ DEFAULT = {
     "reviewed_at": None,
     "source": "default",
     "instrument": {"model": "Phenom XL", "name": None, "instrument_id": None, "holder_type": 100, "holder": "XL Manual Height",
-                   "features": ["XL 100 x 100 mm stage"]},
+                   "features": ["XL 100 x 100 mm stage"],
+                   # the sample door (2026.12.17.1): "motor" (the XL: opened and closed only by its motor, so a
+                   # sample exchange calls OpenDoor and CloseDoor) or "manual" (the Pure: the person opens and closes
+                   # it); null: from the model, "motor" for an XL, "manual" otherwise
+                   "door": None},
     "ranges": {  # what the instrument can do (discovery); limits below are what phnt may do
         "kv": [4.8, 20.5], "spot": [0.0, 5.8], "wd_mm": [1.0, 60.0], "hfw_um": [2.47, 877.0],
         "stage_x_mm": [-50.0, 50.0], "stage_y_mm": [-50.0, 50.0], "image_px_max": 2048,
@@ -107,6 +111,16 @@ def _merge(base: dict, over: dict) -> dict:
         else:
             out[k] = v
     return out
+
+
+def door_kind(prof: dict) -> str:
+    """The sample door's kind: the profile's instrument.door, else "motor" for an XL and "manual" for others
+    (the Pure's door is opened by hand, Nicola 2026-12-17)."""
+    inst = (prof or {}).get("instrument") or {}
+    d = inst.get("door")
+    if d in ("motor", "manual"):
+        return d
+    return "motor" if "XL" in str(inst.get("model") or "") else "manual"
 
 
 def load() -> dict:
@@ -271,6 +285,10 @@ def check(p: dict) -> list:
     nm = (p.get("instrument") or {}).get("name")
     if nm is not None and not (isinstance(nm, str) and 0 < len(nm) <= 40 and nm.isprintable() and nm.strip() == nm):
         errors.append("instrument.name: a short name (1-40 characters, e.g. \"Phenom Pure\"), or null for the model")
+    door = (p.get("instrument") or {}).get("door")
+    if door not in (None, "motor", "manual"):
+        errors.append("instrument.door: \"motor\" (the XL's), \"manual\" (opened by hand: the Pure's) or null (from "
+                      "the model)")
     lim = p.get("limits") or {}
     for k, (lo, hi) in LIMIT_BOUNDS.items():
         v = lim.get(k)

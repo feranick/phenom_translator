@@ -132,12 +132,14 @@ def test_the_status_no_longer_sends_the_switch_or_the_wake_to_the_ui():
     assert any("a wake study wakes it" in x for x in w)
 
 
-def test_activate_is_the_only_tier_3_call():
+def test_tier_3_calls_are_activate_and_the_sample_exchange_only():
+    # 2026.12.17.1: the sample exchange's four calls joined Activate, each once (tests/test_adapter.py checks each
+    # is in its own verb); Standby never
     assert adapter.PPI_ALLOWED["Activate"] == 3
     src = open(adapter.__file__, encoding="utf-8").read()
-    for n in ("Load", "UnloadSample", "OpenDoor", "CloseDoor", "Standby"):
-        assert f"._p.{n}(" not in src
-    assert src.count("._p.Activate(") == 1
+    assert "._p.Standby(" not in src
+    for n in ("Activate", "Load", "UnloadSample", "OpenDoor", "CloseDoor"):
+        assert src.count(f"._p.{n}(") == 1, n
 
 
 def test_facility_select_comes_with_image_wake_only_when_listed():

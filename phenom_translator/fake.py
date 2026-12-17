@@ -388,6 +388,58 @@ class FakeAdapter(Adapter):
                   sem_online_at=time.time() + float(s.get("sem_online_after_s", 0.0)))
         return self.instrument_mode()
 
+    # ---- the sample exchange, as the XL did it (TESTING X1-X1c, 2026-12-17) -----------------------------------------
+    def unload_sample(self, timeout_s=180.0):
+        s = self.s
+        if s["instrument_mode"] != "Operational":
+            raise AdapterError(f"OM_CONTEXT: UnloadSample needs the instrument Operational ({s['instrument_mode']})")
+        if s["operational_mode"] == "Loadpos":
+            return "Loadpos"
+        set_state(sem_mode="Blank", operational_mode="Unloading")
+        time.sleep(float(s.get("unload_s", 0.05)))
+        set_state(operational_mode="Loadpos", unloads=int(s.get("unloads", 0)) + 1)
+        return "Loadpos"
+
+    def open_door(self, timeout_s=30.0):
+        s = self.s
+        if s["operational_mode"] != "Loadpos":
+            raise AdapterError(f"OM_CONTEXT: OpenDoor at {s['operational_mode']}")
+        if not s.get("door_motor", True):
+            raise AdapterError("this Phenom's door is opened by hand")
+        set_state(door="Open")
+        return "Open"
+
+    def close_door(self, timeout_s=30.0):
+        s = self.s
+        if not s.get("door_motor", True):
+            raise AdapterError("this Phenom's door is closed by hand")
+        time.sleep(float(s.get("door_close_s", 0.02)))
+        set_state(door="Closed")
+        if s["operational_mode"] == "Loadpos" and s["holder"].get("status") == "Present" and s.get("load_on_close", True):
+            # the XL loads by itself once the door is closed (X1c): SelectingNavCam 0.2 s after, LiveNavCam ~3.5 s
+            set_state(operational_mode="SelectingNavCam")
+            target = store.path(STATE_FILE)          # this fake's file, not the one in use when it arrives
+
+            def arrive():
+                time.sleep(float(s.get("load_s", 0.05)))
+                cur = store.read_json(target)
+                cur.update(operational_mode="LiveNavCam", wd_m=0.003)
+                store.write_json(target, cur)
+            threading.Thread(target=arrive, daemon=True).start()
+        return "Closed"
+
+    def load_sample(self):
+        s = self.s
+        if s["operational_mode"] != "Loadpos":
+            return                                  # loading already (the XL after CloseDoor): returns at once
+        if s["door"] != "Closed":
+            raise AdapterError("OM_CONTEXT: Load with the door open")
+        if s["holder"].get("status") != "Present":
+            raise AdapterError("OM_CONTEXT: Load with no holder")
+        set_state(operational_mode="SelectingNavCam", loads=int(s.get("loads", 0)) + 1)
+        time.sleep(float(s.get("load_s", 0.05)))
+        set_state(operational_mode="LiveNavCam", wd_m=0.003)
+
     def select_device(self, device):
         self._ready("selecting the " + device)
         if device not in ("Sem", "NavCam"):

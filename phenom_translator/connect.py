@@ -20,8 +20,8 @@ import sys
 
 SERVER_ARGS = ["-m", "phenom_translator.mcp_server"]
 TOOLS = ["cancel", "confirm", "element_colors", "end_survey", "get_image", "holder_map", "instrument", "jobs", "overlay",
-         "panel_access", "run_studies", "start_survey", "study_format", "study_status", "survey_format",
-         "survey_status", "validate_studies", "validate_survey"]
+         "panel_access", "run_studies", "sample_exchange", "start_survey", "study_format", "study_status",
+         "survey_format", "survey_status", "validate_studies", "validate_survey"]
 
 
 def this_user() -> str:

@@ -703,6 +703,62 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     return out
 
 
+# ---- the sample exchange (2026.12.17.1; planning "Sample exchange from phnt", TESTING X1-X1c) -------------------------
+EXCHANGE_WHERE = "the session window at the PC"     # facility_session.WHERE: the only place its Yes is taken
+
+
+def _window_open() -> bool:
+    """A session (its window, or its console line) runs on this PC: the one place an exchange's question is
+    answered."""
+    if not config.facility_active():
+        return False
+    try:
+        from lab_translator.sessions import Files
+        from .facility import FAC
+        return Files(FAC).current() is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def exchange(action: str, then: str = "navcam") -> dict:
+    """The sample unloaded or loaded, a request of its own (never inside a study or a survey), for the instrument's
+    admins only; its Yes is given only in the session window at the PC, by the person at the instrument. unload: the
+    sample to the loading position (~33 s from the SEM, ~4 s from the NavCam), then the door opened (its motor, on
+    the XL). load: the door closed (the XL's motor: the XL then loads by itself), the sample under the NavCam, then
+    under the SEM if then="sem"."""
+    action, then = str(action or "").strip().lower(), str(then or "navcam").strip().lower()
+    if action not in ("unload", "load"):
+        return {"ok": False, "error": "action is unload or load"}
+    if then not in ("navcam", "sem"):
+        return {"ok": False, "error": "then is navcam (where loading leaves the sample) or sem"}
+    if facility.is_user():
+        return {"ok": False, "error": "the sample exchange is for the instrument's admins (Nicola, 2026-12-17): a "
+                                      f"facility user loads and unloads in the Phenom UI, as the facility shows: {facility.ASK}"}
+    if not _window_open():
+        return {"ok": False, "error": f"the sample exchange is asked and answered only in {EXCHANGE_WHERE}, by the "
+                                      "person at the instrument: start phnt session there (the desktop's phnt session, "
+                                      "or Start > phnt > phnt session) and ask again"}
+    from . import survey
+    if survey.active():
+        return {"ok": False, "error": "a survey is active: end it first (end_survey), then unload"}
+    holder = _runner().lock_holder()
+    if holder:
+        return {"ok": False, "error": busy(holder) + ": wait for it"}
+    sess = _session()
+    folder = _new_folder()
+    req = {"request": folder.name, "exchange": action, "then": then if action == "load" else None, "studies": {},
+           "created": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": config.mode(), "version": __version__,
+           "confirm": "window", "user": facility.current_user(), "access": facility.access()["mode"]}
+    if sess is not None:
+        req["session"] = {"id": sess.id, "started_at": sess.started, "user": sess.user, "pid": os.getpid()}
+    store.write_json(folder / "request.json", req)
+    store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
+    how = _spawn(folder)
+    return {"ok": True, "request": folder.name, "action": action, "runner": how,
+            "next": f"the question waits in {EXCHANGE_WHERE}: the person there answers it (not the chat); then "
+                    "study_status(request, wait_s=50) until final"}
+
+
 def confirm(request: str, answer: str, by: str = "chat", question_id: str | None = None) -> dict:
     """The person's answer to the request's question, through labt's goahead: question_id (the question they were
     shown: study_status's question_id, the panels' and the window's) is refused when another question waits by then;
@@ -717,6 +773,9 @@ def confirm(request: str, answer: str, by: str = "chat", question_id: str | None
     a = str(answer).strip().lower()
     if a not in ("yes", "no"):
         return {"ok": False, "error": "answer is yes or no: the person's own answer"}
+    if store.read_json(f / "request.json").get("exchange") and by != EXCHANGE_WHERE:
+        return {"ok": False, "error": f"a sample exchange is answered only in {EXCHANGE_WHERE}, by the person at "
+                                      f"the instrument (not from {by}): ask them to answer there"}
     r = goahead.answer(f, question_id or None, a, by)
     if not r.get("ok"):
         err = r.get("error") or ""

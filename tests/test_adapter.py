@@ -126,11 +126,19 @@ def test_adapter_uses_only_allowed_pyphenom_names():
     assert not names & adapter.PPI_FORBIDDEN, f"forbidden: {sorted(names & adapter.PPI_FORBIDDEN)}"
 
 
-def test_phase2b_adapter_moves_but_never_loads_or_opens():
-    # 2b: reads, imaging, and the stage and NavCam <-> SEM (tier 2); tier 3 (load, door, standby) never, but for
-    # Activate, the wake study (2026.12.07.1); every move backlash-corrected
+def test_phase2b_adapter_moves_and_tier_3_only_where_decided():
+    # 2b: reads, imaging, and the stage and NavCam <-> SEM (tier 2); tier 3 only Activate (the wake study,
+    # 2026.12.07.1) and the sample exchange (2026.12.17.1: UnloadSample, OpenDoor, CloseDoor, Load), each in its own
+    # adapter verb; never Standby nor the forbidden Unload; every move backlash-corrected
     tiers = {n: adapter.PPI_ALLOWED[n] for n in _pyphenom_names()}
-    assert {n for n, t in tiers.items() if t > 2} == {"Activate"}, {n: t for n, t in tiers.items() if t > 2}
+    assert {n for n, t in tiers.items() if t > 2} == {"Activate", "UnloadSample", "OpenDoor", "CloseDoor", "Load"}, \
+        {n: t for n, t in tiers.items() if t > 2}
+    for call, verb in (("UnloadSample", "unload_sample"), ("OpenDoor", "open_door"), ("CloseDoor", "close_door"),
+                       ("Load", "load_sample"), ("Activate", "activate")):
+        uses = [i for i in range(len(SRC)) if SRC.startswith(f"._p.{call}(", i)]
+        assert len(uses) == 1, (call, len(uses))
+        body = SRC[SRC.rindex("    def ", 0, uses[0]):uses[0]]
+        assert body.startswith(f"    def {verb}("), (call, body[:40])
     assert {"SemAcquireImage", "GetExclusiveAccess", "AbortAcquisition", "MoveTo", "SelectImagingDevice",
             "SemAutoFocus"} <= set(tiers)
     assert "MoveBy" not in tiers and "NavigationAlgorithm.BacklashOnly" in SRC.split("def move_to", 2)[2]

@@ -46,6 +46,7 @@ from .runner_lock import (
     MOSAIC_MAX_PX,
     NAVCAM_MODES,
     SEM_MODES,
+    STAGE_MEMORY,
     TOPO_PLAIN,
     Refused,
     Stop,
@@ -631,14 +632,14 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return (f"phnt request {self.id} on the {profile.instrument_name(self.prof)}: " + "; ".join(parts) + ". "
                 + "; ".join(tail) + f"; {end}. Go ahead?")
 
-    def confirm(self, names, q: str | None = None):
+    def confirm(self, names, q: str | None = None, where: str | None = None):
         """The operator's go-ahead, through labt's goahead (phnt 2026.12.10.4; white paper 11.4): the question in
         question.json with its id (and in state.json, for status and the panels), the answer in answer.json naming
         that id, so a click on a question that changed a moment before never answers the next one. STOP, the
         installer's exit or the time limit end the wait."""
         from lab_translator import goahead
         q = q or self.question(study_order({n: None for n in names}))
-        where = "in the chat" + (" or in the panel on the PC" if panel_alive() else "")
+        where = where or ("in the chat" + (" or in the panel on the PC" if panel_alive() else ""))
         self.log(f"asking ({where}): {q}")
 
         def shown(f):
@@ -1116,6 +1117,122 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self.leave_device = device
         return {"ok": True, "kind": "select", "device": device, "operational_mode": self.a.operational_mode()}
 
+    # ---- the sample exchange (2026.12.17.1; TESTING X1-X1c at the XL) ----------------------------------------------
+    EXCHANGE_WHERE = "only in the session window at the PC, by the person at the instrument"
+
+    def _exchange_wait(self, read, done, limit_s: float, what: str):
+        """Waits for the Phenom's own sequence; a STOP ends the wait (the Phenom goes on: it cannot be interrupted)."""
+        t0 = time.time()
+        v = read()
+        while not done(v):
+            why = self._stop_requested()
+            if why:
+                raise Stop(f"{why} while waiting for {what} (the Phenom's own sequence goes on: {v} now)")
+            if time.time() - t0 > limit_s:
+                raise RuntimeError(f"waited {limit_s:.0f} s for {what}: {v}")
+            time.sleep(0.2)
+            v = read()
+        return v
+
+    def _exchange_question(self, action: str, door: str, om: str, then: str) -> str:
+        if action == "unload":
+            q = (f"Unload the sample? It goes to the loading position (about {'33' if om in SEM_MODES else '5'} s"
+                 f"{', the chamber vents' if om in SEM_MODES else ''}), ")
+            return q + ("then the door opens (its motor): keep clear of the door." if door == "motor" else
+                        "then the door unlocks: open it by hand.")
+        q = "Load the sample? " + ("The door closes (its motor): hands clear of the door. " if door == "motor" else "")
+        return q + ("Then the chamber pumps down and the sample goes under the NavCam (about 10 s)"
+                    + (", then under the SEM (about a minute, pumping)." if then == "sem" else "."))
+
+    def _forget_holder(self, hid: str):
+        """After a load the holder may carry another sample: phnt's records for it (the stage under the SEM, the WD in
+        focus) no longer hold, and are dropped."""
+        for name in (self.MEMORY, STAGE_MEMORY):
+            try:
+                mem = store.read(name)
+                if hid in mem:
+                    mem.pop(hid)
+                    store.write(name, mem)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"{name}: {e}")
+
+    def run_exchange(self) -> str:
+        """The sample unloaded or loaded (api.exchange): checked, asked in the session window at the PC only, then the
+        Phenom's own sequence followed by its reads. Unload: UnloadSample (blocks: 31-33 s from the SEM, 4 s from the
+        NavCam), then OpenDoor on a door with a motor (the XL). Load: CloseDoor (the XL's motor; the XL then loads by
+        itself), Load only if the sample stays at the loading position, under the NavCam; the SEM if asked."""
+        action, then = self.req["exchange"], self.req.get("then") or "navcam"
+        door = profile.door_kind(self.prof)
+        q, h = self.a.quick(), self.a.holder() or {}
+        om, im = q.get("operational_mode"), q.get("instrument_mode")
+        ex = self.results["exchange"] = {"action": action, "door": door, "then": then if action == "load" else None,
+                                         "before": {"instrument_mode": im, "operational_mode": om,
+                                                    "door": q.get("door"), "holder": h}}
+        problems = []
+        if im != "Operational":
+            problems.append(f"the Phenom is in {im}: wake it first (a request with a wake study), then "
+                            f"{action}")
+        elif action == "unload":
+            if om == "Loadpos":
+                problems.append("the sample is at the loading position already: load it, or swap it first")
+            elif om not in ("LiveSem", "LiveNavCam", "Unavailable"):
+                problems.append(f"the Phenom is busy ({om}): try again in a moment")
+        else:
+            if om != "Loadpos":
+                problems.append(f"nothing to load: the sample is not at the loading position ({om})")
+            elif h.get("status") != "Present":
+                problems.append("no holder reads in: put the holder in first")
+            elif door == "manual" and q.get("door") != "Closed":
+                problems.append("the door is open: close it first (by hand)")
+        if problems:
+            raise Refused("; ".join(problems))
+        self.confirm([], self._exchange_question(action, door, om, then), where=self.EXCHANGE_WHERE)
+        self.state(state="running", study=action, index=1, of=1, question=None,
+                   message=f"{'unloading' if action == 'unload' else 'loading'} the sample")
+        steps = ex["steps"] = {}
+
+        def timed(key, fn):
+            t = time.time()
+            fn()
+            steps[key] = round(time.time() - t, 2)
+        if action == "unload":
+            self.log(f"unloading (from {om})")
+            timed("unload_s", self.a.unload_sample)          # blocks; a STOP waits for it
+            if door == "motor":
+                why = self._stop_requested()
+                if why:
+                    raise Stop(f"{why}: unloaded, the door left shut")
+                self.state(message="opening the door")
+                timed("open_door_s", self.a.open_door)
+        else:
+            if door == "motor":
+                self.state(message="closing the door")
+                timed("close_door_s", self.a.close_door)
+            t = time.time()
+            try:                                             # the XL loads by itself once the door is closed (X1c)
+                self._exchange_wait(self.a.operational_mode, lambda m: m != "Loadpos", 10.0, "the load to start")
+                ex["loaded_by_itself"] = True
+            except RuntimeError:
+                self.state(message="loading")
+                self.a.load_sample()
+                ex["loaded_by_itself"] = False
+            self._exchange_wait(self.a.operational_mode, lambda m: m in ("LiveNavCam", "LiveSem"), 180.0,
+                                "the sample under the NavCam")
+            steps["load_s"] = round(time.time() - t, 2)
+            hid = str((self.a.holder() or {}).get("id") or "")
+            if hid:
+                self._forget_holder(hid)
+            if then == "sem":
+                self.state(message="the sample to the SEM (pumping)")
+                t = time.time()
+                self.need_device("Sem")
+                steps["to_sem_s"] = round(time.time() - t, 2)
+        q2, h2 = self.a.quick(), self.a.holder() or {}
+        ex["after"] = {"instrument_mode": q2.get("instrument_mode"), "operational_mode": q2.get("operational_mode"),
+                       "door": q2.get("door"), "holder": h2}
+        self.results["studies"] = {}
+        return "done"
+
     # ---- the request -------------------------------------------------------------------------------------------
     def precheck(self):
         st = self.a.quick()
@@ -1268,6 +1385,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 return 0 if final == "done" else 1
             if self.req.get("survey_end"):
                 final = self.end_survey()
+                return 0 if final == "done" else 1
+            if self.req.get("exchange"):
+                final = self.run_exchange()
                 return 0 if final == "done" else 1
             self.precheck()
             names = study_order(self.studies)

@@ -45,7 +45,8 @@ several instruments at once.
 
 1. **Log in to the Phenom PC with your own Windows account.**
 2. **Load your sample** as the facility shows you (the holder in the Phenom, door closed) and let the Phenom reach
-   SEM mode. phnt works with what is loaded; it never loads, unloads or opens the door.
+   SEM mode. phnt works with what is loaded; for a user it never loads, unloads or opens the door (the sample
+   exchange from phnt is for the instrument's admins: ADMIN_GUIDE.md section 7).
 3. **Start the session:** *Start > phnt > phnt session*. A window opens with a **line** like:
 
    ```

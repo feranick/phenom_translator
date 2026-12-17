@@ -29,6 +29,8 @@
   phnt request cancel [ID]           STOP the request (the newest without ID)
   phnt jobs                          the latest requests, who holds the instrument, whether the panel runs
   phnt stop                          STOP whatever request runs (as the panel's STOP)
+  phnt sample unload|load [--sem]    admins: the sample unloaded or loaded (its Yes in the session window
+                                     at the PC; ADMIN_GUIDE section 7)
   phnt panel                         the operator panel (tkinter): the SEM's state live, the request, STOP, Yes/No
   phnt panel --ssh USER@PC [--python PATH]
                                      the same window on another computer (a Mac), fed over SSH by the PC
@@ -123,6 +125,9 @@ def main(argv=None) -> int:
     rq.add_argument("action", choices=["status", "confirm", "cancel"])
     rq.add_argument("args", nargs="*")
     rq.add_argument("--wait", type=float, default=0.0, metavar="S", help="status: wait up to S s (50) for the end")
+    sx = sub.add_parser("sample", help="unload or load the sample (admins; its Yes in the session window at the PC)")
+    sx.add_argument("action", choices=["unload", "load"])
+    sx.add_argument("--sem", action="store_true", help="load: on under the SEM (else the NavCam, where loading ends)")
     sub.add_parser("jobs")
     sub.add_parser("stop")
     pn = sub.add_parser("panel")
@@ -239,6 +244,8 @@ def main(argv=None) -> int:
         return 0
     elif a.cmd == "run":
         out = api.run_studies(_studies(a.file))
+    elif a.cmd == "sample":
+        out = api.exchange(a.action, "sem" if a.sem else "navcam")
     elif a.cmd == "request":
         if a.action == "status":
             out = api.study_status(a.args[0] if a.args else None, a.wait)

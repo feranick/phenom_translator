@@ -5,7 +5,8 @@ Nothing else in phnt imports PyPhenom. The adapter offers a fixed set of verbs, 
   0  read        always allowed: modes, health, door, holder, stage, ranges, settings, licenses, properties
   1  imaging     inside a request that holds the instrument: HFW, WD, focus, detectors, images, EDS spectra
   2  stage       inside a request, within the profile's limits: backlash-corrected moves, NavCam <-> SEM
-  3  operator    never inside a study, each after the operator's Yes: load, unload, door, activate, standby
+  3  operator    never inside a study, each after the operator's Yes: activate (the wake study); unload, door,
+                load (a sample exchange request, its Yes in the session window at the PC, admins only); never standby
 
 Phase 1 implemented tier 0; phase 2a adds the tier-1 imaging verbs the runner uses inside a request (exclusive
 access, kV, spot, HFW, WD, SEM and NavCam acquisitions, abort, save). Nothing in 2a moves the sample (tier 2: phase
@@ -64,8 +65,9 @@ PPI_ALLOWED = {
     # Stop(): undocumented in PyPhenom's help; taken to stop a stage move (the watchdog calls it only while one runs;
     # to confirm at the XL: TESTING J4)
     "Stop": 2,
-    # tier 3: operator only, never inside a study; the one exception is Activate, as the wake study (2026.12.07.1),
-    # asked like any other study and run before the request reads anything
+    # tier 3: operator only, never inside a study; Activate as the wake study (2026.12.07.1), asked like any other
+    # study and run before the request reads anything; UnloadSample, OpenDoor, CloseDoor and Load only in a sample
+    # exchange request (2026.12.17.1), its Yes given in the session window at the PC, admins only
     "Load": 3, "UnloadSample": 3, "OpenDoor": 3, "CloseDoor": 3, "Activate": 3, "Standby": 3,
 }
 
@@ -279,6 +281,12 @@ class Adapter:
 
     def exclusive_get(self, message: str): raise NotImplementedError
     def exclusive_release(self): raise NotImplementedError
+    # tier 3, the sample exchange (2026.12.17.1): only an exchange request calls these, after a Yes in the session
+    # window at the PC, never inside a study
+    def unload_sample(self, timeout_s: float = 180.0) -> str: raise NotImplementedError
+    def open_door(self, timeout_s: float = 30.0) -> str: raise NotImplementedError
+    def close_door(self, timeout_s: float = 30.0) -> str: raise NotImplementedError
+    def load_sample(self): raise NotImplementedError
     def set_kv(self, kv_: float) -> float: raise NotImplementedError
     def set_spot(self, value: float) -> float: raise NotImplementedError
     def set_hfw(self, hfw_m: float) -> float: raise NotImplementedError
@@ -731,6 +739,29 @@ class PhenomAdapter(Adapter):
         # awake is not known: wait for Operational either way (to confirm at the XL: TESTING Q4)
         self._p.Activate()
         return self._until(self.instrument_mode, lambda m: m == "Operational", timeout_s, "the Phenom awake")
+
+    # ---- tier 3: the sample exchange (2026.12.17.1), as measured at the XL (TESTING X1-X1c, 2026-12-17) ------------
+    def unload_sample(self, timeout_s=180.0):
+        """UnloadSample: the sample to the loading position, the door unlocked. The call blocks until about done
+        (31-33 s from the SEM, venting; 4 s from the NavCam); then Loadpos (0.1-0.3 s later)."""
+        self._p.UnloadSample()
+        return self._until(self.operational_mode, lambda m: m == "Loadpos", timeout_s, "the loading position")
+
+    def open_door(self, timeout_s=30.0):
+        """OpenDoor (the XL's door has a motor): returns at once; the door reads Open ~0.3 s later (X1c)."""
+        self._p.OpenDoor()
+        return self._until(self.door, lambda d: d == "Open", timeout_s, "the door open")
+
+    def close_door(self, timeout_s=30.0):
+        """CloseDoor: returns at once; the door reads Closed ~4.7 s later (the motor), and the XL then begins loading
+        by itself (SelectingNavCam 0.2 s after, X1c)."""
+        self._p.CloseDoor()
+        return self._until(self.door, lambda d: d == "Closed", timeout_s, "the door closed")
+
+    def load_sample(self):
+        """Load: for a sample still at the loading position with the door closed (on the XL closing the door has
+        loaded it already, and Load then returns at once, X1c). Returns about when the sample is under the NavCam."""
+        self._p.Load()
 
     def select_device(self, device):
         self._p.SelectImagingDevice(getattr(self.ppi.ImagingDevice, device))

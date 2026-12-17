@@ -33,8 +33,10 @@ that changes the instrument's calibration, alignment, power, users or licenses.
 | 5 | Windows installer and `phnt connect` (**done early**, 2026.12.01.2), first release | |
 | 2c | User mode for the facility: sessions, the window, the admin page, the network panel, the client | **on labt** from 2026.12.09.9 ([lab_translator](https://github.com/feranick/lab_translator) 2026.12.10.3, pinned; phnt's releases carry labt-client-phnt); at the XL: TESTING F1–F8 |
 
-Phase 2b moves the stage and the sample (tier 2: backlash-corrected `MoveTo`, `SelectImagingDevice`) but never
-loads, unloads, opens the door or changes the instrument's mode (tier 3), and every position is checked against
+Phase 2b moves the stage and the sample (tier 2: backlash-corrected `MoveTo`, `SelectImagingDevice`). Tier 3 only
+by a person's Yes and never inside a study: waking from Standby (the wake study) and, from 2026.12.17.1, the sample
+exchange for the instrument's admins (unload, the XL's door, load; its Yes only in the session window at the PC,
+ADMIN_GUIDE.md section 7); never Standby. Every position is checked against
 `limits.max_move_mm` from the start and the stroke; the tests check the adapter's source against the lists of allowed
 and forbidden PyPhenom names and tiers.
 

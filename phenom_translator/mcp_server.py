@@ -46,6 +46,7 @@ study_status(request, wait_s=50) until final (done, stopped, failed, refused, no
 A list named in an answer's `compacted` is shown in part: never take it as every value.
 Confirmation: when study_status says awaiting_confirmation, show its question word for word and call confirm only
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
+sample_exchange (admins): its question is answered only in the session window at the PC, never through confirm.
 STOP: cancel at any time. Panel from another computer: panel_access only when asked (give link and fingerprint;
 never open it yourself). Surveys: see survey_format (holder_map, NavCam overview, start_survey for one Yes,
 run_studies(..., survey=<id>), survey_status, end_survey); inside a survey no question is asked: never present its
@@ -70,7 +71,7 @@ Every tool answers within 40 s; poll study_status with wait_s rather than often 
 request goes on after the session ends; a new session and jobs / study_status reach it."""
 USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "holder_map", "survey_format",
               "validate_survey", "start_survey", "survey_status", "end_survey", "study_status", "confirm", "cancel",
-              "jobs", "panel_access", "get_image", "overlay", "element_colors")
+              "jobs", "panel_access", "get_image", "overlay", "element_colors", "sample_exchange")
 
 server = _Server("phenom-translator", instructions=INSTRUCTIONS)
 
@@ -213,6 +214,17 @@ def survey_status() -> dict:
     """The active survey: its state, per stub the studies done and minutes used against the estimate, the time left
     and the expected end."""
     return api.survey_status()
+
+
+@server.tool()
+def sample_exchange(action: str, then: str = "navcam") -> dict:
+    """Unload or load the sample, a request of its own (never with studies or in a survey), for the instrument's
+    admins only. Its question is answered only in the session window at the PC, by the person at the instrument:
+    never answer it, and confirm refuses it from the chat; tell the person, then study_status(request, wait_s=50).
+    action unload: the sample to the loading position (~33 s from the SEM, ~5 s from the NavCam), then the door
+    opens (the XL's motor). The person swaps the sample. action load: the door closes (the XL's motor), the sample
+    under the NavCam (~10 s); then="sem" on under the SEM (about a minute, pumping)."""
+    return compacted(api.exchange(action, then))
 
 
 @server.tool()

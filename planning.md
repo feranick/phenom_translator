@@ -926,7 +926,7 @@ From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot r
 5. **At the XL** (done 2026-12-07 evening with .12 on the bare holder: TESTING E4, S1-S4; fixes in .13. Still to try (8 Dec: S1 (c) and S2 (b) passed; S3 (b)'s refusal passed, the calibration itself on Kapton coated ~5 nm Au/Pd or Pt; the unexplained-peak hint to offer main lines only: 1.03 keV was hinted Zn Lb); and the holder map's references from the measured holes). E4 (2026.12.07.8's start in the question, status under the NavCam: shown right in
    run_20261207_183943_8a974c's question), and TESTING rows for 1-4.
 
-## Sample exchange from phnt (decided 2026-12-17, Nicola; probe first, no code yet)
+## Sample exchange from phnt (decided 2026-12-17, Nicola; built in 2026.12.17.1)
 
 Why: used through a chat, the Phenom UI is needed only to unload and load the sample. Whoever swaps it is at the PC
 anyway, so the rule that matters is who says Yes, not whether phnt may call `UnloadSample()` and `Load()`.
@@ -939,8 +939,9 @@ The decisions:
    manual (Nicola, 2026-12-17), so there phnt calls neither: the person opens and closes it, and Load waits for the
    door to read `Closed`. Which kind a Phenom has comes from its profile (set once, checked by the probe on each).
 2. **The Yes is given only in the session window at the PC**, by the person at the instrument: never from a chat,
-   the SSH panel or a facility user's client, whoever asked. The window also offers **Unload sample** and **Load
-   sample** of its own.
+   the SSH panel or a facility user's client, whoever asked. The window's own **Unload sample** and **Load sample**
+   buttons wait for labt (its session window has a fixed set of buttons: a panel's own actions asked of labt's chat);
+   meanwhile a chat asks (`sample_exchange`) or `phnt sample unload|load` at the PC, and the window's Yes runs it.
 3. **Load checks first**: the door closed and a holder present; after, it waits through pumping and reports the holder
    type read and where the sample is (NavCam or SEM).
 4. **Admins only** (Nicola, 2026-12-17): disabled for users on the admin page, enabled for admin accounts; no per-user
@@ -965,6 +966,13 @@ The decisions:
    waiting for the door to read `Open`; **load** = check the holder reads `Present`, then `CloseDoor()` ("hands
    clear"), wait for `Closed`, then for `LiveNavCam` (the XL loads itself; `Load()` only if it stays at `Loadpos`),
    then the device the person chose. The holder's id says whether the same holder came back. The Pure: X1d.
+7. **Built (2026.12.17.1):** `adapter.unload_sample/open_door/close_door/load_sample` (tier 3, the only places the four
+   PyPhenom calls appear: tests/test_adapter.py checks it); `api.exchange` (MCP `sample_exchange`, `phnt sample`), an
+   `exchange` request of its own, run by `Run.run_exchange` (the XL's sequence above; Load only if the sample stays at
+   the loading position); `api.confirm` refuses its answer from anywhere but the session window; admins only by
+   `facility.is_user()` (not a kind: no user row can allow it; a user's session does not list the tool); the profile's
+   `instrument.door` (`profile.door_kind`); after a load the holder's stage and focus records are dropped. To try at
+   the XL: TESTING X2.
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 

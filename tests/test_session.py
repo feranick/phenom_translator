@@ -97,7 +97,8 @@ def test_a_session_serves_phnts_own_tools_with_the_accounts_limits(sess):
     assert init["serverInfo"]["name"] == "phnt-session" and init["instructions"] == mcp_server.SESSION_INSTRUCTIONS
     st, _, b = post(sess, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = [t["name"] for t in b["result"]["tools"]]
-    assert names[0] == "pair" and set(names[1:]) == set(mcp_server.USER_TOOLS)
+    # a user's session (PHNT_ACCESS=user): every tool but the admins' sample exchange (2026.12.17.1)
+    assert names[0] == "pair" and set(names[1:]) == set(mcp_server.USER_TOOLS) - {"sample_exchange"}
     tok = paired(sess)
     res, text = call(sess, "run_studies", {"studies": {"a": {**IMG, "acquire": {"size_px": [128, 128],
                                                                                  "frames": 16}}}}, token=tok)

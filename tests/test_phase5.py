@@ -558,6 +558,7 @@ def test_resume_a_stopped_survey_and_its_report():
     assert "data:image/png;base64," in html and "kv 15" not in html          # a small copy in the page (M10, 12-04)
     a1 = survey.active()                                                     # the stub's share of its request's time
     assert a1["stubs"]["A1"]["seconds"] >= a1["used_s"] - 0.1 >= a1["stubs"]["A1"]["studies"][0]["seconds"] - 0.25
+    _free()
     e = api.end_survey()
     _wait(e["request"], ("done",))
     summ = store.read_json(api._folder(sid) / "survey_summary.json")
@@ -581,6 +582,7 @@ def test_resume_a_stopped_survey_and_its_report():
     r3 = api.run_studies({"1_b": {"kind": "image", "stub": "B1", **IMG}}, survey=act["id"])
     assert r3["ok"], r3
     _wait(r3["request"], ("done",))
+    _free()                    # "done" is written just before the lock goes (busy on 3.12, 2026-12-17)
     e = api.end_survey()
     _wait(e["request"], ("done",))
     # the resumed survey's report: both parts, A1 from the first, B1 from this one; "ended" once
