@@ -14,8 +14,13 @@ every 0.25 s (phnt's own reads) and logs every change, so the run shows:
   - whether either call needs exclusive access (tried without first; with it only if refused);
   - how long each part takes, and where Load leaves the sample (NavCam or SEM).
 
-Writes load_unload_<time>/results.json and console.txt next to itself. Stop at any prompt with Ctrl+C: nothing
-more is called.
+Writes load_unload_<time>/results.json and console.txt next to itself, also when stopped with Ctrl+C (nothing more
+is called then). The Phenom must be awake: in Standby UnloadSample() does not work (X1, 2026-12-17), so the probe
+stops before calling anything.
+
+Run 1 (2026-12-17, from the NavCam, door left shut): UnloadSample() returned after 4.0 s (Unloading, then Loadpos
+0.1 s after it returned), Load() after 3.8 s (SelectingNavCam, then LiveNavCam 0.3 s after); both without exclusive
+access; Load leaves the sample under the NavCam. Run 2 (X1b): from the SEM, the door opened and closed for real.
 """
 import json
 import sys
@@ -90,10 +95,8 @@ def ask(word, what):
     while True:
         try:
             got = input("> ").strip()
-        except (KeyboardInterrupt, EOFError):
-            say("stopped at the prompt: nothing more is called")
-            finish()
-            sys.exit(0)
+        except EOFError:
+            raise KeyboardInterrupt from None
         if got == word:
             return
         print(f"    (type {word}, in capitals)")
@@ -158,26 +161,40 @@ p = main._p
 say(f"phnt load/unload probe; PyPhenom from {getattr(main.ppi, '__file__', '?')}")
 STEPS["before"] = snapshot(main)
 say(f"before: {STEPS['before']}")
+if STEPS["before"].get("instrument_mode") != "Operational":
+    say(f"the Phenom is {STEPS['before'].get('instrument_mode')}: wake it first (UnloadSample does not work in "
+        "Standby). Nothing called.")
+    sys.exit(1)
 watch = Watch()
 watch.start()
 time.sleep(1.0)
 
-ask("UNLOAD", "Step 1: UnloadSample() moves the sample to the unloading position and unlocks the door; the chamber "
-              "vents (~35 s from the UI).")
-STEPS["unload"] = call("UnloadSample", p.UnloadSample, main)
-STEPS["unload"]["to_loadpos_s"] = wait_for(("Loadpos",), 180, "unloaded")
-STEPS["at_loadpos"] = snapshot(main)
 
-ask("LOAD", "Step 2: swap (or reseat) the sample and close the door. Then Load() loads it and pumps down.")
-STEPS["before_load"] = snapshot(main)
-if STEPS["before_load"].get("door") != "Closed":
-    say(f"the door reads {STEPS['before_load'].get('door')}: close it first.")
-    ask("LOAD", "Door closed?")
+def steps():
+    ask("UNLOAD", "Step 1: UnloadSample() moves the sample to the unloading position and unlocks the door; the chamber "
+                  "vents (~35 s from the UI).")
+    STEPS["unload"] = call("UnloadSample", p.UnloadSample, main)
+    STEPS["unload"]["to_loadpos_s"] = wait_for(("Loadpos",), 180, "unloaded")
+    STEPS["at_loadpos"] = snapshot(main)
+
+    ask("LOAD", "Step 2: swap (or reseat) the sample and close the door. Then Load() loads it and pumps down.")
     STEPS["before_load"] = snapshot(main)
-STEPS["load"] = call("Load", p.Load, main)
-STEPS["load"]["to_live_s"] = wait_for(("LiveNavCam", "LiveSem"), 240, "loaded")
-time.sleep(1.0)
-STEPS["load"]["to_sem_s"] = wait_for(("LiveSem",), 120, "under the SEM") if watch.mode() != "LiveSem" else 0.0
-STEPS["after"] = snapshot(main)
-say(f"after: {STEPS['after']}")
-finish()
+    if STEPS["before_load"].get("door") != "Closed":
+        say(f"the door reads {STEPS['before_load'].get('door')}: close it first.")
+        ask("LOAD", "Door closed?")
+        STEPS["before_load"] = snapshot(main)
+    STEPS["load"] = call("Load", p.Load, main)
+    STEPS["load"]["to_live_s"] = wait_for(("LiveNavCam", "LiveSem"), 240, "loaded")
+    time.sleep(2.0)                    # Load leaves the sample under the NavCam (run 1): no wait for the SEM
+    STEPS["after"] = snapshot(main)
+    say(f"after: {STEPS['after']}")
+
+
+try:
+    steps()
+except KeyboardInterrupt:
+    say("stopped with Ctrl+C: nothing more is called")
+except Exception:  # noqa: BLE001
+    say("the probe failed:\n" + traceback.format_exc())
+finally:
+    finish()

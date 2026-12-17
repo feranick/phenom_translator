@@ -946,6 +946,11 @@ The decisions:
    (blocking or not, errors, exclusive access, the modes and their times) before any phnt code. From the UI
    (2026-11-23): `Unloading` ~33 s while venting, `Loadpos` with the door open; after loading `SelectingNavCam` 3 s,
    `LiveNavCam`, `SelectingSem` more than 40 s while pumping.
+   X1 run 1 (2026-12-17, from the NavCam): `UnloadSample()` 4.0 s and `Load()` 3.8 s, each blocking until about
+   done, neither needing exclusive access; Load ends under the NavCam (SEM blanked). So a load request is: Load,
+   then the device the person chose (the NavCam by default, the SEM after pumping like any `select`). The Phenom must
+   be Operational: from Standby, wake first (the wake study) or refuse. Still to see (X1b): unloading from the SEM,
+   the door's reads while open, the holder while out.
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 

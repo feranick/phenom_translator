@@ -920,6 +920,20 @@ What it answers: whether `UnloadSample()` and `Load()` return at once or when do
 need exclusive access, every mode on the way with its time, the door, the holder and the pressure, and where `Load`
 leaves the sample (NavCam or SEM).
 
+Run 1 at the XL, 17 Dec, 00:09 (from the NavCam, the door left shut, the sample not swapped): **`UnloadSample()`
+returned after 4.0 s** without exclusive access (`Unloading` from 1.4 s after the call, `Loadpos` 0.1 s after it
+returned); **`Load()` returned after 3.8 s**, without exclusive access (`SelectingNavCam`, then `LiveNavCam` 0.3 s
+after it returned, 0.65 Pa: pumping). Both block until about done. **Load leaves the sample under the NavCam**, the SEM
+beam blanked. The door read `Closed` throughout and the holder `Present`. Not shown: the door open, and unloading from
+the SEM (the UI's took ~33 s, venting). In Standby `UnloadSample()` does not work (Nicola). The probe's wait for the
+SEM after loading (which Load never selects) was its own bug: results.json was not written; fixed (it stops at the
+NavCam and writes its files on Ctrl+C).
+
+**X1b The same from the SEM, with a real exchange.** Start under the SEM (live image), run the probe again, type
+UNLOAD; when it reaches `Loadpos`, open the door, take the holder out and put it back (or swap the sample), close the
+door, type LOAD. It shows the venting time from the SEM, the door's reads while open, and what the holder reads
+while out.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
