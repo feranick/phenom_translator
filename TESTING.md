@@ -929,10 +929,20 @@ the SEM (the UI's took ~33 s, venting). In Standby `UnloadSample()` does not wor
 SEM after loading (which Load never selects) was its own bug: results.json was not written; fixed (it stops at the
 NavCam and writes its files on Ctrl+C).
 
-**X1b The same from the SEM, with a real exchange.** Start under the SEM (live image), run the probe again, type
-UNLOAD; when it reaches `Loadpos`, open the door, take the holder out and put it back (or swap the sample), close the
-door, type LOAD. It shows the venting time from the SEM, the door's reads while open, and what the holder reads
-while out.
+**X1b The same from the SEM.** Run 2 at the XL, 17 Dec, 00:17 (live SEM, 10.1 Pa): `UnloadSample()` **32.9 s**
+(the beam blanked, `Unloading`, `Loadpos` 0.3 s after it returned: the UI's ~33 s), `Load()` **3.1 s** (`LiveNavCam`
+0.1 s after, 0.74 Pa), both without exclusive access; 292 reads, slowest 0.5 s. The door read `Closed` and the holder
+`Present` throughout: the door was not opened, as it opens only by its motor (the UI's button, Nicola).
+
+**X1c With the door.** From the SEM, the probe of 17 Dec 00:25 or later: UNLOAD; OPEN (`OpenDoor()`, keep clear);
+take the holder out and put it back (or swap the sample); CLOSE (`CloseDoor()`, hands clear first); LOAD. At OPEN
+and CLOSE, SKIP goes on without the call. It shows how long the door's motor takes and whether its calls block,
+the door's and the holder's reads while open and out, and whether Load needs the door closed.
+
+**X1d On the Phenom Pure** (a manual door; once the Pure has its PyPhenom license, which phnt needs: not yet on
+17 Dec): the same probe at the Pure, typing SKIP at OPEN and at CLOSE and moving
+the door by hand. It shows whether `UnloadSample()` unlocks the Pure's door, whether its door reads `Open` while open
+and its holder while out, and the Pure's times.
 
 ## The installer
 

@@ -932,8 +932,12 @@ Why: used through a chat, the Phenom UI is needed only to unload and load the sa
 anyway, so the rule that matters is who says Yes, not whether phnt may call `UnloadSample()` and `Load()`.
 
 The decisions:
-1. **Unload and load are their own requests**, never inside a study or a survey plan; phnt never opens or closes
-   the door (`OpenDoor`, `CloseDoor` stay unused) and `Unload()` stays forbidden.
+1. **Unload and load are their own requests**, never inside a study or a survey plan; `Unload()` stays forbidden.
+   **The door too** (changed 2026-12-17, Nicola: the XL's door has a motor and opens only so, from the UI's button):
+   `OpenDoor()` after unloading and `CloseDoor()` before loading, each its own step with the Yes in the session
+   window ("hands clear of the door"), so an exchange needs no UI. **Per instrument**: the Phenom Pure's door is
+   manual (Nicola, 2026-12-17), so there phnt calls neither: the person opens and closes it, and Load waits for the
+   door to read `Closed`. Which kind a Phenom has comes from its profile (set once, checked by the probe on each).
 2. **The Yes is given only in the session window at the PC**, by the person at the instrument: never from a chat,
    the SSH panel or a facility user's client, whoever asked. The window also offers **Unload sample** and **Load
    sample** of its own.
@@ -949,8 +953,11 @@ The decisions:
    X1 run 1 (2026-12-17, from the NavCam): `UnloadSample()` 4.0 s and `Load()` 3.8 s, each blocking until about
    done, neither needing exclusive access; Load ends under the NavCam (SEM blanked). So a load request is: Load,
    then the device the person chose (the NavCam by default, the SEM after pumping like any `select`). The Phenom must
-   be Operational: from Standby, wake first (the wake study) or refuse. Still to see (X1b): unloading from the SEM,
-   the door's reads while open, the holder while out.
+   be Operational: from Standby, wake first (the wake study) or refuse.
+   X1b (from the SEM): `UnloadSample()` 32.9 s (blanking, then `Unloading`; the UI's ~33 s), `Load()` 3.1 s, both
+   without exclusive access, Load again under the NavCam; the door read `Closed` throughout (not opened: its motor
+   is the UI's button). Still to see (X1c): `OpenDoor()` and `CloseDoor()`, the door and the holder while open and
+   out, whether Load needs the door closed.
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
