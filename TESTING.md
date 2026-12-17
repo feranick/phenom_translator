@@ -976,7 +976,8 @@ facility user's session the same, and `get_file` on another account's request id
 and the data). With the session window open, run an EDS request from the chat. Pass: while it counts the line says
 "... is counting", the newest finished spectrum drawn; when it ends, its spectrum within a second or two, the same
 curves as its page. A second *phnt view* brings the first window to the front. The installer's update ends the window
-(like the session's).
+(like the session's; the setup's log: `phnt-end.ps1: exit code`). From 2026.12.17.5 (labt 2026.12.17.7): a window
+that outlived an update says so in red in its footer, and the next *phnt view* replaces it.
 
 ## The installer
 
