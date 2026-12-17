@@ -11,6 +11,7 @@ What was read and measured on the instrument before phnt was written. The conclu
 | `license_checks.txt` | `HasLicense` for the nine PPI features (all False) and the simulator's answers (`scripts/license_sim.py`) |
 | `eds_tests_20261123_142906/` | EDS round 1 (`scripts/eds_tests.py`): state, presets, field and spot spectra, async, the 512² scan-centre images, license-gated calls. `console.txt` is the run's output; the original folder's `log.txt` and `results.json` were not kept |
 | `eds_tests2_20261123_144016/` | EDS round 2 (`scripts/eds_tests2.py`): stopping a spectrum, the spot preset, a 10-point spot grid, 960×540 scan-centre images, EdsLiveMap |
+| `scripts/load_unload_probe.py` | The sample exchange (2026-12-17): `UnloadSample()` and `Load()` with phnt's reads every 0.25 s, each after a word typed at the PC; its results go in `load_unload_<time>/` (TESTING X1) |
 | `eds_tests3_20261123_150632/` | EDS round 3 (`scripts/eds_tests3.py`): when spectra accumulate, and `ClearSpectrum` |
 
 Spectra are JSON (`offset` and `dispersion` in eV, `data` per channel, `metadata` as PyPhenom gave it); the six raw

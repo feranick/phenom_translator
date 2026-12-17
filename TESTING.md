@@ -910,6 +910,16 @@ and G2 pass** (by "the panel", cancel.json `"by": "panel"`, 5 frames kept). Foun
 failed, an early STOP left no record, `get_image` by a series' name failed, usage acquisition 0 s for particles and
 EDS, the window showed an earlier day's request.
 
+## Sample exchange: the discovery probe (2026-12-17, before any code)
+
+**X1 Unload and load with phnt watching.** At the Phenom PC, by the person who swaps the sample, no phnt request
+running: copy `docs/discovery/scripts/load_unload_probe.py` to the PC and run it with phnt's Python,
+`& "C:\Program Files\phnt\python\python.exe" load_unload_probe.py`. Type UNLOAD, swap (or reseat) the sample and
+close the door, type LOAD. It writes `load_unload_<time>\results.json` and `console.txt` next to itself: send both.
+What it answers: whether `UnloadSample()` and `Load()` return at once or when done, what they raise, whether they
+need exclusive access, every mode on the way with its time, the door, the holder and the pressure, and where `Load`
+leaves the sample (NavCam or SEM).
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

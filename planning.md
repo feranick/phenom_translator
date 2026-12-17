@@ -926,6 +926,27 @@ From the ungrounded carbon films on glass (5 kV, high vacuum; E3 and the pilot r
 5. **At the XL** (done 2026-12-07 evening with .12 on the bare holder: TESTING E4, S1-S4; fixes in .13. Still to try (8 Dec: S1 (c) and S2 (b) passed; S3 (b)'s refusal passed, the calibration itself on Kapton coated ~5 nm Au/Pd or Pt; the unexplained-peak hint to offer main lines only: 1.03 keV was hinted Zn Lb); and the holder map's references from the measured holes). E4 (2026.12.07.8's start in the question, status under the NavCam: shown right in
    run_20261207_183943_8a974c's question), and TESTING rows for 1-4.
 
+## Sample exchange from phnt (decided 2026-12-17, Nicola; probe first, no code yet)
+
+Why: used through a chat, the Phenom UI is needed only to unload and load the sample. Whoever swaps it is at the PC
+anyway, so the rule that matters is who says Yes, not whether phnt may call `UnloadSample()` and `Load()`.
+
+The decisions:
+1. **Unload and load are their own requests**, never inside a study or a survey plan; phnt never opens or closes
+   the door (`OpenDoor`, `CloseDoor` stay unused) and `Unload()` stays forbidden.
+2. **The Yes is given only in the session window at the PC**, by the person at the instrument: never from a chat,
+   the SSH panel or a facility user's client, whoever asked. The window also offers **Unload sample** and **Load
+   sample** of its own.
+3. **Load checks first**: the door closed and a holder present; after, it waits through pumping and reports the holder
+   type read and where the sample is (NavCam or SEM).
+4. **Admins only** (Nicola, 2026-12-17): disabled for users on the admin page, enabled for admin accounts; no per-user
+   override turns it on for a user.
+5. **STOP** does not interrupt the Phenom's own sequence: phnt stops waiting and reports the state.
+6. **Probe first** (TESTING X1, `docs/discovery/scripts/load_unload_probe.py`): how the two calls behave on the XL
+   (blocking or not, errors, exclusive access, the modes and their times) before any phnt code. From the UI
+   (2026-11-23): `Unloading` ~33 s while venting, `Loadpos` with the door open; after loading `SelectingNavCam` 3 s,
+   `LiveNavCam`, `SelectingSem` more than 40 s while pumping.
+
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
 Nicola, 2026-12-09: follow the white paper's steps in order from step 0; leave labt alone and send what labt needs
