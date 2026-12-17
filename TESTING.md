@@ -939,6 +939,14 @@ take the holder out and put it back (or swap the sample); CLOSE (`CloseDoor()`, 
 and CLOSE, SKIP goes on without the call. It shows how long the door's motor takes and whether its calls block,
 the door's and the holder's reads while open and out, and whether Load needs the door closed.
 
+Run 3 at the XL, 17 Dec, 00:25 (from the SEM): `UnloadSample()` **31.3 s**, `Loadpos` 0.2 s after. `OpenDoor()`
+**returned at once** (0.04 s), the door read `Open` 0.3 s later. With the holder out it read **`Absent`** (type -1)
+within ~2 s; back in, `Present` with the same id (0183a2111d0000d3). `CloseDoor()` **returned at once** (0.04 s); the
+door read `Closed` **4.7 s** later (the motor), and **the XL began loading by itself** 0.2 s after that
+(`SelectingNavCam` before `Load()` was called); `Load()` then returned in 0.01 s, `LiveNavCam` 0.5 s later (0.66 Pa).
+None of the four calls needed exclusive access; 223 reads, slowest 0.74 s. So on the XL closing the door is the
+load; the door calls do not block (wait on the door's reads); the holder read shows it out and back, by its id.
+
 **X1d On the Phenom Pure** (a manual door; once the Pure has its PyPhenom license, which phnt needs: not yet on
 17 Dec): the same probe at the Pure, typing SKIP at OPEN and at CLOSE and moving
 the door by hand. It shows whether `UnloadSample()` unlocks the Pure's door, whether its door reads `Open` while open

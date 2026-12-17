@@ -956,8 +956,15 @@ The decisions:
    be Operational: from Standby, wake first (the wake study) or refuse.
    X1b (from the SEM): `UnloadSample()` 32.9 s (blanking, then `Unloading`; the UI's ~33 s), `Load()` 3.1 s, both
    without exclusive access, Load again under the NavCam; the door read `Closed` throughout (not opened: its motor
-   is the UI's button). Still to see (X1c): `OpenDoor()` and `CloseDoor()`, the door and the holder while open and
-   out, whether Load needs the door closed.
+   is the UI's button).
+   X1c (from the SEM, with the door): `OpenDoor()` and `CloseDoor()` return at once (0.04 s); the door reads `Open`
+   0.3 s after opening, `Closed` 4.7 s after closing (the motor). The holder reads `Absent` (type -1) while out and
+   `Present` with its id when back. **On the XL, closing the door starts the load by itself** (`SelectingNavCam`
+   0.2 s after `Closed`, `LiveNavCam` ~3.5 s later); `Load()` after that returns at once. None needs exclusive access.
+   So, on the XL: **unload** = `UnloadSample()` (blocks: 31 s from the SEM, 4 s from the NavCam), then `OpenDoor()`,
+   waiting for the door to read `Open`; **load** = check the holder reads `Present`, then `CloseDoor()` ("hands
+   clear"), wait for `Closed`, then for `LiveNavCam` (the XL loads itself; `Load()` only if it stays at `Loadpos`),
+   then the device the person chose. The holder's id says whether the same holder came back. The Pure: X1d.
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
