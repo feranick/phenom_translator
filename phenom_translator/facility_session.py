@@ -33,11 +33,58 @@ def _before_this_session(rq: dict) -> bool:
     return ended < float(s.started) - 1.0
 
 
+ACTIONS = {"unload": "Unload sample", "load": "Load sample"}
+ADMIN_EVERY_S = 300.0
+
+
 class Panel(webpanel.NetPanel):
-    """What labt's session window and its browser panel show of phnt (view, stop, answer, close; page)."""
+    """What labt's session window and its browser panel show of phnt (view, stop, answer, close; page), and the
+    window's own buttons (labt 2026.12.17.1): Unload sample / Load sample for an admin (2026.12.17.2)."""
 
     def __init__(self, every_s: float = 1.0):
         super().__init__(panel.Local(every_s), where="this PC")
+        import threading
+        self._admin = None                 # unknown until the first check: no buttons meanwhile
+        self._admin_done = threading.Event()
+        threading.Thread(target=self._admin_watch, name="admin-check", daemon=True).start()
+
+    def _admin_watch(self):
+        """Whether this session's account is an admin (the policy on the share): read here, off the window's thread,
+        at the start and every ADMIN_EVERY_S, so actions() never waits on it."""
+        from . import facility
+        while not self._admin_done.is_set():
+            try:
+                self._admin = not facility.is_user()
+            except Exception:  # noqa: BLE001 - not known: no buttons
+                self._admin = None
+            self._admin_done.wait(ADMIN_EVERY_S)
+
+    def actions(self) -> list:
+        """The window's buttons, every second on its thread (never waits): for an admin, Unload sample while the
+        sample is under the SEM or the NavCam, Load sample while it is at the loading position, from the reads the
+        window already has; none otherwise (labt hides them while a request runs)."""
+        if self._admin is not True:
+            return []
+        r = getattr(self.src, "reader", None)
+        s = panel.merge(r.full, r.quick) if r is not None else {}
+        if s.get("instrument_mode") != "Operational":
+            return []
+        om = s.get("operational_mode")
+        if om == "Loadpos":
+            return [{"id": "load", "label": ACTIONS["load"]}]
+        if om in ("LiveSem", "LiveNavCam"):
+            return [{"id": "unload", "label": ACTIONS["unload"]}]
+        return []
+
+    def act(self, action_id: str) -> dict:
+        """A click (labt runs it in a thread of its own): the sample exchange's request, whose question then shows in
+        this window as usual. api.exchange refuses by itself for a user, with a request running (the buttons hide
+        then, but a chat's may start the moment of the click), with a survey active; a request that starts between
+        its check and the runner's is refused by the runner's lock."""
+        from . import api
+        if action_id not in ACTIONS:
+            return {"ok": False, "error": f"no action {action_id!r}"}
+        return api.exchange(action_id)
 
     def view(self, query: dict | None = None) -> dict:
         v = super().view(query)
@@ -62,6 +109,7 @@ class Panel(webpanel.NetPanel):
         return r if not r.get("ok") else None
 
     def close(self):
+        self._admin_done.set()
         self.src.close()
 
 

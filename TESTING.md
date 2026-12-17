@@ -954,6 +954,11 @@ it is refused); Yes there. Pass: about 33 s, then the door opens by itself; `exc
 XL loads by itself (`loaded_by_itself` true), the sample under the SEM; an image after it works. Then a facility
 user's session: `sample_exchange` is not among its tools.
 
+**X3 The window's buttons** (2026.12.17.2, labt 2026.12.17.1): in an admin's session window, **Unload sample** under
+the SEM; click it: the question in the same window, Yes; at the loading position the button turns into **Load
+sample**; swap, click, Yes: the sample under the NavCam. While a request runs (an image from the chat) no button. In a
+user's session window no button.
+
 **X1d On the Phenom Pure** (a manual door; once the Pure has its PyPhenom license, which phnt needs: not yet on
 17 Dec): the same probe at the Pure, typing SKIP at OPEN and at CLOSE and moving
 the door by hand. It shows whether `UnloadSample()` unlocks the Pure's door, whether its door reads `Open` while open

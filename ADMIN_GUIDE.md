@@ -201,10 +201,13 @@ profile=domain,private`.
 
 ## 7. The sample exchange (admins only)
 
-From 2026.12.17.1 an admin unloads and loads the sample without the Phenom UI. A chat asks with `sample_exchange`
-(`phnt sample unload`, `phnt sample load [--sem]` on the command line); the question waits in **the session window
-at the PC**, and only a Yes there runs it: not from the chat, the SSH panel or `phnt request confirm`, whoever asked.
-So it needs a session open at the PC, and the person who answers is the one at the instrument.
+From 2026.12.17.1 an admin unloads and loads the sample without the Phenom UI. In an admin's session window
+(2026.12.17.2) the button **Unload sample** shows while the sample is under the SEM or the NavCam, and **Load sample**
+while it is at the loading position (none while a request runs, none in a user's session). A chat asks with
+`sample_exchange` (`phnt sample unload`, `phnt sample load [--sem]` on the command line). Either way the question
+waits in **the session window at the PC**, and only a Yes there runs it: not from the chat, the SSH panel or `phnt
+request confirm`, whoever asked. So it needs a session open at the PC, and the person who answers is the one at the
+instrument.
 
 - **Unload:** the sample to the loading position (about 33 s from the SEM, the chamber venting; about 5 s from the
   NavCam), then, on the XL, the door opens (its motor: keep clear). Swap the sample.

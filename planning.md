@@ -940,8 +940,11 @@ The decisions:
    door to read `Closed`. Which kind a Phenom has comes from its profile (set once, checked by the probe on each).
 2. **The Yes is given only in the session window at the PC**, by the person at the instrument: never from a chat,
    the SSH panel or a facility user's client, whoever asked. The window's own **Unload sample** and **Load sample**
-   buttons wait for labt (its session window has a fixed set of buttons: a panel's own actions asked of labt's chat);
-   meanwhile a chat asks (`sample_exchange`) or `phnt sample unload|load` at the PC, and the window's Yes runs it.
+   buttons (2026.12.17.2, on labt 2026.12.17.1's panel actions): `facility_session.Panel.actions()` from the window's
+   own reads and a cached admin check (read every 5 min off the window's thread: actions() never waits), `act(id)` ->
+   `api.exchange(id)`, which refuses for a user or a busy instrument by itself (labt hides the buttons while a
+   request runs, but a chat's may start at the click). Besides, a chat asks (`sample_exchange`) or `phnt sample
+   unload|load` at the PC, and the window's Yes runs it.
 3. **Load checks first**: the door closed and a holder present; after, it waits through pumping and reports the holder
    type read and where the sample is (NavCam or SEM).
 4. **Admins only** (Nicola, 2026-12-17): disabled for users on the admin page, enabled for admin accounts; no per-user
