@@ -483,7 +483,8 @@ class _ImagingMixin:
                "range_per_point": {el: [round(float(values[el].min()), 1), round(float(values[el].max()), 1)]
                                    for el in names},
                "files": {"maps_npy": f"{name}_maps.npy", "maps_json": f"{name}_maps.json",
-                         "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"]},
+                         "sum_msa": o["files"]["msa"], "sum_png": o["files"]["png"],
+                         "sum_plot": o["files"]["plot"]},
                "_values": values, "_counts": counts, "_quant": quant}
         from . import overlay
         out["counts_per_point"], cwarn = overlay.low_counts(counts, values)

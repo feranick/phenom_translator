@@ -267,6 +267,28 @@
   }
  },
  {
+  "name": "get_file",
+  "description": "A file of a request's results, whole, as text: {text, path, kind, bytes}. A plot page (.html: the plot_file an\nEDS spectrum's result names: an interactive page of its counts, background and fit in keV, its data whole, with a\nreadout, zoom, marks, peaks above a threshold and the CSV), a .csv or a .json, at most 512 KB, only from that\nrequest's folder (path as the result gives it). Show a plot page to the person exactly as returned (in the Claude\napp: an artifact of that HTML); never draw a plot of these data of your own in its place, and never change the\npage, not a number, a label or its script: it checks its own data and says when they differ from phnt's.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "path"
+   ],
+   "title": "get_fileArguments",
+   "type": "object"
+  }
+ },
+ {
   "name": "overlay",
   "description": "An eds_grid's element overlays and 3D page drawn again from its saved maps, with other choices; no\ninstrument, no question. target \"<request>/<study>\"; elements up to four of its maps, comma separated (default:\nthose that change most); colors {element: \"#rrggbb\" or an Okabe-Ito name}; opacity 0.05-1 (0: 0.6); cells blocks\nor smooth; relief brightness or topography (default: as the run had). Writes <study>_r<N>_... beside the run's.",
   "inputSchema": {

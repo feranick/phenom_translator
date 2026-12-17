@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from . import profile, store
+from . import __version__, profile, store
 from .runner_lock import _cal_better, _used
 
 
@@ -249,7 +249,10 @@ class _EdsMixin:
 
     def _spectrum_out(self, tag: str, sp: dict, kv: float, e: dict, title: str, extra: dict | None = None,
                       analysis_res: dict | None = None) -> dict:
-        """The spectrum analysed and written: .msa, a JSON of the analysis, a PNG. Returns what the results show."""
+        """The spectrum analysed and written: .msa, a JSON of the analysis, a PNG and its plot page (labt's plotpage,
+        2026.12.17.4: counts, background and fit, interactive; the chat shows it through get_file). Returns what the
+        results show, the page as plot_file."""
+        from lab_translator import plotpage
         from . import eds, render
         sp.setdefault("kv", kv)
         if analysis_res is not None:
@@ -259,6 +262,10 @@ class _EdsMixin:
             r = eds.analyse(sp, elements=e["elements"], corr=corr)
         eds.write_msa(self.folder / f"{tag}.msa", sp, title=title)
         render.png(self.folder / f"{tag}.png", eds.plot(sp, r, title=title))
+        plotpage.write(self.folder / f"{tag}.html", title, "counts", "keV", eds.plot_series(sp, r),
+                       meta=eds.plot_meta(sp, r, request=self.folder.name, file=f"{tag}.msa",
+                                          time=time.strftime("%Y-%m-%d %H:%M:%S")),
+                       tool=f"phnt {__version__}")
         keep = {k: v for k, v in r.items() if not k.startswith("_")}
         store.write_json(self.folder / f"{tag}.json", {"spectrum": tag, **(extra or {}), **keep,
                                                        "stability": sp.get("stability"), "parts": sp.get("parts")})
@@ -278,7 +285,8 @@ class _EdsMixin:
                   if any(p.get("read_again") for p in sp.get("parts") or []) else {}),
                **({"counted_again": sum(1 for p in sp.get("parts") or [] if p.get("counted_again"))}
                   if any(p.get("counted_again") for p in sp.get("parts") or []) else {}),
-               "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json"}}
+               "plot_file": f"{tag}.html",
+               "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json", "plot": f"{tag}.html"}}
         amb = {c["element"]: c["alternatives"] for c in r["elements"] if c.get("alternatives")}
         if amb:
             out["could_also_be"] = amb
@@ -533,7 +541,7 @@ class _EdsMixin:
             except Exception as ex:  # noqa: BLE001 - the maps stand without their picture
                 self.log(f"overlay: {type(ex).__name__}: {ex}")
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
-                     sum_msa=o["files"]["msa"], sum_png=o["files"]["png"])
+                     sum_msa=o["files"]["msa"], sum_png=o["files"]["png"], sum_plot=o["files"]["plot"])
         from . import overlay as _ov
         cinfo, cwarn = _ov.low_counts(counts_map, maps)
         out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny], "beam": first_beam,

@@ -979,6 +979,27 @@ The decisions:
    `instrument.door` (`profile.door_kind`); after a load the holder's stage and focus records are dropped. To try at
    the XL: TESTING X2.
 
+## Plot pages and the view window (labt 2026.12.17.5; built in 2026.12.17.4)
+
+labt's plotting features (labt 2026.12.17.2-.5, duettat's request for every translator) are optional for phnt;
+Nicola took both (2026-12-17).
+
+1. **A plot page per EDS spectrum.** Every spectrum written by `runner_eds._spectrum_out` (spots, field, the grid's
+   and the map's sum, calibration, particles) gets `<tag>.html` from labt's `plotpage.write`: the series of
+   `eds.plot_series` (counts, background, fit; keV; the channels the PNG draws) and `eds.plot_meta` (beam, counting,
+   elements, the peaks named as on the PNG). The result names it as `plot_file`. The PNG stays: the panel, the
+   overlays and get_image use it.
+2. **get_file** (MCP, in USER_TOOLS): labt's `requests.read_output` over this account's request folders
+   (`config.out_dir()`), the request's own folder only; on a facility PC the request's `user` must be this account.
+   The instructions' "Plot pages" paragraph is the template's, worded for EDS spectra.
+3. **phnt view** (labt's `viewer.main`): `viewer.collect()` reads the newest `.msa` among this account's 10 newest
+   requests and draws its page's own series (the `.msa`'s counts without a page); its record in `config.out_dir()`,
+   so one window per account. A spectrum cannot be read while it counts (Q19), so "live" only says an EDS request
+   is counting. Start-menu shortcut in builds with Tk.
+
+Not done: plot pages for other data (a line profile across an image, the focus curve): each would be a series of its
+own when wanted.
+
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
 Nicola, 2026-12-09: follow the white paper's steps in order from step 0; leave labt alone and send what labt needs

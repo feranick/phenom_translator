@@ -85,6 +85,7 @@ PC's screen (planning.md, Q23).
 | `phnt jobs`, `phnt stop` | The latest requests and who holds the instrument; STOP whatever runs |
 | `phnt overlay <request>/<study> [--elements W,O] [--color W=#e69f00] [--opacity 0.6] [--cells smooth] [--relief topography]` | An `eds_grid`'s element overlays and 3D page drawn again from its saved maps, with other choices: nothing from the instrument; written as `<study>_r<N>_...` beside the run's own |
 | `phnt colors`, `phnt colors set O=red N=blue`, `phnt colors reset O \| all` | The colour each element gets in the overlays and 3D pages, the same in every picture: phnt's defaults with your own, kept in `element_colors.json` in your runs folder (also from the chat: `element_colors`) |
+| `phnt view [--check]` | The view window beside the session window (labt's): the newest EDS spectrum of this account's requests (its plot page's counts, background and fit), with a readout, zoom, marks and peaks; read only, from files |
 | `phnt panel` | The operator panel on the PC (tkinter): the SEM's state live in boxes (Phenom, held by, beam, stage, last checks), the request with STOP and Yes/No, the latest image |
 | `phnt panel --ssh USER@PC` | The same window on another computer (a Mac), fed over SSH by `phnt panel-feed` on the PC (INSTALL.md) |
 | `phnt panel --web [--ssh USER@PC]` | The panel in a web browser, on the PC or (with `--ssh`) on another computer; local only, with a random key in its address |
@@ -115,7 +116,8 @@ kV positive. Units are in the key names (µm, mm, kV, s).
 **Results** (from phase 2) follow the llm-translators contract: `ok`, `reliable`, `unreliable_because`, `warnings`,
 `checks`, `expect` (`{quantity, value, got, tol, pass}`), the results under dotted keys, `images`, `files`, `seconds`,
 `execution`. Every image keeps a JSON sidecar with the instrument's own metadata (pixel size, stage position, kV, WD,
-spot, dwell, detector, pressure, holder, time); every spectrum an `.msa` file.
+spot, dwell, detector, pressure, holder, time); every spectrum an `.msa` file, a PNG and an interactive plot page
+(`<tag>.html`, labt's plotpage: counts, background and fit; the result's `plot_file`).
 
 ## The checker
 
@@ -157,10 +159,11 @@ on this instrument; benchmarks with known answers come with each phase.
 | `runner.py` | A request in its own process: the lock, the operator's Yes, exclusive access, the studies, the watchdog (STOP, door, mode, Standby), the settings put back, results |
 | `panel.py` | The operator panel (tkinter): the SEM's state on its own connection, the request, STOP, Yes/No |
 | `render.py` | PNG previews (Pillow) and the fake XL's TIFFs (tifffile); text and lines for plots (Pillow) |
-| `eds.py` | EDS without Thermo's licensed analysis: the line table, SNIP background, peaks, identification (a heavier family that should show must), a least-squares fit of each element's lines (net counts, errors), the energy calibration, `.msa` files, the spectrum and map PNGs |
+| `eds.py` | EDS without Thermo's licensed analysis: the line table, SNIP background, peaks, identification (a heavier family that should show must), a least-squares fit of each element's lines (net counts, errors), the energy calibration, `.msa` files, the spectrum and map PNGs, the plot pages' series (`plot_series`) |
 | `webpanel.py` | The panel in a web browser: a local web server (127.0.0.1, a random key) over the same sources as `panel.py` |
 | `facility.py`, `facility_session.py` | phnt on labt (lab_translator): the instrument's limits, kinds and live files for labt's facility layer (policy, usage, admin page, network panel, certificate); `phnt session` as labt's session and window, with phnt's part of it |
 | `connect.py`, `winsetup.py` | The Claude app's entry for another computer; the installer's setup step |
+| `viewer.py` | What `phnt view` draws (labt's view window): the newest spectrum, from files only |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
 | `config.py`, `store.py` | Settings; the small JSON files phnt keeps, written atomically |
 
@@ -173,8 +176,9 @@ answers; `wait_s` up to 50 s waits for the end or a new question), `confirm` (th
 fingerprint, when the person asks); from phase 5 `holder_map` (the holder's socket codes and centres),
 `survey_format`, `validate_survey`, `start_survey` (the operator's one Yes for a whole survey), `survey_status`
 (per stub: studies, minutes against the estimate, time left) and `end_survey` (puts back what was found); inside a
-survey, `run_studies(studies, survey=<id>)` with each study's `stub` runs without a new question.
-Later: `get_file`, `run_benchmarks`.
+survey, `run_studies(studies, survey=<id>)` with each study's `stub` runs without a new question. `get_file`
+(2026.12.17.4): a request's `.html`, `.csv` or `.json`, whole (at most 512 KB), from its own folder: an EDS
+spectrum's plot page (`plot_file`), which the chat shows as it is. Later: `run_benchmarks`.
 
 **A request**: the runner takes phnt's lock (one request at a time), checks the instrument (Operational, door
 closed), asks the operator (`PHNT_CONFIRM`: in the chat, and in the panel if it runs; the first answer counts), takes

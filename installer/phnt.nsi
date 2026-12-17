@@ -335,6 +335,9 @@ Section "Start menu for every account" SecMenu
     "$INSTDIR\python\pythonw.exe" 0
   CreateShortcut "$SMPROGRAMS\phnt\phnt panel.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli panel" \
     "$INSTDIR\python\pythonw.exe" 0
+  ; the view window beside the session (labt 2026.12.17.2; phnt 2026.12.17.4): the newest EDS spectrum
+  CreateShortcut "$SMPROGRAMS\phnt\phnt view.lnk" "$INSTDIR\python\pythonw.exe" "-m phenom_translator.cli view" \
+    "$INSTDIR\python\pythonw.exe" 0
 !else
   CreateShortcut "$SMPROGRAMS\phnt\phnt session.lnk" "$INSTDIR\python\python.exe" "-m phenom_translator.cli session --no-window" \
     "$INSTDIR\python\python.exe" 0
@@ -400,7 +403,7 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The phnt commands, the MCP server, a private Python with every package (not PyPhenom: the Phenom software's own is used), the guides; the facility folder C:\ProgramData\phnt with its permissions."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "phnt and phnt-mcp for every account, also over SSH (the Claude app's entry is then simply phnt-mcp)."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: phnt session, phnt panel, phnt PowerShell, the guides. Administrators only: phnt admin, the network panel, Connect from another computer, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: phnt session, phnt panel, phnt view (the newest EDS spectrum), phnt PowerShell, the guides. Administrators only: phnt admin, the network panel, Connect from another computer, Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "phnt session on the common desktop: every account that logs on to this PC sees it (removed by the uninstaller)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Lets users' computers reach a session here: TCP ${PORT}, domain and private networks (rule 'phnt session'; removed by the uninstaller)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END

@@ -799,6 +799,25 @@ def cancel(request: str | None = None, by: str = "cancel") -> dict:
             "already being acquired may finish first), puts the settings back and releases the instrument"}
 
 
+def get_file(request: str, path: str) -> dict:
+    """A file of a request's results, whole, as text: a plot page (.html, the plot_file a result names), a .csv or a
+    .json, at most labt's 512 KB (requests.read_output); only from that request's own folder among this account's
+    requests, and on a facility PC only a request this account made (labt 2026.12.17.3; phnt 2026.12.17.4)."""
+    from lab_translator.requests import read_output
+    name = Path(str(request or "")).name
+    f = _folder(name) if name and name == str(request).strip() else None
+    try:
+        ours = f is not None and f.resolve().parent == config.out_dir().resolve()
+    except OSError:
+        ours = False
+    if not ours:
+        return {"ok": False, "errors": [f"request {request!r} not found (jobs lists them)"]}
+    who = store.read_json(f / "request.json").get("user")
+    if config.facility_active() and facility.norm(who or "") != facility.norm(facility.current_user()):
+        return {"ok": False, "errors": [f"request {name} is another account's: only your own requests' files"]}
+    return read_output(f, path)
+
+
 def jobs(n: int = 10) -> dict:
     base = config.out_dir()
     rows = []

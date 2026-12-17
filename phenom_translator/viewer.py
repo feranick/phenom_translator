@@ -1,0 +1,113 @@
+"""viewer.py: what `phnt view` draws, the newest EDS spectrum of this account's requests (labt's view window,
+lab_translator.viewer; phnt 2026.12.17.4 on labt 2026.12.17.5).
+
+The window is labt's, beside the session window (Start > phnt > phnt view): each second it calls collect() and draws
+what it returns, with the plot page's tools (a readout on a crosshair, zoom, marks with dx, dy and y2/y1, peaks above
+a threshold, the legend's toggles).
+
+collect() -> {"title", "unit" (y), "x_label", "series": [{"name", "x", "y"}], "points", "expected", "live", "time",
+              "note"?, "file"?}
+
+**Files only**, never the Phenom or PyPhenom (as the session window's Panel.view): the spectra this account's requests
+wrote (config.out_dir(), the newest requests first). Each spectrum is an .msa with, since phnt 2026.12.17.4, its plot
+page beside it (`<tag>.html`, eds.plot_series: counts, background and fit in keV): the window draws the page's own
+series, so it shows what the chat's page shows; without a page (an older request) the .msa's counts. A spectrum
+cannot be read while it counts (the Phenom keeps it until it ends: adapter, Q19), so "live" says only that an EDS
+request is counting and its spectra will appear here as each one ends.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from . import config, store
+
+NEWEST_REQUESTS = 10                  # the request folders looked at, the newest first
+LIVE_STATES = ("queued", "running", "awaiting_confirmation")
+NO_DATA = {"title": "phnt view: no EDS spectrum yet", "unit": "counts", "x_label": "keV", "series": [], "points": 0,
+           "expected": None, "live": False}
+
+_pages: dict = {}                     # (path, mtime_ns) -> the page's data (a page is parsed once)
+
+
+def _requests(base: Path) -> list[Path]:
+    """This account's newest request folders (run_ and survey_), the newest first (their names hold their time)."""
+    try:
+        found = [p for p in base.iterdir() if p.is_dir() and p.name.startswith(("run_", "survey_"))]
+    except OSError:
+        return []
+    return sorted(found, key=lambda p: p.name.split("_", 1)[1], reverse=True)[:NEWEST_REQUESTS]
+
+
+def _is_eds(study) -> bool:
+    return isinstance(study, dict) and (str(study.get("kind") or "").startswith("eds") or bool(study.get("eds")))
+
+
+def _counting(folders: list[Path]) -> str | None:
+    """The newest request when it is an EDS request that has not ended: its id, else None."""
+    if not folders:
+        return None
+    f = folders[0]
+    st = store.read_json(f / "state.json")
+    if st.get("state") not in LIVE_STATES:
+        return None
+    studies = store.read_json(f / "request.json").get("studies") or {}
+    return f.name if any(_is_eds(s) for s in studies.values()) else None
+
+
+def _newest_msa(folders: list[Path]) -> Path | None:
+    best, when = None, -1.0
+    for f in folders:
+        try:
+            for p in f.glob("*.msa"):
+                m = p.stat().st_mtime
+                if m > when:
+                    best, when = p, m
+        except OSError:
+            continue
+    return best
+
+
+def _page(path: Path) -> dict | None:
+    """The plot page's data (lab_translator.plotpage), parsed once per version of the file; None without one."""
+    from lab_translator import plotpage
+    try:
+        key = (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _pages:
+        _pages.clear()
+        try:
+            _pages[key] = plotpage.data_of(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _pages[key] = None
+    return _pages[key]
+
+
+def collect() -> dict:
+    """What the view window draws now: the newest spectrum of this account's requests (its page's series, else the
+    .msa's counts), and whether an EDS request is counting."""
+    folders = _requests(config.out_dir())
+    live = _counting(folders)
+    msa = _newest_msa(folders)
+    if msa is None:
+        out = dict(NO_DATA)
+    else:
+        when = time.strftime("%H:%M:%S", time.localtime(msa.stat().st_mtime))
+        page = _page(msa.with_suffix(".html"))
+        if page and page.get("series"):
+            out = {"title": page.get("title") or msa.stem, "unit": page.get("unit") or "counts",
+                   "x_label": page.get("x_label") or "keV", "series": page["series"],
+                   "file": str(msa.with_suffix(".html")), "note": f"{msa.parent.name}"}
+        else:
+            from . import eds
+            sp = eds.read_msa(msa)
+            out = {"title": msa.stem, "unit": "counts", "x_label": "keV", "series": eds.plot_series(sp),
+                   "file": str(msa), "note": f"{msa.parent.name}: no plot page (a request from before phnt "
+                                             "2026.12.17.4): the counts alone"}
+        out.update(points=len(out["series"][0]["x"]) if out["series"] else 0, expected=None, live=False, time=when)
+    if live:
+        out["live"] = True
+        out["note"] = (f"{live} is counting: its spectra appear here as each one ends"
+                       + (f" · {out['note']}" if out.get("note") else ""))
+    return out

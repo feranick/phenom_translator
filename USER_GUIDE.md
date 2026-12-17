@@ -80,7 +80,11 @@ several instruments at once.
    the buttons in the session window. The chat only passes on your own answer.
 4. **Read the results.** The chat reports what was taken and the checks on it (focus, exposure, whether a setting
    was refused or adjusted). Images and files are saved in your own `phnt_runs` folder on the Phenom PC; the chat can
-   show you any image.
+   show you any image. Each EDS spectrum also has an **interactive plot page**: ask the chat to *show the spectrum*
+   and it shows the page as phnt wrote it (hover for a point's energy and counts, drag to zoom, click two points to
+   compare them, list the peaks above a threshold, download the CSV).
+5. **At the PC, the newest spectrum:** Start > phnt > *phnt view* draws the newest EDS spectrum of your requests
+   beside the session window, with the same tools.
 
 **Stop at any time:** ask the chat to *stop* (cancel), or press STOP in the session window.
 

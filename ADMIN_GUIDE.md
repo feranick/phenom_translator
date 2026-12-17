@@ -132,7 +132,7 @@ call reads the policy. A request that is already running keeps the caps it was v
   under `if_allowed`.
 - Refusals are in the policy's words, one per cap: "setup.kv 15 kV is above the facility's cap for WIN\jdoe
   (10 kV): lower it, or ask the instrument's admin".
-- `jobs`, `study_status`, `confirm`, `cancel` and `get_image` reach only the account's own requests. Another account's
+- `jobs`, `study_status`, `confirm`, `cancel`, `get_image` and `get_file` reach only the account's own requests. Another account's
   running request is named by its account ("another account's request (WIN\x)"), never by its folder. A survey
   belongs to the account that started it.
 - Not for users: `instrument discover`, and any change to the profile or the holder maps.

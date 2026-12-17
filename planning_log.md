@@ -275,3 +275,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-17, 2026.12.17.1: the sample exchange (unload, the XL's door, load), admins only, its Yes only in the session window at the PC; probed at the XL first (X1-X1c); the window's buttons wait for labt.
 - 2026-12-17, 2026.12.17.2: labt 2026.12.17.1; the session window's Unload sample / Load sample buttons (Panel.actions/act), admins only, the admin check cached off the window's thread.
 - 2026-12-17, 2026.12.17.3: an unload from Standby wakes the Phenom first, after the same Yes (Nicola).
+- 2026-12-17, 2026.12.17.4: labt 2026.12.17.5; a plot page per EDS spectrum (plot_file), get_file for the chat, phnt view (the newest spectrum), both of labt's plotting features (Nicola).

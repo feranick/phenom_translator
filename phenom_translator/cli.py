@@ -50,6 +50,8 @@
   phnt session [--no-window] [--port N] [--network-host NAME]
                                      a facility user's session at the PC: a line to type in the chat on their own
                                      computer (address, one-time code, certificate fingerprint); MCP on port 8773
+  phnt view [--check]                the view window, beside the session window (labt's): the newest EDS spectrum of
+                                     this account's requests, with the plot page's tools | --check: Tk and the data
   phnt connect [--user U] [--host H] [--json]
                                      how the Claude app on another computer starts phnt's MCP server here over SSH:
                                      the check command and the app's config entry, with this installation's paths
@@ -158,6 +160,9 @@ def main(argv=None) -> int:
     se.add_argument("--no-window", action="store_true", help="in this console instead of a window")
     se.add_argument("--port", type=int, default=None, metavar="N", help="the port (8773)")
     se.add_argument("--network-host", default=None, metavar="NAME", help="the address the line shows")
+    vw = sub.add_parser("view", help="the view window: the newest EDS spectrum (beside the session window)")
+    vw.add_argument("--check", action="store_true", help="Tk and the data checked, no window")
+    vw.add_argument("--close-after", type=float, default=None, help=argparse.SUPPRESS)
     c = sub.add_parser("connect")
     c.add_argument("action", nargs="?", choices=["check"])
     c.add_argument("--user")
@@ -182,6 +187,8 @@ def main(argv=None) -> int:
     if a.cmd == "run-request":
         from . import runner
         return runner.main(a.folder)
+    if a.cmd == "view":
+        return _view(a)
     if a.cmd == "session":
         from . import facility_session
         return facility_session.main(a.port, a.network_host, console=a.no_window)
@@ -291,6 +298,18 @@ def main(argv=None) -> int:
         out = _fake(a)
     print(_dumps(out))
     return 0 if (not isinstance(out, dict) or out.get("ok", True)) else 1
+
+
+def _view(a) -> int:
+    """`phnt view`: labt's view window (lab_translator.viewer) on viewer.collect(), one per account (its record in
+    this account's request folder, config.out_dir())."""
+    from lab_translator import viewer as V
+    from . import config, viewer
+    if a.check:
+        return V.check("phnt", viewer.collect)
+    from .lifecycle import LIFE
+    return V.main("phnt", viewer.collect, config.out_dir(), title="phnt view: the newest EDS spectrum", lifecycle=LIFE,
+                  close_after=a.close_after)
 
 
 def _profile(a) -> dict:

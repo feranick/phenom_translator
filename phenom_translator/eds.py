@@ -19,6 +19,8 @@ approximate standardless composition, approx_composition below: not Thermo's cal
   write_msa / read_msa     EMSA/MAS 1.0 files (what Spectroscopy.WriteMsaFile writes; phnt writes its own so that
                            summed repeats are files too)
   plot(spec, result)       a picture of the spectrum with its background, fit and labels (Pillow)
+  plot_series / plot_meta  the same data for labt's plot page and the view window (2026.12.17.4): counts, background
+                           and fit in keV, to the same energy as the picture; the peaks and elements as the page's meta
 
 A spectrum is {"counts": array, "offset_ev": float, "ev_per_ch": float, "live_s", "real_s", "kv", "mn_fwhm_ev",
 "meta": {...}}. Energies are in eV throughout.
@@ -1491,6 +1493,61 @@ def plot(spec: dict, result: dict | None = None, title: str = "", w: int = 1200,
         ty = max(py(yv) - th - 2, y0 + 2)
         d.text((tx, ty), lab, fill=col, font=f_sm)
     return np.asarray(im).copy()
+
+
+def _plot_range(spec: dict):
+    """The energies drawn (eV) and the channels kept: from 0 to the beam energy and half a keV above, as plot()."""
+    e = energies(spec)
+    kv = float(spec.get("kv") or 15.0)
+    e_hi = min(float(e[-1]), kv * 1000.0 + 500.0)
+    return e, (e >= 0) & (e <= e_hi)
+
+
+def _num(v: float, nd: int):
+    """A count as written: an integer when it is one (a spectrum, summed repeats), else rounded to nd decimals."""
+    f = float(v)
+    return int(f) if f.is_integer() else round(f, nd)
+
+
+def plot_series(spec: dict, result: dict | None = None) -> list[dict]:
+    """The spectrum as labt's series (the plot page's and the view window's): [{"name", "x" (keV), "y" (counts)}],
+    "counts" and, where the analysis made them, "background" and "fit": the channels plot() draws (0 to the beam
+    energy + 0.5 keV). Counts whole; the background and fit to 0.01 count, the energies to 0.01 eV."""
+    e, sel = _plot_range(spec)
+    x = [round(float(v) / 1000.0, 5) for v in e[sel]]
+    y = np.asarray(spec["counts"], dtype=float)
+    out = [{"name": "counts", "x": x, "y": [_num(v, 2) for v in y[sel]]}]
+    for key, name in (("_bg", "background"), ("_model", "fit")):
+        a = (result or {}).get(key)
+        if a is not None and len(a) == len(y):
+            out.append({"name": name, "x": list(x), "y": [_num(v, 2) for v in np.asarray(a, dtype=float)[sel]]})
+    return out
+
+
+def plot_meta(spec: dict, result: dict | None = None, **more) -> dict:
+    """What the plot page shows under the plot: the beam, the counting, the elements found and the peaks named (as
+    on the picture: "?" unidentified, sum and escape peaks), then more (file, time, ...)."""
+    r = result or {}
+    m = {"beam": f"{float(spec.get('kv') or 0):g} kV"}
+    live, real = spec.get("live_s"), spec.get("real_s")
+    if live:
+        m["live time"] = f"{float(live):g} s" + (f" (real {float(real):.2f} s)" if real else "")
+    if r.get("counts") is not None:
+        m["counts"] = f"{int(r['counts'])}" + (f", dead time {100 * r['dead_time']:.1f} %"
+                                               if r.get("dead_time") is not None else "")
+    det = [f for f in r.get("families") or [] if f.get("detected")]
+    if det:
+        m["elements"] = ", ".join(f"{f['element']} {f['family']} {f['cps']:g} cps"
+                                  for f in sorted(det, key=lambda f: -f.get("net", 0)))
+    names = []
+    for p in r.get("peaks") or []:
+        lab = p.get("is")
+        lab = "?" if lab in (None, "unidentified") else lab
+        names.append(f"{lab}{' (' + p['maybe'] + '?)' if p.get('maybe') else ''} {p['energy_ev'] / 1000:.3f} keV")
+    if names:
+        m["peaks"] = "; ".join(names)
+    m.update({k: v for k, v in more.items() if v not in (None, "")})
+    return m
 
 
 def map_panel(maps: dict, title: str = "", cell: int = 256) -> np.ndarray:

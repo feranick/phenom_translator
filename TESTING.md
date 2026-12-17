@@ -964,6 +964,20 @@ user's session window no button.
 the door by hand. It shows whether `UnloadSample()` unlocks the Pure's door, whether its door reads `Open` while open
 and its holder while out, and the Pure's times.
 
+## Plot pages and the view window (2026.12.17.4, labt 2026.12.17.5)
+
+**P1 A spectrum's page in the chat.** From the chat, an `eds_point` (one spot is enough). Pass: each spectrum in the
+result has a `plot_file`; asked to show it, the chat fetches it with `get_file` and shows the page unchanged (no red
+line saying the data changed); the readout follows the mouse in keV and counts, a drag zooms, two clicks give Δx and
+y2/y1, a threshold lists the peaks, CSV downloads. The meta under the plot names the elements the result names. In a
+facility user's session the same, and `get_file` on another account's request id is refused.
+
+**P2 The view window at the PC.** Start > phnt > *phnt view* (and `phnt view --check` in phnt PowerShell first: Tk
+and the data). With the session window open, run an EDS request from the chat. Pass: while it counts the line says
+"... is counting", the newest finished spectrum drawn; when it ends, its spectrum within a second or two, the same
+curves as its page. A second *phnt view* brings the first window to the front. The installer's update ends the window
+(like the session's).
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

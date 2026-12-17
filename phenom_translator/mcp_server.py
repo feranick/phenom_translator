@@ -44,6 +44,7 @@ Workflow: study_format once (use `kind` to save context); instrument status (sum
 {name: study} (number names 1_..., 2_... when order matters); validate_studies and fix every error; run_studies;
 study_status(request, wait_s=50) until final (done, stopped, failed, refused, not_confirmed); get_image to look.
 A list named in an answer's `compacted` is shown in part: never take it as every value.
+Plot pages: show an EDS result's plot_file via get_file, exactly as returned (an HTML artifact); never redraw it.
 Confirmation: when study_status says awaiting_confirmation, show its question word for word and call confirm only
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
 sample_exchange (admins): its question is answered only in the session window at the PC, never through confirm.
@@ -67,11 +68,13 @@ that names the facility's policy or ends "ask the instrument's admin": tell the 
 never try to get round it. When study_status says awaiting_confirmation, show its question to the person word for
 word and call confirm only with their own answer. STOP: cancel. Only this account's requests are reachable.
 panel_access only when the person asks, and never open the link yourself. Read warnings and checks before numbers.
+An EDS spectrum's plot_file is an interactive page of it: offer it; to show it, get_file(request, plot_file) and give
+the page exactly as returned (an artifact of that HTML), never a plot of your own and never a changed page.
 Every tool answers within 40 s; poll study_status with wait_s rather than often (each call costs tokens). A running
 request goes on after the session ends; a new session and jobs / study_status reach it."""
 USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "holder_map", "survey_format",
               "validate_survey", "start_survey", "survey_status", "end_survey", "study_status", "confirm", "cancel",
-              "jobs", "panel_access", "get_image", "overlay", "element_colors", "sample_exchange")
+              "jobs", "panel_access", "get_image", "get_file", "overlay", "element_colors", "sample_exchange")
 
 server = _Server("phenom-translator", instructions=INSTRUCTIONS)
 
@@ -282,6 +285,17 @@ def get_image(request: str, name: str):
     img = Image(data=api.image_png(request, name), format="png")
     where = api.image_where(request, name)
     return [img, where] if where else img
+
+
+@server.tool()
+def get_file(request: str, path: str) -> dict:
+    """A file of a request's results, whole, as text: {text, path, kind, bytes}. A plot page (.html: the plot_file an
+    EDS spectrum's result names: an interactive page of its counts, background and fit in keV, its data whole, with a
+    readout, zoom, marks, peaks above a threshold and the CSV), a .csv or a .json, at most 512 KB, only from that
+    request's folder (path as the result gives it). Show a plot page to the person exactly as returned (in the Claude
+    app: an artifact of that HTML); never draw a plot of these data of your own in its place, and never change the
+    page, not a number, a label or its script: it checks its own data and says when they differ from phnt's."""
+    return api.get_file(request, path)
 
 
 @server.tool()
