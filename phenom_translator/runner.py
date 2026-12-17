@@ -1134,10 +1134,14 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             v = read()
         return v
 
-    def _exchange_question(self, action: str, door: str, om: str, then: str) -> str:
+    def _exchange_question(self, action: str, door: str, om: str, then: str, wake: bool = False) -> str:
         if action == "unload":
-            q = (f"Unload the sample? It goes to the loading position (about {'33' if om in SEM_MODES else '5'} s"
-                 f"{', the chamber vents' if om in SEM_MODES else ''}), ")
+            if wake:                              # om unknown in Standby: from the SEM, the longer of the two
+                q = ("Unload the sample? The Phenom is in Standby: it wakes first (about 2 minutes), then the sample "
+                     "goes to the loading position (up to about 33 s, the chamber venting), ")
+            else:
+                q = (f"Unload the sample? It goes to the loading position (about {'33' if om in SEM_MODES else '5'} s"
+                     f"{', the chamber vents' if om in SEM_MODES else ''}), ")
             return q + ("then the door opens (its motor): keep clear of the door." if door == "motor" else
                         "then the door unlocks: open it by hand.")
         q = "Load the sample? " + ("The door closes (its motor): hands clear of the door. " if door == "motor" else "")
@@ -1169,9 +1173,13 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                                          "before": {"instrument_mode": im, "operational_mode": om,
                                                     "door": q.get("door"), "holder": h}}
         problems = []
-        if im != "Operational":
+        # an unload from Standby wakes the Phenom first, in this request after the same Yes (Nicola, 2026-12-17)
+        wake = action == "unload" and im == "Standby"
+        if im != "Operational" and not wake:
             problems.append(f"the Phenom is in {im}: wake it first (a request with a wake study), then "
                             f"{action}")
+        elif wake:
+            pass
         elif action == "unload":
             if om == "Loadpos":
                 problems.append("the sample is at the loading position already: load it, or swap it first")
@@ -1186,7 +1194,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 problems.append("the door is open: close it first (by hand)")
         if problems:
             raise Refused("; ".join(problems))
-        self.confirm([], self._exchange_question(action, door, om, then), where=self.EXCHANGE_WHERE)
+        self.confirm([], self._exchange_question(action, door, om, then, wake), where=self.EXCHANGE_WHERE)
         self.state(state="running", study=action, index=1, of=1, question=None,
                    message=f"{'unloading' if action == 'unload' else 'loading'} the sample")
         steps = ex["steps"] = {}
@@ -1195,9 +1203,28 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             t = time.time()
             fn()
             steps[key] = round(time.time() - t, 2)
-        if action == "unload":
+        if wake:
+            self.state(message="waking the Phenom (Standby -> Operational): about 2 minutes")
+            self.log("waking the Phenom before unloading")
+            t = time.time()
+            mode = self.a.activate()
+            if mode != "Operational":
+                raise RuntimeError(f"woken to {mode}, not Operational: nothing unloaded")
+            # then until the sample is live (T1 at the XL: Operational ~100 s, the NavCam live ~22 s later); after a
+            # minute the unload is tried from what there is (Unavailable: the call itself says if it cannot)
+            try:
+                om = self._exchange_wait(self.a.operational_mode, lambda m: m in ("LiveSem", "LiveNavCam", "Loadpos"),
+                                         60.0, "the sample live after waking")
+            except RuntimeError:
+                om = self.a.operational_mode()
+            steps["wake_s"] = round(time.time() - t, 2)
+            ex["woken"] = True
+        if action == "unload" and om == "Loadpos":
+            self.log("at the loading position already (after waking): not unloaded again")
+        elif action == "unload":
             self.log(f"unloading (from {om})")
             timed("unload_s", self.a.unload_sample)          # blocks; a STOP waits for it
+        if action == "unload":
             if door == "motor":
                 why = self._stop_requested()
                 if why:

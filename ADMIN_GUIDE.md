@@ -210,7 +210,8 @@ request confirm`, whoever asked. So it needs a session open at the PC, and the p
 instrument.
 
 - **Unload:** the sample to the loading position (about 33 s from the SEM, the chamber venting; about 5 s from the
-  NavCam), then, on the XL, the door opens (its motor: keep clear). Swap the sample.
+  NavCam), then, on the XL, the door opens (its motor: keep clear). Swap the sample. From Standby the Phenom is woken
+  first, in the same request and by the same Yes (about 2 minutes more; 2026.12.17.3).
 - **Load:** on the XL the door closes (its motor: hands clear), the XL loads by itself and the sample arrives under
   the NavCam (about 10 s); with `then="sem"` (`--sem`) on under the SEM (about a minute, pumping). Checked first: the
   sample at the loading position and a holder reading in.
@@ -220,7 +221,7 @@ instrument.
 - **The door per instrument:** the profile's `instrument.door`: `"motor"` (the XL: phnt calls OpenDoor and CloseDoor),
   `"manual"` (the Pure: the person opens and closes it, phnt calls Load), or `null` (from the model: an XL's is a
   motor). Set it with `phnt profile set instrument.door manual` if needed.
-- **Refused before the question:** the Phenom in Standby (wake it first: a request with a wake study), a survey active
+- **Refused before the question:** a load with the Phenom in Standby (wake it first: a request with a wake study), a survey active
   (end it first), unloading what is at the loading position already, loading with nothing there or no holder in, a
   manual door left open.
 - **STOP** ends phnt's wait, not the Phenom's own sequence (which cannot be interrupted); after an unload stopped

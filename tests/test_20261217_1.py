@@ -100,7 +100,7 @@ def test_the_yes_is_taken_only_from_the_session_window(ex):
 
 
 @pytest.mark.parametrize("setup, action, said", [
-    ({"instrument_mode": "Standby"}, "unload", "wake it first"),
+    ({"instrument_mode": "Standby", "operational_mode": "Loadpos"}, "load", "wake it first"),
     ({"operational_mode": "Loadpos"}, "unload", "at the loading position already"),
     ({}, "load", "nothing to load"),
     ({"operational_mode": "Loadpos", "door": "Open",
@@ -178,3 +178,23 @@ def test_the_profile_door():
     bad["instrument"]["door"] = "auto"
     assert any(e.startswith("instrument.door") for e in profile.check(bad))
     assert config.mode() == "fake"
+
+
+def test_an_unload_from_standby_wakes_the_phenom_first(ex):
+    # 2026.12.17.3 (Nicola): no wake request first; the same Yes in the window covers both
+    fake.set_state(instrument_mode="Standby", operational_mode="Unavailable", wake_to="LiveNavCam")
+    res, st, asked = _run("unload")
+    assert st["state"] == "done", res
+    assert "in Standby: it wakes first (about 2 minutes)" in asked["question"]
+    e = res["exchange"]
+    assert e["woken"] and list(e["steps"]) == ["wake_s", "unload_s", "open_door_s"]
+    assert fake.state()["activations"] == 1 and fake.state()["unloads"] == 1
+    assert e["after"]["instrument_mode"] == "Operational" and e["after"]["operational_mode"] == "Loadpos"
+
+
+def test_a_no_to_an_unload_from_standby_leaves_it_asleep(ex):
+    fake.set_state(instrument_mode="Standby", operational_mode="Unavailable")
+    res, st, asked = _run("unload", answer="no")
+    assert st["state"] == "not_confirmed" and fake.state()["instrument_mode"] == "Standby"
+    assert fake.state().get("activations", 0) == 0
+

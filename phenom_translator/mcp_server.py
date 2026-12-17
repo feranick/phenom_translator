@@ -222,7 +222,7 @@ def sample_exchange(action: str, then: str = "navcam") -> dict:
     admins only. Its question is answered only in the session window at the PC, by the person at the instrument:
     never answer it, and confirm refuses it from the chat; tell the person, then study_status(request, wait_s=50).
     action unload: the sample to the loading position (~33 s from the SEM, ~5 s from the NavCam), then the door
-    opens (the XL's motor). The person swaps the sample. action load: the door closes (the XL's motor), the sample
+    opens (the XL's motor); from Standby it wakes the Phenom first (~2 min). The person swaps the sample. action load: the door closes (the XL's motor), the sample
     under the NavCam (~10 s); then="sem" on under the SEM (about a minute, pumping)."""
     return compacted(api.exchange(action, then))
 

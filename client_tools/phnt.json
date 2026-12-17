@@ -135,7 +135,7 @@
  },
  {
   "name": "sample_exchange",
-  "description": "Unload or load the sample, a request of its own (never with studies or in a survey), for the instrument's\nadmins only. Its question is answered only in the session window at the PC, by the person at the instrument:\nnever answer it, and confirm refuses it from the chat; tell the person, then study_status(request, wait_s=50).\naction unload: the sample to the loading position (~33 s from the SEM, ~5 s from the NavCam), then the door\nopens (the XL's motor). The person swaps the sample. action load: the door closes (the XL's motor), the sample\nunder the NavCam (~10 s); then=\"sem\" on under the SEM (about a minute, pumping).",
+  "description": "Unload or load the sample, a request of its own (never with studies or in a survey), for the instrument's\nadmins only. Its question is answered only in the session window at the PC, by the person at the instrument:\nnever answer it, and confirm refuses it from the chat; tell the person, then study_status(request, wait_s=50).\naction unload: the sample to the loading position (~33 s from the SEM, ~5 s from the NavCam), then the door\nopens (the XL's motor); from Standby it wakes the Phenom first (~2 min). The person swaps the sample. action load: the door closes (the XL's motor), the sample\nunder the NavCam (~10 s); then=\"sem\" on under the SEM (about a minute, pumping).",
   "inputSchema": {
    "properties": {
     "action": {

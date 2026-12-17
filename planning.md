@@ -957,7 +957,9 @@ The decisions:
    X1 run 1 (2026-12-17, from the NavCam): `UnloadSample()` 4.0 s and `Load()` 3.8 s, each blocking until about
    done, neither needing exclusive access; Load ends under the NavCam (SEM blanked). So a load request is: Load,
    then the device the person chose (the NavCam by default, the SEM after pumping like any `select`). The Phenom must
-   be Operational: from Standby, wake first (the wake study) or refuse.
+   be Operational: from Standby, wake first (the wake study) or refuse. 2026.12.17.3 (Nicola): an unload from Standby
+   wakes it first itself (`activate`, as the wake study), after the same Yes, its question saying so; a load from
+   Standby is still refused.
    X1b (from the SEM): `UnloadSample()` 32.9 s (blanking, then `Unloading`; the UI's ~33 s), `Load()` 3.1 s, both
    without exclusive access, Load again under the NavCam; the door read `Closed` throughout (not opened: its motor
    is the UI's button).
