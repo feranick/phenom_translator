@@ -979,6 +979,14 @@ curves as its page. A second *phnt view* brings the first window to the front. T
 (like the session's; the setup's log: `phnt-end.ps1: exit code`). From 2026.12.17.5 (labt 2026.12.17.7): a window
 that outlived an update says so in red in its footer, and the next *phnt view* replaces it.
 
+## The session's firewall rule (2026.12.18.1, labt 2026.12.18.2)
+
+**F1 After the setup on the Phenom PC.** The admin page's *For users*: the firewall row passes (no "a block rule wins",
+no "this PC is on a Public network"). In a Command Prompt: `netsh advfirewall firewall show rule name="phnt session"
+verbose` shows two rules, Profiles `Domain,Private,Public`, Program `C:\Program Files\phnt\python\pythonw.exe` and
+`...\python.exe`, LocalPort 8773. Then a facility user's chat connects through *phnt session* (U4), and starting
+`phnt session` from phnt PowerShell brings no Windows firewall question.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

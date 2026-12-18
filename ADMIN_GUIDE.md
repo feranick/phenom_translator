@@ -171,10 +171,13 @@ sem-pc.example.edu:8773 K7QM-3XRA 9591-194B-40A5-66F9
 the PC's address, a one-time code (5 minutes, 5 tries; New code for another chat) and the first 16 hex digits of the
 certificate's SHA-256, which the client checks before it sends anything. The session serves MCP at
 `https://<pc>:8773/mcp` on the network panel's port and certificate: close the network panel before starting a
-session (they share the port). The installer allows 8773 in the firewall (rule *phnt session*, domain and private
-networks; check with `netsh advfirewall firewall show rule name="phnt session"`); by hand, as an administrator:
-`netsh advfirewall firewall add rule name="phnt session" dir=in action=allow protocol=TCP localport=8773
-profile=domain,private`.
+session (they share the port). The installer allows 8773 in the firewall (rule *phnt session*, on every network:
+domain, private and public; for phnt's own `python\pythonw.exe`, which the shortcuts run, and `python\python.exe`,
+which `phnt session` in phnt PowerShell runs; it first deletes earlier inbound rules for those two, such as the block
+rule Windows adds when someone answers Cancel to its own question about them). The admin page's *For users* says what
+stops users' chats (no rule, a network the rule leaves out, a block rule winning) and gives the commands that fix it,
+the same as the installer's, for a Command Prompt run as administrator. Check with
+`netsh advfirewall firewall show rule name="phnt session" verbose`.
 
 - **One at a time.** A second session is refused naming who has the Phenom until when (and their contact, from the
   policy). A session cannot start while another account's request runs.

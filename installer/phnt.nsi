@@ -5,7 +5,7 @@
 ; C:\Program Files\phnt for every account; the facility folder C:\ProgramData\phnt (the instrument's state, the
 ; policy, live\ where users may write) is set up, with the admins from the Admins page; phnt and phnt-mcp on the
 ; machine's PATH (every account, SSH logins); Start menu for every account (phnt session for users; phnt admin and
-; Uninstall for administrators only); the firewall rule for sessions (TCP 8773). A per-user phnt of before is removed
+; Uninstall for administrators only); the firewall rule for sessions (TCP 8773, every network, phnt's Python). A per-user phnt of before is removed
 ; first (its data kept, and copied into the facility folder).
 ; Python does the rest (phenom_translator.winsetup --machine): checks, PyPhenom, the facility folder, PATH,
 ; connect.txt, the folder's permissions (last).
@@ -373,12 +373,23 @@ Section "Session on every account's desktop" SecDesktop
 !endif
 SectionEnd
 
+; The session's rule, as labt's tls.firewall_commands and its admin page's "For users" (labt 2026.12.18.2; phnt
+; 2026.12.18.1): TCP ${PORT} inbound on every network (Public too: a PC on a Public network refused users' chats with a
+; rule for domain and private networks), for this installation's two interpreters (the shortcuts run pythonw.exe,
+; `phnt session` in phnt PowerShell python.exe), whose earlier inbound rules go first: a Cancel on Windows' own question
+; about one adds a block rule, which wins over an allow rule; a rule for the program keeps Windows from asking again.
 Section "Allow sessions through the Windows firewall (TCP ${PORT})" SecFirewall
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="phnt session"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\pythonw.exe"'
   Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="phnt session" dir=in action=allow protocol=TCP localport=${PORT} profile=domain,private'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\python.exe"'
   Pop $0
-  DetailPrint "firewall rule 'phnt session' (TCP ${PORT}, domain and private networks): exit $0"
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="phnt session"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="phnt session" dir=in action=allow program="$INSTDIR\python\pythonw.exe" protocol=TCP localport=${PORT} profile=any'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="phnt session" dir=in action=allow program="$INSTDIR\python\python.exe" protocol=TCP localport=${PORT} profile=any'
+  Pop $1
+  DetailPrint "firewall rule 'phnt session' (TCP ${PORT}, every network, pythonw.exe and python.exe): exit $0 and $1"
 SectionEnd
 
 Section "-setup" SecSetup
@@ -405,7 +416,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "phnt and phnt-mcp for every account, also over SSH (the Claude app's entry is then simply phnt-mcp)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: phnt session, phnt panel, phnt view (the newest EDS spectrum), phnt PowerShell, the guides. Administrators only: phnt admin, the network panel, Connect from another computer, Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "phnt session on the common desktop: every account that logs on to this PC sees it (removed by the uninstaller)."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Lets users' computers reach a session here: TCP ${PORT}, domain and private networks (rule 'phnt session'; removed by the uninstaller)."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Lets users' computers reach a session here: TCP ${PORT} on every network (domain, private and public), for phnt's own Python; earlier rules for it (a block rule left by a Cancel) go first (rule 'phnt session'; removed by the uninstaller)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
@@ -439,6 +450,10 @@ Section "Uninstall"
     Pop $0
   ${EndIf}
   nsExec::Exec 'netsh advfirewall firewall delete rule name="phnt session"'
+  Pop $0
+  nsExec::Exec 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\pythonw.exe"'
+  Pop $0
+  nsExec::Exec 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\python.exe"'
   Pop $0
   RMDir /r "$SMPROGRAMS\phnt"
   Delete "$DESKTOP\phnt session.lnk"
