@@ -278,3 +278,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-17, 2026.12.17.4: labt 2026.12.17.5; a plot page per EDS spectrum (plot_file), get_file for the chat, phnt view (the newest spectrum), both of labt's plotting features (Nicola).
 - 2026-12-17, 2026.12.17.5: labt 2026.12.17.7 (a stale view window says so and the next phnt view replaces it); nothing of phnt's own changed.
 - 2026-12-18, 2026.12.18.1: labt 2026.12.18.2; the setup's firewall rule *phnt session* on every network for phnt's two interpreters, their earlier rules deleted first, as labt's tls.firewall_commands (labt's request).
+- 2026-12-18, 2026.12.18.2: the installed guides send every relative link that is not a shipped guide to GitHub at the tag (labt 2026.12.18.3's fix, in phnt's own build script): README's examples/studies.json was broken in the install.

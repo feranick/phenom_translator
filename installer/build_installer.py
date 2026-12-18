@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -172,13 +173,29 @@ def copy_tk(pydir: Path, tag: str, src: str | None) -> bool:
 REPO = "https://github.com/feranick/phenom_translator"
 
 
-def doc_links_to_repo(body: str, ver: str | None = None) -> str:
-    """A link to a repository file the installer does not ship (CHANGELOG.md, TESTING.md since 2026.12.10.9) goes to
-    that file at this version's tag on GitHub, not to a file missing from the install (2026.12.10.11)."""
+def doc_links_to_repo(body: str, ver: str | None = None, shipped=None) -> str:
+    """Every relative link that is not a shipped guide goes to that path at this version's tag on GitHub, not to a
+    file missing from the install (2026.12.10.11 for .md links: CHANGELOG.md, TESTING.md, planning.md; 2026.12.18.2,
+    as labt 2026.12.18.3, for the rest: README's examples/studies.json pointed at docs\\examples, which the setup does
+    not have, the examples being beside docs\\, not in it; a script, a JSON, a folder). The guides sit at the
+    repository's root, as DOCS names them; `shipped`: the links that stay (default: DOCS, as .html and .md). Anchors,
+    web and mail links, absolute paths and paths outside the repository stay as they are."""
     ver = ver or version()
-    return re.sub(r'href="([A-Za-z0-9_./-]+\.md)(#[^"]*)?"',
-                  lambda m: m.group(0) if "://" in m.group(1) or m.group(1).startswith("/") else
-                  f'href="{REPO}/blob/{ver}/{m.group(1)}{m.group(2) or ""}"', body)
+    keep = set(shipped) if shipped is not None else {d for n in DOCS for d in (n, n[:-3] + ".html")}
+
+    def to_repo(m):
+        path, frag = m.group(1), m.group(2) or ""
+        if (not path or path in keep or path.startswith("/")
+                or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", path)):   # an anchor, a guide, http:, mailto:, ...
+            return m.group(0)
+        norm = posixpath.normpath(path)
+        if norm == ".." or norm.startswith("../"):                # outside the repository: nothing to point at
+            return m.group(0)
+        if norm == ".":
+            return f'href="{REPO}/tree/{ver}{frag}"'
+        kind = "tree" if path.endswith("/") else "blob"           # GitHub sends a folder's blob link to tree too
+        return f'href="{REPO}/{kind}/{ver}/{norm}{frag}"'
+    return re.sub(r'href="([^"#]*)(#[^"]*)?"', to_repo, body)
 
 
 def render_docs(dest: Path):
