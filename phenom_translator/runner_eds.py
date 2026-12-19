@@ -262,10 +262,15 @@ class _EdsMixin:
             r = eds.analyse(sp, elements=e["elements"], corr=corr)
         eds.write_msa(self.folder / f"{tag}.msa", sp, title=title)
         render.png(self.folder / f"{tag}.png", eds.plot(sp, r, title=title))
-        plotpage.write(self.folder / f"{tag}.html", title, "counts", "keV", eds.plot_series(sp, r),
-                       meta=eds.plot_meta(sp, r, request=self.folder.name, file=f"{tag}.msa",
-                                          time=time.strftime("%Y-%m-%d %H:%M:%S")),
-                       tool=f"phnt {__version__}")
+        try:                       # a page that cannot be written never fails a counted spectrum (labt 2026.12.18.7)
+            plotpage.write(self.folder / f"{tag}.html", title, "counts", "keV", eds.plot_series(sp, r),
+                           meta=eds.plot_meta(sp, r, request=self.folder.name, file=f"{tag}.msa",
+                                              time=time.strftime("%Y-%m-%d %H:%M:%S")),
+                           tool=f"phnt {__version__}")
+            page = f"{tag}.html"
+        except (OSError, ValueError, TypeError) as ex:
+            page, plot_error = None, f"the plot page was not written: {ex}"
+            self.log(f"{tag}: {plot_error}")
         keep = {k: v for k, v in r.items() if not k.startswith("_")}
         store.write_json(self.folder / f"{tag}.json", {"spectrum": tag, **(extra or {}), **keep,
                                                        "stability": sp.get("stability"), "parts": sp.get("parts")})
@@ -285,8 +290,9 @@ class _EdsMixin:
                   if any(p.get("read_again") for p in sp.get("parts") or []) else {}),
                **({"counted_again": sum(1 for p in sp.get("parts") or [] if p.get("counted_again"))}
                   if any(p.get("counted_again") for p in sp.get("parts") or []) else {}),
-               "plot_file": f"{tag}.html",
-               "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json", "plot": f"{tag}.html"}}
+               **({"plot_file": page} if page else {"plot_error": plot_error}),
+               "files": {"msa": f"{tag}.msa", "png": f"{tag}.png", "json": f"{tag}.json",
+                         **({"plot": page} if page else {})}}
         amb = {c["element"]: c["alternatives"] for c in r["elements"] if c.get("alternatives")}
         if amb:
             out["could_also_be"] = amb
@@ -541,7 +547,7 @@ class _EdsMixin:
             except Exception as ex:  # noqa: BLE001 - the maps stand without their picture
                 self.log(f"overlay: {type(ex).__name__}: {ex}")
         files.update(maps_png=f"{name}_maps.png", maps_json=f"{name}_maps.json", maps_npy=f"{name}_maps.npy",
-                     sum_msa=o["files"]["msa"], sum_png=o["files"]["png"], sum_plot=o["files"]["plot"])
+                     sum_msa=o["files"]["msa"], sum_png=o["files"]["png"], sum_plot=o["files"].get("plot"))
         from . import overlay as _ov
         cinfo, cwarn = _ov.low_counts(counts_map, maps)
         out = {"ok": True, "kind": "eds_grid", "setup": set_, "kv": kv, "grid": [nx, ny], "beam": first_beam,

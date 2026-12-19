@@ -189,7 +189,7 @@ def doc_links_to_repo(body: str, ver: str | None = None, shipped=None) -> str:
                 or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", path)):   # an anchor, a guide, http:, mailto:, ...
             return m.group(0)
         norm = posixpath.normpath(path)
-        if norm == ".." or norm.startswith("../"):                # outside the repository: nothing to point at
+        if norm in keep or norm == ".." or norm.startswith("../"):   # a shipped guide (./README.html) or outside the repo
             return m.group(0)
         if norm == ".":
             return f'href="{REPO}/tree/{ver}{frag}"'
