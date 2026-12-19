@@ -1000,6 +1000,38 @@ Nicola took both (2026-12-17).
 Not done: plot pages for other data (a line profile across an image, the focus curve): each would be a series of its
 own when wanted.
 
+## The Phenom Pure without PyPhenom: a UI route? (asked 2026-12-19, Nicola; probe written, testing on hold)
+
+The Pure still waits for its PPI license (MVE093710-60515-S, "Phase 6" above). Nicola asked how hard it would be to
+drive the Pure the way the research translators drive their software, through the instrument software's own UI.
+
+- **What carries over.** phnt reaches the instrument only through `adapter.py`: `Adapter` has 68 verbs (reads, kV,
+  spot, HFW, WD, stage moves, SEM and NavCam images, autofocus, contrast, EDS, the door), `PhenomAdapter` makes them
+  PyPhenom calls. Studies, surveys, the runner, labt's facility layer, the MCP tools, the panels and the tests sit
+  above it. A UI route is a second adapter, with the Pure's profile turning off what the UI cannot do.
+- **The models.** ftirt drives OMNIC by OMNIC's own DDE scripting (its planning ranks: an SDK, then scripting, then UI
+  Automation "only if 1 and 2 fail"); dsxt is the one driven by UI Automation, at the cost its notes record (a map of
+  the controls per software version, the desktop session, slow reads).
+- **What is hard for an SEM.** (1) Unknown: whether the Phenom UI exposes its controls to UI Automation at all; a
+  touch UI that draws its own leaves one opaque window (then only screenshots: no). (2) Numbers: PyPhenom sets and
+  reads back stage positions, kV, HFW; a touch UI has presets, sliders and click-to-navigate, and surveys, montages,
+  holder maps and EDS spots rest on exact coordinates. (3) Data: images through the UI's own save and the file it
+  writes, not an array with metadata. (4) No exclusive access: nothing keeps a hand at the PC off the controls during
+  a request. (5) State and STOP read off the screen instead of PyPhenom's events. (6) A UI map to check at every
+  Phenom software update.
+- **Decided (2026-12-19):** write the read-only probe now, hold the testing. `tools/probe_phenom_ui.ps1` (Windows
+  PowerShell 5.1 and .NET's UIAutomationClient: nothing to install): every top-level window; the Phenom UI's process
+  (path, version, the UI libraries it loaded: Qt, WPF, WinForms, a browser engine); each element of its windows (type,
+  name, id, class, framework, enabled, position, patterns, the value of Value / RangeValue / Toggle / SelectionItem /
+  ExpandCollapse); a JSON, an outline and a first verdict (readable, partly readable, opaque). Read only: it never
+  invokes, sets, focuses or clicks, nor touches PyPhenom. Not yet parsed by PowerShell (none here): its first run is
+  also its syntax check.
+- **When the testing resumes:** at the Pure's PC or in Remote Desktop to it (not over SSH: no desktop), the Phenom UI
+  open, `-Tag start`, `-Tag sem_live` (settings shown), `-Tag navcam`, and `-Raw` once if the control view shows
+  little. Readable (named fields for kV, spot, HFW, stage, buttons, a status text): sketch a reduced UI adapter
+  (images where the stage is, presets, autofocus, NavCam, save, door) and weigh it against the license's arrival, which
+  would replace it. Opaque: the Pure waits for the license; meanwhile phnt runs on its PC on PyPhenom's simulator (M12).
+
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
 Nicola, 2026-12-09: follow the white paper's steps in order from step 0; leave labt alone and send what labt needs

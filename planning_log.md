@@ -281,3 +281,5 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-18, 2026.12.18.2: the installed guides send every relative link that is not a shipped guide to GitHub at the tag (labt 2026.12.18.3's fix, in phnt's own build script): README's examples/studies.json was broken in the install.
 - 2026-12-19, 2026.12.19.1: labt 2026.12.18.8; a plot page write error recorded as plot_error, the spectrum kept; ./-spelled guide links stay local (both mirrored from labt's template).
 - 2026-12-19, 2026.12.19.2: labt 2026.12.19.1 (tool lists compare without MCP SDK 2.4.0's dropped title labels); tests pass with mcp 2.4.0 and 2.3.0.
+- 2026-12-19: the Pure without PyPhenom: a UI route weighed (planning.md); tools/probe_phenom_ui.ps1 written, read only; its testing on hold (Nicola).
+- 2026-12-19, 2026.12.19.3: labt 2026.12.19.5 (a user's session keeps serving the certificate it cannot renew); with the UI probe and its planning note.
