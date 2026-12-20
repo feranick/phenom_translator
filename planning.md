@@ -1182,8 +1182,51 @@ the same within 2 px with a 1-4 px blur; peak 0.029 against 0.007): the field mo
 (0.7 µm) in x, and by **52 px (3.6 µm) in y**, which the position does not show: the stage's x is turned about 1.6°
 from the image's x (52 / 1910 px), or the step carries that much y error. On a montage that is 3.6 µm of shear per
 step at this magnification, to be registered by image or corrected with a measured angle (an image, Right ×4, an
-image: if the y offset is 4 × 52 px, it is the angle). `beamShift` changed too (x -1.031 → -2.252 µm, y -1.676 both
-times).
+image: if the y offset is 4 × 52 px, it is the angle; a flawed test, below). `beamShift` changed too (x -1.031 →
+-2.252 µm, y -1.676 both times).
+
+**Four steps, and what the position is made of (2026-12-20 16:17, Nicola; `Ni-post-flash22`, `23`: 2600 ×, an
+image, Right ×4, an image).** `samplePosition` x -337.068 → 198.046 µm: **+535.114 µm = 2.000 FW**, y unchanged. The
+two fields are 2 FW apart and do not overlap, so their y offset cannot be measured from them (the test as proposed
+could not work: 4 half-field steps leave no common area). What the eight images show instead, with `samplePosition`
+minus `beamShift`:
+
+| Image | samplePosition (µm) | beamShift (µm) | difference (µm) |
+|---|---|---|---|
+| 16-19 | -316.583, 361.809 | -1.583, 1.809 | -315.000, 360.000 |
+| 20 | -401.031, 363.324 | -1.031, -1.676 | -400.000, 365.000 |
+| 21 | -267.252, 363.324 | -2.252, -1.676 | -265.000, 365.000 |
+| 22 | -337.068, 374.246 | -72.068, 9.246 | -265.000, 365.000 |
+| 23 | 198.046, 374.246 | -1.954, -0.754 | 200.000, 375.000 |
+
+**The difference is always on a 5 µm grid: the stage is placed in 5 µm steps and the beam shift supplies the rest**
+(here up to 72 µm). Between 21 and 22 the stage did not move (-265, 365) and the field moved 70 µm by beam shift
+alone: **a single click on the image** (Nicola) moves the field by beam shift only, here 70 µm in x and 11 µm in y
+(about a quarter of the field: the click re-centres on the point clicked, as it looks); the next key steps moved the
+stage and brought the shift back to a few µm. A click is a mouse event at a place on the image, which a UI route
+could only send blind (SendInput at screen coordinates of the live view), not through UI Automation. So the Pure
+has both, as PyPhenom's `SetSemImageShift` suggested, and its metadata separates
+them. The 0.6-0.8 µm return error of 16 → 17 and 18 → 19 is then the stage's repeatability on its own grid (beam
+shift unchanged), and the 3.6 µm y offset of 20 → 21 came with the stage's x moving 135 µm and the beam shift's y
+unchanged: mechanical, the stage's x turned about 1.5° from the image's x if it is an angle.
+
+**An angle, not a step error (2026-12-20 16:26, Nicola; `Ni-post-flash25`, `26`: 550 ×, FW 1264 µm, an image, Right
+once, an image).** Ctrl+Right was left out: over RDP from a Mac, macOS keeps Ctrl+arrows for its Spaces. Instead
+one plain step at a second magnification: an angle gives the same y offset in pixels at both, a fixed step error
+the same in µm. Position +632.146 µm = 0.5000 FW in x (stage 200 → 830 µm, beam shift -1.954 → 0.192 µm). The
+images, matched where they overlap after the expected 1920 px (phase correlation, peak 0.17 against 0.004, the same
+within 0.2 px with a 1-4 px blur):
+
+| Step | FW | x beyond the expected 1920 px | y offset |
+|---|---|---|---|
+| 20 → 21, 2600 × | 268 µm | +10 px = 0.7 µm (0.5 % of the step) | **+52 px** = 3.6 µm |
+| 25 → 26, 550 × | 1264 µm | +19 px = 6.4 µm (1.0 % of the step) | **+50 px** = 16.5 µm |
+
+The y offset is the same in pixels (52 and 50 over a 1920 px step) and five times larger in µm: **the stage's x is
+turned 1.5° from the image's x** (1.55° and 1.51°). Fixed and measurable once, so a UI route could correct it: plan
+moves in the stage's frame, or turn the scan by 1.5° (the Rotation slider, untested), or register tiles by image as
+phnt's montages do. The x step lands within 0.5-1 % of 0.5 FW in the image (0.7-6 µm), the stage's own step error
+or a slightly different scale; a montage with registration absorbs both.
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
