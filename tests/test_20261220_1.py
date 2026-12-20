@@ -167,14 +167,30 @@ def test_reporting_note_present_on_instrument_and_study_status(monkeypatch):
     f, t, _ = start_run({"img": {"kind": "image", "acquire": {"size_px": [128, 128], "frames": 1}}})
     t.join(60)
     ss = api.study_status(f.name)
-    assert ss["ok"] and ss["reporting"] == expected
+    assert ss["ok"] and ss["final"] is True and ss["reporting"] == expected
     assert mcp_server.compacted(ss)["reporting"] == expected
 
 
-def test_instructions_mention_reporting_and_stay_compact():
+def test_study_status_reports_final_boolean_for_active_and_terminal_states(monkeypatch):
+    from phenom_translator import config, store
+    f = config.out_dir() / "run_20991231_000000_0001"
+    f.mkdir(parents=True)
+    store.write_json(f / "request.json", {"request": f.name, "studies": {"a": {"kind": "image"}}})
+    for st_name in ("queued", "starting", "awaiting_confirmation", "running"):
+        store.write_json(f / "state.json", {"request": f.name, "state": st_name})
+        assert api.study_status(f.name)["final"] is False, st_name
+    for st_name in ("done", "failed", "stopped", "refused", "not_confirmed", "interrupted"):
+        store.write_json(f / "state.json", {"request": f.name, "state": st_name})
+        assert api.study_status(f.name)["final"] is True, st_name
+
+
+def test_instructions_mention_reporting_and_final_states_and_stay_compact():
     for text in (mcp_server.INSTRUCTIONS, mcp_server.SESSION_INSTRUCTIONS):
         flat = " ".join(text.split())
         assert "Reporting:" in flat and "`reporting`" in flat
+        for st_name in ("done", "stopped", "failed", "refused", "not_confirmed", "interrupted"):
+            assert st_name in flat, st_name
+        assert "final: true" in flat
     assert len(mcp_server.INSTRUCTIONS) < 3000
 
 

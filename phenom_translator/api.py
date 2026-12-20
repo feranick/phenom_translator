@@ -700,7 +700,7 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
             time.sleep(0.25)
             st = store.read_json(f / "state.json")
         st["waited_s"] = round(wait_s - max(0.0, end - time.time()), 1)
-    out = {"ok": True, **st, "folder": str(f)}
+    out = {"ok": True, **st, "final": st.get("state") in r_mod.FINAL, "folder": str(f)}
     res = store.read_json(f / "results.json")
     if res:
         out["results"] = {n: {k: v for k, v in r.items() if k != "meta"} for n, r in res.get("studies", {}).items()}

@@ -26,22 +26,23 @@ except ImportError:  # 1.x
     from mcp.server.fastmcp.exceptions import ToolError
     _V2 = False
 
-INSTRUCTIONS = """phenom-translator (phnt, phase 5) runs SEM and EDS studies on a Thermo Scientific Phenom XL through
-PyPhenom on the instrument PC, while a person can watch (the PC panel) and stop it. Call study_format(kind=...) for
-a kind's schema (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select,
-wake). EDS gives raw spectra (.msa), peaks, identified elements, net counts, and approximate standardless wt%/at%
-(absorption-corrected; full quantification needs Thermo's Spectroscopy license — always report compositions as
-approximate). A spectrum cannot stop early: STOP waits for the one in progress. Stage positions are µm offsets from
-home (+x right, +y up; scan_center/eds.spots are fractions of field width, +y down); settings and stage are restored
-at the end (unless a move stayed). An image without points is taken where the stage is (after a move or a points
-study, where that ended): points [[0, 0]] for the start. Switching NavCam <-> SEM takes ~30 s each way.
+INSTRUCTIONS = """phenom-translator (phnt, phase 5) runs SEM/EDS studies on a Thermo Phenom XL via PyPhenom on the PC,
+while an operator can watch (PC panel) and stop it. Call study_format(kind=...) for a kind's schema (image, navcam,
+move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake). EDS gives raw spectra (.msa),
+peaks, identified elements, net counts, and approximate standardless wt%/at% (absorption-corrected; full quantification
+needs Thermo's Spectroscopy license — always report compositions as approximate). Spectra cannot stop early: STOP waits
+for the active one. Stage positions: µm from home (+x right, +y up; scan_center/eds.spots: fractions of field width,
++y down); settings and stage restore at the end (unless a move stayed). An image without points is taken where the
+stage is (after a move or a points study, where that ended): points [[0, 0]] for the start. Switching NavCam <-> SEM
+takes ~30 s each way.
 
 Only these tools reach the instrument. Never use scripts, shell commands, or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
 
 Workflow: study_format once (use `kind` to save context); instrument status (summary.can_image, warnings); write
 {name: study} (number names 1_..., 2_... when order matters); validate_studies and fix every error; run_studies;
-study_status(request, wait_s=50) until final; get_image to look.
+study_status(request, wait_s=50) until final (done, stopped, failed, refused, not_confirmed, interrupted; final: true);
+get_image to look.
 A list named in an answer's `compacted` is shown in part: never take it as every value.
 Reporting: each value by itself under its own name and unit (no cause, no link, no "as expected"): follow `reporting`
 in instrument and study_status.
@@ -49,10 +50,10 @@ Plot pages: show an EDS result's plot_file via get_file, exactly as returned (an
 Confirmation: when study_status says awaiting_confirmation, show its question word for word and call confirm only
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
 sample_exchange (admins): its question is answered only in the session window at the PC, never through confirm.
-STOP: cancel at any time. Panel from another computer: panel_access only when asked (give link and fingerprint;
-never open it yourself). Surveys: see survey_format (holder_map, NavCam overview, start_survey for one Yes,
-run_studies(..., survey=<id>), survey_status, end_survey); inside a survey no question is asked: never present its
-steps as approved by anyone but the person who answered its question.
+STOP: cancel at any time. Remote panel: panel_access only when asked (give link + fingerprint; never open it).
+Surveys: see survey_format (holder_map, NavCam, start_survey, run_studies(..., survey=<id>), survey_status,
+end_survey); inside a survey no question is asked: never present its steps as approved by anyone but the person who
+answered its question.
 
 Limits come from the profile a person reviewed; you cannot change them: when one is in the way, give the person the
 command (phnt profile set KEY VALUE). Units: µm, mm, kV, s. On a facility PC (status.facility), the policy sets kinds
@@ -63,7 +64,8 @@ only this account's requests are reachable."""
 SESSION_INSTRUCTIONS = """phnt session: a Thermo Phenom SEM (its name: pair's instrument_name) at a shared facility, through a session the person started at
 the microscope with their own account. Pairing: call pair only with the line the person gives you from the session
 window (address, code, fingerprint); never guess, reuse or invent a code. Then study_format once (this account's
-kinds and caps), instrument, validate_studies, run_studies, study_status until final, get_image to look. A refusal
+kinds and caps), instrument, validate_studies, run_studies, study_status until final (final: true: done, stopped,
+failed, refused, not_confirmed, interrupted), get_image to look. A refusal
 that names the facility's policy or ends "ask the instrument's admin": tell the person to ask the instrument's admin,
 never try to get round it. When study_status says awaiting_confirmation, show its question to the person word for
 word and call confirm only with their own answer. STOP: cancel. Only this account's requests are reachable.
