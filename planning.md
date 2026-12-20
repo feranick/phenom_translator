@@ -1170,9 +1170,20 @@ detector, dwell, integrations, `beamShift`, contrast/brightness, time, the Pure'
 Pure2019"), its software 6.8.2 and **PPI 1.22.0_release** (PPI is installed; the license is what is missing). So
 a UI route reads the position back, after each acquisition, from the file. Here `samplePosition` was the same in all
 four images (-316.583, 361.809 µm) while the images moved by up to 0.8 µm: it is the position the stage was sent to
-(or read to a coarser step), not the true one. `beamShift` was exactly 0.005 × `samplePosition` in all four (a
-coupling of the Pure's, not understood). Next: an image, Right once, an image: the `samplePosition` difference should
-be 0.5 FW (632 µm at 550 ×) if the metadata follows the keys.
+(or read to a coarser step), not the true one. `beamShift` was 0.005 × `samplePosition` in those four, but not in
+20 and 21 below: not a fixed coupling, not understood. Next: an image, Right once, an image: the `samplePosition`
+difference should be 0.5 FW if the metadata follows the keys.
+
+**One step (2026-12-20 16:10, Nicola; `Ni-post-flash20`, `21`: 2600 ×, FW 267.6 µm, an image, Right once, an
+image).** `samplePosition` x -401.031 → -267.252 µm, y unchanged (363.324): **+133.779 µm = 0.5000 FW exactly**. So
+the metadata follows the keys, and each saved image carries the position it was sent to: a UI route has absolute
+positions, read from its own files. The images (the right half of 20 against the left half of 21, phase correlation,
+the same within 2 px with a 1-4 px blur; peak 0.029 against 0.007): the field moved by 0.5 FW to within about 10 px
+(0.7 µm) in x, and by **52 px (3.6 µm) in y**, which the position does not show: the stage's x is turned about 1.6°
+from the image's x (52 / 1910 px), or the step carries that much y error. On a montage that is 3.6 µm of shear per
+step at this magnification, to be registered by image or corrected with a measured angle (an image, Right ×4, an
+image: if the y offset is 4 × 52 px, it is the angle). `beamShift` changed too (x -1.031 → -2.252 µm, y -1.676 both
+times).
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
