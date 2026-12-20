@@ -1065,9 +1065,10 @@ phnt 2026.12.20.2 on the Pure's PC (BRKRSPC-SEM2, Windows 10 1809); `probe_pheno
   maps, surveys across stubs and returns to a socket do not apply to the Pure at all, and its exchange is the person's
   (the UI's Eject, the door by hand; how the Pure loads once its door closes was measured only on the XL). Moving to
   another part of the sample is, as far as Nicola knows, by beam shift only (to be confirmed). The probe found no
-  shift control in the UI's tree (in the Phenom UI the image is dragged), so a UI route could not move at all;
-  PyPhenom has it (`SetSemImageShift`, phnt's `set_image_shift`, its range read by `GetSemImageShiftRange`), as on
-  the XL, where it places only the last few µm.
+  shift control in the UI's tree. The image cannot be dragged (Nicola): a held left button draws a box and zooms
+  into it on release. The UI's own shortcut list (below) moves the field from the keyboard instead. PyPhenom has the
+  shift (`SetSemImageShift`, phnt's `set_image_shift`, its range read by `GetSemImageShiftRange`), as on the XL,
+  where it places only the last few µm.
 - **What this would allow, if pursued:** a reduced adapter over the UI: the state (mode by which buttons exist, kV,
   intensity, detector, mag/FW/WD, vacuum), the presets (kV, intensity, detector, averaging, scan size), focus and
   contrast/brightness by their buttons, an acquisition at the current position, NavCam → SEM, unload. **Not:** stage
@@ -1076,6 +1077,48 @@ phnt 2026.12.20.2 on the Pure's PC (BRKRSPC-SEM2, Windows 10 1809); `probe_pheno
   studies apply. Next tests, when wanted: a
   write (an Edit's SetValue for magnification, a preset's Toggle) watched on screen, and where `AcquireButton` saves
   (folder, TIFF metadata).
+
+**Watch run (2026-12-20 15:24, 180 s; `-Watch`, phnt's probe after the `$logs`/`-Logs` fix).** Record
+`ui_BRKRSPC-SEM2_20261220_152433_clicks_watch.txt`. No notes were recorded: a note needs the console's focus, and keys
+typed while the Phenom UI has it go to the UI (where the arrows move the field, below). What the tree shows, in order:
+
+- 15:24:38 SEM live, 560 ×, FW 1240 µm, WD 7.070 mm; until 15:24:50 only the vacuum changes (2.0 → 1.7 Pa). A click
+  made in that time left no trace in the tree.
+- 15:24:50 560 → 1550 ×, FW 1240 → 450 µm, WD unchanged: a box zoom (Nicola's held left button). The watch sees the
+  databar change within one read (0.5 s).
+- 15:24:55 to 15:25:16 "Moving to NavCam" with a countdown from 0:17 (a text `<h2>Moving to NavCam</h2><br><h3>0:17</h3>`),
+  then NavCam: 58 ×, FW 12 mm, WD 6.755 mm. The trip between NavCam and SEM is a mechanical move of the sample, about
+  20 s each way.
+- 15:26:03 to 15:26:10 the Settings window (Phenom, Plugins, Customize, Status, System, Help, Credits; Disconnect,
+  Standby, SysInfo, the UI and Phenom versions and ids). Its **shortcut list**: Toggle center cross Ctrl+X; Degauss
+  Ctrl+D; Open operational settings O/T; Open sidepanel S; Focus SEM right mouse drag; Zoom to rectangle (in
+  Magnification mode) left mouse drag; Live ruler Ctrl + left mouse drag; next/previous app Ctrl+Tab /
+  Ctrl+Shift+Tab, app n Alt+n; **Move 50 % left/right/up/down: the arrow keys; Move 10 %: Ctrl + arrow; Double
+  magnification: +/=**.
+- 15:26:13 to 15:26:43 "Moving to SEM" (0:19), "Preparing for imaging" (10 s), then SEM live and "Performing Auto
+  Focus" (about 4 s; WD 6.755 → 8.555 → 7.092 mm). 910 × during the autofocus, then 560 ×, FW 1240 µm: the value
+  before the box zoom, not 1550 × (restored by the UI or set by hand: the record cannot tell). Vacuum 39 Pa after the move, down to 7 Pa within a
+  minute, with a "Remaining time" countdown (from 1:43) in the settings panel beside it.
+- 15:26:47 to 15:26:56 a transient text `0.407` (the brightness slider's value) and the tooltip "Auto Contrast
+  Brightness": auto contrast/brightness, sliders moving by about 0.001.
+- 15:27:24 Acquire: the live toolbar goes, `AcquireButtonPlaceholder` comes; 15:27:33 "Acquiring image" with a
+  countdown (0:25 at 3840×2160, High), FW shown as `1` mm and WD empty while it runs. The record ends at 15:27:41,
+  during the acquisition.
+- Logs: none. No .log/.txt modified in the last two days under ProgramData or the account's AppData in folders
+  matching Phenom|Thermo|FEI: the UI's log, if any, is elsewhere.
+- The record's noise: each time the databar is rebuilt (every mode change, autofocus, auto C/B) every element after
+  it is listed as removed and added, because the probe keys an element by its index path. Readable with a filter;
+  a key without indices would fix it.
+
+**What this changes.** The field can be moved, and the magnification doubled, from the keyboard: the arrow keys
+(50 %), Ctrl + arrows (10 %), `+`. A UI route could send those keys to the Phenom UI's window, no mouse. Keys need
+the window's focus, so they take the desktop (as dsxt's do) and a hand at the PC would interfere. Still not known:
+whether an arrow moves the beam (image shift, with a limited range) or the sample (the Pure moves it mechanically
+between NavCam and SEM), and how far it goes. A position is still not read anywhere, so moves are relative and
+uncounted: a few neighbouring fields of view, not a montage with known coordinates. Next test at the Pure: in SEM
+live, several presses of Right, then of Left; if the view stops moving after a few presses it is the beam shift's
+range, if it keeps going it is the sample. And `+` once. Notes typed in the probe's console between actions (click the
+console first).
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
