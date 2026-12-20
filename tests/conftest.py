@@ -21,6 +21,13 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.Run, "SED_SETTLE_S", 0.01)      # 5 s on the XL
     monkeypatch.setattr(runner.Run, "BEAM_SETTLE_S", 0.0)      # 30 s on the XL
     monkeypatch.setattr(runner.Run, "CR_SETTLE_S", 5.0)        # 240 s on the XL
+    # No watcher that ends its process runs inside pytest (2026.12.20.3): panel.feed, the panels and the session call
+    # lifecycle.watch_exit (and the MCP server watch_parents); a daemon thread left from one test read labt's
+    # Lifecycle.prefix as each later test set it (labt 2026.12.18.4) and could end pytest at a test that writes the
+    # request to end there (test_lifecycle). The watchers themselves are tested in their own processes.
+    from phenom_translator import lifecycle
+    monkeypatch.setattr(lifecycle, "watch_exit", lambda *a, **k: None)
+    monkeypatch.setattr(lifecycle, "watch_parents", lambda *a, **k: None)
     yield
     adapter._PPI.clear()
     sys.modules.pop("PyPhenom", None)

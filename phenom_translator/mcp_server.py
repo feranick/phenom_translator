@@ -51,9 +51,9 @@ Confirmation: when study_status says awaiting_confirmation, show its question wo
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
 sample_exchange (admins): its question is answered only in the session window at the PC, never through confirm.
 STOP: cancel at any time. Remote panel: panel_access only when asked (give link + fingerprint; never open it).
-Surveys: see survey_format (holder_map, NavCam, start_survey, run_studies(..., survey=<id>), survey_status,
-end_survey); inside a survey no question is asked: never present its steps as approved by anyone but the person who
-answered its question.
+Surveys: see survey_format (holder_map, NavCam, start_survey for one Yes, run_studies(..., survey=<id>),
+survey_status, end_survey); inside a survey no question is asked: never present its steps as approved by anyone but
+the person who answered its question.
 
 Limits come from the profile a person reviewed; you cannot change them: when one is in the way, give the person the
 command (phnt profile set KEY VALUE). Units: µm, mm, kV, s. On a facility PC (status.facility), the policy sets kinds
