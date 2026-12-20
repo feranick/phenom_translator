@@ -1,6 +1,7 @@
 <#
 probe_phenom_ui.ps1 - what Windows UI Automation can see of the Phenom UI on this PC, read only (planning.md, "The
-Phenom Pure without PyPhenom"). Written 2026-12-19 for the Pure while its PPI license is awaited; not run yet.
+Phenom Pure without PyPhenom"). Written 2026-12-19 for the Pure while its PPI license is awaited; first run there
+2026-12-20.
 
 It answers one question before any UI route is built: does the Phenom UI expose its controls (named buttons, fields
 with their values, sliders with their ranges, status texts), or is it one window that draws its own controls, which
@@ -46,10 +47,22 @@ For -Watch seconds it reads the Phenom UI's elements every -Every seconds (defau
 records each change: '~ old -> new' (a value, a state, a text), '+' an element that appeared, '-' one that went. It
 also follows the log files modified in the last two days under %ProgramData%, %LOCALAPPDATA% and %APPDATA%, in
 folders whose name matches -Logs (default 'Phenom|Thermo|FEI'), and records the lines added to them while it
-watches (read only, shared with the program writing them). Type any key to add a note to the record (what you just
-did: 'click top left', 'double click', 'drag'); Ctrl+C ends early, the record so far kept. Written as it goes to
-ui_<PC>_<time>_<tag>_watch.txt in -Out. -Process defaults to PhenomUserInterface here. Read only, as above: it
-never clicks, sets or writes anything but its own record.
+watches (read only, shared with the program writing them). Written as it goes to ui_<PC>_<time>_<tag>_watch.txt in
+-Out. -Process defaults to PhenomUserInterface here. Ctrl+C ends early, the record so far kept.
+
+Marks and notes. Press F9 anywhere, the Phenom UI included, to put 'MARK n' (numbered from 1) in the record: press it
+right after each action and say afterwards what each mark was. F9 is only read (the key goes on to the window that
+has it; it is not among the Phenom UI's shortcuts). In the probe's own window, type any other key to write a note
+('click top left'); click that window first, as keys typed in the Phenom UI go to the UI (its arrow keys move the
+field). The reads pause while a note is typed.
+
+An element is known by its ancestry: type, class and id of it and of each element above it, and its order among
+like siblings (same type, class and id), not by its place among all its children; its name and value are what is
+compared. So a part of the UI that is rebuilt with the same content records nothing, and a changed text, value or
+state is one '~' line. A read with more than -Burst (default 40) elements added or removed prints one line per part
+of the window ('+12 -0 under Pane.Databar_QMLTYPE_395'); every line still goes to the record.
+
+Read only, as above: it never clicks, sets, focuses, sends a key or writes anything but its own record.
 #>
 param(
     [string]$Match = 'Phenom',
@@ -62,7 +75,8 @@ param(
     [string]$Process = '',
     [int]$Watch = 0,
     [double]$Every = 0.5,
-    [string]$Logs = 'Phenom|Thermo|FEI'
+    [string]$Logs = 'Phenom|Thermo|FEI',
+    [int]$Burst = 40
 )
 
 $ErrorActionPreference = 'Stop'
@@ -220,24 +234,41 @@ $walker = if ($Raw) { [System.Windows.Automation.TreeWalker]::RawViewWalker } el
 
 # ---- watch mode: what changes while a person works the UI ----------------------------------------------------------
 function Snapshot($top) {
-    # Every element as one outline line, keyed by its place in the tree (child indices) and its type and class.
+    # Every element as one outline line, keyed by its ancestry: 'Type.Class#id:k' for it and each element above it,
+    # k its order among the siblings with the same type, class and id. Not its index among all its children (one
+    # element inserted above would renumber every later one) and not its name (a label's text is its value).
     $map = [ordered]@{}
+    $order = @{}
     $stack = New-Object System.Collections.Stack
-    $stack.Push(@($top, '0'))
+    $stack.Push(@($top, ''))
     $count = 0
     while ($stack.Count -gt 0 -and $count -lt $MaxNodes) {
-        $item = $stack.Pop(); $el = $item[0]; $path = [string]$item[1]
+        $item = $stack.Pop(); $el = $item[0]; $parent = [string]$item[1]
         $count++
         try { $n = Element-Info $el 0 } catch { continue }
-        $map["$path $($n.type) .$($n.class)"] = (Outline-Line $n).Trim()
+        $like = "$($n.type).$($n.class)"
+        if ($n.id) { $like += "#$($n.id)" }
+        $slot = "$parent|$like"
+        $k = 0
+        if ($order.ContainsKey($slot)) { $k = $order[$slot] + 1 }
+        $order[$slot] = $k
+        $key = if ($parent) { "$parent/${like}:$k" } else { "${like}:$k" }
+        $map[$key] = (Outline-Line $n).Trim()
         $kids = New-Object System.Collections.ArrayList
         try {
             $ch = $walker.GetFirstChild($el)
             while ($null -ne $ch) { [void]$kids.Add($ch); $ch = $walker.GetNextSibling($ch) }
         } catch { }
-        for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push(@($kids[$i], "$path/$i")) }
+        for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push(@($kids[$i], $key)) }
     }
     return $map
+}
+
+function Part-Of([string]$key) {
+    # The part of the window an element is in: its ancestor just below the window ('Pane.Databar_QMLTYPE_395').
+    $parts = $key -split '/'
+    if ($parts.Count -lt 2) { return 'the window' }
+    return ($parts[1] -replace ':\d+$', '')
 }
 
 function Read-Added([string]$path, [long]$from) {
@@ -267,10 +298,29 @@ if ($Watch -gt 0) {
         exit 1
     }
     $events = Join-Path $Out "ui_${pc}_${stamp}${label}_watch.txt"
-    function Say-Event([string]$s) {
+    function Say-Event([string]$s, [switch]$FileOnly) {
         $line = (Get-Date).ToString('HH:mm:ss.fff') + '  ' + $s
-        Write-Host $line
+        if (-not $FileOnly) { Write-Host $line }
         [IO.File]::AppendAllText($events, $line + "`r`n", $Utf8)
+    }
+    # F9 read without taking it (GetAsyncKeyState): a mark from any window. A failure here leaves notes only.
+    $marksOk = $true
+    try {
+        if (-not ('PhntProbe.Keys' -as [type])) {
+            Add-Type -Namespace PhntProbe -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);'
+        }
+    } catch { $marksOk = $false }
+    $script:markDown = $false
+    $script:marks = 0
+    function Check-Mark {
+        if (-not $marksOk) { return }
+        try { $ks = [int][PhntProbe.Keys]::GetAsyncKeyState(0x78) } catch { return }   # 0x78: F9
+        $down = ($ks -band 0x8000) -ne 0
+        if (-not $script:markDown -and ($down -or ($ks -band 1) -ne 0)) {
+            $script:marks++
+            Say-Event "MARK $($script:marks)"
+        }
+        $script:markDown = $down
     }
     $logRoots = @($env:ProgramData, $env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
     $since = (Get-Date).AddDays(-2)
@@ -286,7 +336,8 @@ if ($Watch -gt 0) {
     Say-Event "phnt UI probe, watch: '$($w.title)' ($($w.process)), $pc, for $Watch s, a read every $Every s, view $($session.view)"
     Say-Event "log files followed: $($followed.Count) (modified since $($since.ToString('s')), folders matching '$Logs' under $($logRoots -join ', '))"
     foreach ($k in @($followed.Keys | Sort-Object)) { Say-Event "  log: $k ($($followed[$k]) bytes)" }
-    Say-Event "type any key to add a note (what you just did); Ctrl+C ends early (the record so far is kept)"
+    if ($marksOk) { Say-Event "press F9 after each action (in any window) for a numbered MARK; in this window, type a note; Ctrl+C ends early (the record so far is kept)" }
+    else { Say-Event "F9 marks unavailable here; in this window, type a note after each action; Ctrl+C ends early (the record so far is kept)" }
     $prev = Snapshot $w.element
     Say-Event "start: $($prev.Count) elements"
     foreach ($k in $prev.Keys) { [IO.File]::AppendAllText($events, "      = $($prev[$k])`r`n", $Utf8) }
@@ -296,15 +347,35 @@ if ($Watch -gt 0) {
     while (((Get-Date) - $t0).TotalSeconds -lt $Watch) {
         $tp = Get-Date
         try {
-            if ($keysOk -and [Console]::KeyAvailable) { $note = Read-Host 'note'; Say-Event "NOTE: $note" }
+            if ($keysOk -and [Console]::KeyAvailable) {
+                $kp = [Console]::ReadKey($true)
+                if ($kp.Key -ne [ConsoleKey]::F9) {
+                    $first = if ([char]::IsControl($kp.KeyChar)) { '' } else { [string]$kp.KeyChar }
+                    $rest = Read-Host "note: $first"
+                    Say-Event "NOTE: $first$rest"
+                }
+            }
         } catch { $keysOk = $false }
+        Check-Mark
         $now = Snapshot $w.element
         $polls++
+        Check-Mark
+        $added = New-Object System.Collections.ArrayList
+        $gone = New-Object System.Collections.ArrayList
         foreach ($k in $now.Keys) {
-            if (-not $prev.Contains($k)) { Say-Event "+ $($now[$k])" }
+            if (-not $prev.Contains($k)) { [void]$added.Add($k) }
             elseif ($prev[$k] -ne $now[$k]) { Say-Event "~ $($prev[$k])  ->  $($now[$k])" }
         }
-        foreach ($k in $prev.Keys) { if (-not $now.Contains($k)) { Say-Event "- $($prev[$k])" } }
+        foreach ($k in $prev.Keys) { if (-not $now.Contains($k)) { [void]$gone.Add($k) } }
+        $many = ($added.Count + $gone.Count) -gt $Burst
+        foreach ($k in $added) { Say-Event "+ $($now[$k])" -FileOnly:$many }
+        foreach ($k in $gone) { Say-Event "- $($prev[$k])" -FileOnly:$many }
+        if ($many) {
+            $byPart = [ordered]@{}
+            foreach ($k in $added) { $pt = Part-Of $k; if (-not $byPart.Contains($pt)) { $byPart[$pt] = @(0, 0) }; $byPart[$pt][0]++ }
+            foreach ($k in $gone) { $pt = Part-Of $k; if (-not $byPart.Contains($pt)) { $byPart[$pt] = @(0, 0) }; $byPart[$pt][1]++ }
+            foreach ($pt in $byPart.Keys) { Say-Event ("+{0} -{1} under {2}" -f $byPart[$pt][0], $byPart[$pt][1], $pt) }
+        }
         $prev = $now
         foreach ($f in @($followed.Keys)) {
             $res = Read-Added $f $followed[$f]
@@ -315,10 +386,13 @@ if ($Watch -gt 0) {
                 }
             }
         }
-        $left = $Every - ((Get-Date) - $tp).TotalSeconds
-        if ($left -gt 0) { Start-Sleep -Milliseconds ([int]($left * 1000)) }
+        do {
+            Check-Mark
+            $left = $Every - ((Get-Date) - $tp).TotalSeconds
+            if ($left -gt 0) { Start-Sleep -Milliseconds ([int][math]::Min(50, [math]::Max(1, $left * 1000))) }
+        } while ($left -gt 0)
     }
-    Say-Event "end: $polls reads in $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s"
+    Say-Event "end: $polls reads in $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s, $($script:marks) marks"
     Write-Host "record: $events"
     exit 0
 }

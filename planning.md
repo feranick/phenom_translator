@@ -1107,8 +1107,8 @@ typed while the Phenom UI has it go to the UI (where the arrows move the field, 
 - Logs: none. No .log/.txt modified in the last two days under ProgramData or the account's AppData in folders
   matching Phenom|Thermo|FEI: the UI's log, if any, is elsewhere.
 - The record's noise: each time the databar is rebuilt (every mode change, autofocus, auto C/B) every element after
-  it is listed as removed and added, because the probe keys an element by its index path. Readable with a filter;
-  a key without indices would fix it.
+  it is listed as removed and added, because the probe keyed an element by its index path. Fixed after this run
+  (below).
 
 **What this changes.** The field can be moved, and the magnification doubled, from the keyboard: the arrow keys
 (50 %), Ctrl + arrows (10 %), `+`. A UI route could send those keys to the Phenom UI's window, no mouse. Keys need
@@ -1117,8 +1117,16 @@ whether an arrow moves the beam (image shift, with a limited range) or the sampl
 between NavCam and SEM), and how far it goes. A position is still not read anywhere, so moves are relative and
 uncounted: a few neighbouring fields of view, not a montage with known coordinates. Next test at the Pure: in SEM
 live, several presses of Right, then of Left; if the view stops moving after a few presses it is the beam shift's
-range, if it keeps going it is the sample. And `+` once. Notes typed in the probe's console between actions (click the
-console first).
+range, if it keeps going it is the sample. And `+` once. F9 after each action (below).
+
+**The probe after this run (2026-12-20, Nicola: all of it).** (1) An element is keyed by its ancestry (type, class and
+id of it and each element above it) and its order among like siblings, not by its index among all its children nor
+by its name: a part rebuilt with the same content records nothing, a changed text or value is one `~` line. (2) A
+read with more than `-Burst` (40) elements added or removed prints one line per part of the window
+(`+12 -0 under Pane.Databar_QMLTYPE_395`) on screen; every line still goes to the record. (3) **F9 from any window**,
+the Phenom UI included, writes a numbered `MARK n` (read with `GetAsyncKeyState`, every 50 ms, not taken from the
+window); notes typed in the probe's own window as before. Still read only; first run at the Pure is again its syntax
+check (no PowerShell here). Case-only name clashes: none (scanned).
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
