@@ -64,7 +64,7 @@ class _EdsMixin:
         """The beam parked at (x, y) for a spot spectrum, and what the Phenom reads back: the scan mode must read
         Spot (waited for up to 3 s), then EDS_SETTLE_S more. L2 at the XL (2026-12-02): spot spectra on a crystal
         and on bare carbon came out alike, as if the field were still scanned; the readback says what happened."""
-        t0 = time.time()
+        t0 = time.monotonic()
         frame = size_px or frame_px
         if not frame:                       # the live view's frame, as the spots were placed in it
             try:
@@ -74,7 +74,7 @@ class _EdsMixin:
             frame = now.get("size_px") if now.get("scan_mode") == "Imaging" else None
             frame = frame or self.prof["ranges"].get("live_view_px") or [960, 540]
         seen = self.a.eds_spot([x, y], size_px)
-        while seen.get("scan_mode") != "Spot" and time.time() - t0 < 3.0:
+        while seen.get("scan_mode") != "Spot" and time.monotonic() - t0 < 3.0:
             time.sleep(0.1)
             seen = self.a.viewing_mode()
         time.sleep(self.EDS_SETTLE_S if settle_s is None else settle_s)
@@ -87,7 +87,7 @@ class _EdsMixin:
         beam = {"scan_mode": seen.get("scan_mode"), "center": [round(float(c), 4) for c in seen.get("center") or []],
                 "size_px": seen.get("size_px"), "scale": seen.get("scale"), "frames": seen.get("frames"),
                 "frame_px": list(frame), "supported": seen.get("supported"), "sem_mode": sem,
-                "waited_s": round(time.time() - t0, 2)}
+                "waited_s": round(time.monotonic() - t0, 2)}
         fw, fh = list(frame)[:2]
         if abs(y) > 0.5 * fh / fw + 1e-9 or abs(x) > 0.5 + 1e-9:
             raise RuntimeError(f"spot [{x}, {y}] is outside the scanned frame ({fw} x {fh}: |y| up to "
@@ -111,7 +111,7 @@ class _EdsMixin:
         """A square of side_um scanned round (x, y) while the spectrum counts, instead of a parked beam: the charge
         spreads over the square (2026-12-07, an ungrounded carbon film on glass: parked, the rate fell 51 000 ->
         9 000 cps and the beam landed at ~1-3 kV; a 700 µm field scanned at the same 5 kV stayed sound)."""
-        t0 = time.time()
+        t0 = time.monotonic()
         scale = float(side_um) / float(hfw_um)
         frame = self.prof["ranges"].get("live_view_px") or [960, 540]
         fw, fh = list(frame)[:2]
@@ -125,7 +125,7 @@ class _EdsMixin:
                                f"{seen.get('scale')} (asked: Imaging at {scale:.4f})")
         return {"mode": "raster", "raster_um": round(float(side_um), 3), "scan_mode": seen.get("scan_mode"),
                 "center": [round(float(c), 4) for c in seen.get("center") or []], "scale": seen.get("scale"),
-                "size_px": seen.get("size_px"), "waited_s": round(time.time() - t0, 2)}
+                "size_px": seen.get("size_px"), "waited_s": round(time.monotonic() - t0, 2)}
 
     def _unpark(self, s: dict, acq: dict) -> dict:
         """The scan back to Imaging right after a spot spectrum, not only at the end: a runner that dies with the
@@ -157,25 +157,26 @@ class _EdsMixin:
         (its real time about the live time asked: a running total would be a multiple, Q21). STOP is acted on when
         the spectrum in progress ends (nothing stops one early, Q19)."""
         total, parts = None, []
-        wait = self.BEAM_SETTLE_S - (time.time() - getattr(self, "_beam_changed_at", 0.0))
+        changed_at = getattr(self, "_beam_changed_at", None)
+        wait = (self.BEAM_SETTLE_S - (time.monotonic() - changed_at)) if changed_at is not None else 0.0
         if wait > 0:
             self.state(message=f"the beam settling after the kV or spot change: {wait:.0f} s before counting")
-            end = time.time() + wait
-            while time.time() < end:
+            end = time.monotonic() + wait
+            while time.monotonic() < end:
                 self.check()
-                time.sleep(min(0.5, max(0.0, end - time.time())))
+                time.sleep(min(0.5, max(0.0, end - time.monotonic())))
         for _ in range(int(repeats)):
             again = 0
             while True:
                 self.check()
                 self.a.keep_awake()
-                t0 = time.time()
+                t0 = time.monotonic()
                 self._counting = True
                 try:
                     self.a.eds_start(float(live_s), method)
-                    limit = time.time() + 3.0 * float(live_s) + 15.0
+                    limit = time.monotonic() + 3.0 * float(live_s) + 15.0
                     while self.a.eds_acquiring():
-                        if time.time() > limit:
+                        if time.monotonic() > limit:
                             raise RuntimeError(f"the spectrum did not end within {3 * live_s + 15:.0f} s")
                         time.sleep(0.05)
                 finally:
@@ -188,7 +189,7 @@ class _EdsMixin:
                     # ... and give up after ~1 s without progress: on the XL the short ones had ended (L6, .23: 110
                     # reads over 22 s, the live time still 4.202 s of 5)
                     still = 0
-                    while sp["live_s"] < 0.97 * float(live_s) and time.time() < limit and still < 5:
+                    while sp["live_s"] < 0.97 * float(live_s) and time.monotonic() < limit and still < 5:
                         time.sleep(0.2)
                         rechecks += 1
                         before = sp["live_s"]
@@ -206,7 +207,7 @@ class _EdsMixin:
                 self.log(f"the spectrum's real time {sp['real_s']:.2f} s for {live_s} s live (not cleared): counted again")
             self.acq_s["eds"] = self.acq_s.get("eds", 0.0) + float(sp["real_s"])    # the usage's (2026.12.10.5)
             part = {"live_s": round(sp["live_s"], 3), "real_s": round(sp["real_s"], 3),
-                    "counts": int(np.sum(sp["counts"])), "wall_s": round(time.time() - t0, 2)}
+                    "counts": int(np.sum(sp["counts"])), "wall_s": round(time.monotonic() - t0, 2)}
             if again:
                 part["counted_again"] = "the first count added to an uncleared spectrum"
             if rechecks:
@@ -503,9 +504,9 @@ class _EdsMixin:
         def each(done, i, j):
             self._partial["points"].append({"point": done, "at": [xs[i], ys[j]]})
             self.state(point=done, points=nx * ny)
-        t_points = time.time()
+        t_points = time.monotonic()
         cube, counts_map, total, first_beam, done = self._count_grid(s, acq, xs, ys, e, each)
-        self._learn_point_time(time.time() - t_points, done, e)
+        self._learn_point_time(time.monotonic() - t_points, done, e)
         # the field's topography for the 3D page (phase 7 step 3): the BSD's EastWest and NorthSouth images, after
         # the grid so that its spots are placed on the image taken before it
         topo = None

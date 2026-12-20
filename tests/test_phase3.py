@@ -221,7 +221,7 @@ def test_a_series_with_long_intervals_lets_go_of_exclusive_access_between_images
     def wait(self, t_end):
         # sample the exclusive state in the middle of the wait
         import threading as th
-        th.Timer(max(0.0, (t_end - time.time()) / 2), lambda: held_between.append(
+        th.Timer(max(0.0, (t_end - time.monotonic()) / 2), lambda: held_between.append(
             bool(fake.state()["exclusive"]["held"]))).start()
         return orig_wait(self, t_end)
     monkeypatch.setattr(runner.Run, "_wait_until", wait)

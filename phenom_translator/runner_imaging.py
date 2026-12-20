@@ -58,14 +58,14 @@ class _ImagingMixin:
     def _acquire(self, acq: dict):
         self.check()
         self.a.keep_awake()
-        t0 = time.time()
+        t0 = time.monotonic()
         try:
             res = self.a.acquire_sem(acq)
         except Exception:
             self.check()                   # an abort from the watchdog: a Stop, not a failure
             raise
         self.check()
-        dt = round(time.time() - t0, 2)
+        dt = round(time.monotonic() - t0, 2)
         self.acq_s["image"] = self.acq_s.get("image", 0.0) + dt     # the usage's acquisition time (2026.12.10.5)
         return res, dt
 
@@ -129,7 +129,7 @@ class _ImagingMixin:
 
     def run_navcam(self, name: str, s: dict) -> dict:
         nc = s.get("navcam") or {}
-        t0 = time.time()
+        t0 = time.monotonic()
         if nc.get("overview"):
             res = self.a.navcam_overview()
         else:
@@ -137,7 +137,7 @@ class _ImagingMixin:
             self.a.keep_awake()
             res = self.a.acquire_navcam(nc.get("size_px") or [912, 912], int(nc.get("frames", 1)))
         self.check()
-        dt = round(time.time() - t0, 2)
+        dt = round(time.monotonic() - t0, 2)
         files = self._save(name, res, {"navcam": nc, "seconds": dt})
         out = {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
         if not nc.get("overview") and res.get("array") is not None:
@@ -170,10 +170,10 @@ class _ImagingMixin:
             X, Y = images.point_mm(g, m["at"])
             x, y = round((X * 1e-3 - self.home[0]) * 1e6, 2), round((Y * 1e-3 - self.home[1]) * 1e6, 2)
             picked = {"image": m["image"], "at": list(m["at"]), "stage_mm": [round(X, 4), round(Y, 4)]}
-        t0 = time.time()
+        t0 = time.monotonic()
         mode = m.get("mode", "backlash")
         pos = self.goto(x, y, mode)
-        out = {"ok": True, "kind": "move", **pos, "seconds": round(time.time() - t0, 2),
+        out = {"ok": True, "kind": "move", **pos, "seconds": round(time.monotonic() - t0, 2),
                **({"mode": mode} if mode != "backlash" else {}),
                **({"from_image": picked} if picked else {})}
         if m.get("stay") and not m.get("to_home"):
@@ -251,11 +251,11 @@ class _ImagingMixin:
         spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
         for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
             x, y = montage_offset(i, j, nx, ny, sx, sy)
-            t = [time.time()]
+            t = [time.monotonic()]
             pos = self.goto(x, y)
-            t.append(time.time())
+            t.append(time.monotonic())
             focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
-            t.append(time.time())
+            t.append(time.monotonic())
             # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
             if n == 0:
                 res, dt, redo = self._acquire_checked(acq, s, strict=True)
@@ -263,13 +263,13 @@ class _ImagingMixin:
                     self._partial["retaken_first_tile"] = redo
             else:
                 res, dt = self._acquire(acq)
-            t.append(time.time())
+            t.append(time.monotonic())
             tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
             files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
                                          "focus": focus})
             if res.get("array") is not None:
                 tiles[(i, j)] = analysis.gray(res["array"])
-            t.append(time.time())
+            t.append(time.monotonic())
             if grid:
                 # the tile's own grid, the beam parked on its points while the tile is under it (phase 7 step 5)
                 gx, gy = len(grid["xs"]), len(grid["ys"])
@@ -282,7 +282,7 @@ class _ImagingMixin:
                 grid["points"] += done
                 for (i_, j_), c in cube.items():
                     grid["cube"][(n, i_, j_)] = c
-            t.append(time.time())
+            t.append(time.monotonic())
             secs = {k: round(t[q + 1] - t[q], 2) for q, k in enumerate(spent) if k != "eds" or grid}
             for k in secs:
                 spent[k] += secs[k]
@@ -312,7 +312,7 @@ class _ImagingMixin:
             return out
         # nominal positions (image px, rows down) from the stage positions read back
         nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
-        t0 = time.time()
+        t0 = time.monotonic()
         # a measured overlap may differ from the stage's read-back by shift_limit_um(step) and an overlap is judged
         # false only beyond 3 µm (or 3 px) from what the others and the stage give
         st = analysis.stitch(tiles, nominal, (h, w), blend_max_px=_runner_mod().MOSAIC_MAX_PX,
@@ -367,11 +367,11 @@ class _ImagingMixin:
         if scale > 1 and m.get("full_res", True):
             if max(full_wh) <= _runner_mod().FULL_MAX_PX:
                 try:
-                    t1 = time.time()
+                    t1 = time.monotonic()
                     full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type)
                     render.tiff(self.folder / f"{name}_full.tiff", full)
                     files["full_tiff"] = f"{name}_full.tiff"
-                    out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.time() - t1, 1)}
+                    out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.monotonic() - t1, 1)}
                     del full
                 except MemoryError:
                     out.setdefault("warnings", []).append("no full-resolution mosaic: not enough memory (the tiles "
@@ -416,7 +416,7 @@ class _ImagingMixin:
                    stitch={"measured_pairs": st["measured_pairs"], "all_pairs": st["all_pairs"],
                            "rejected_pairs": st["rejected_pairs"], "residual_px": st["residual_px"],
                            "flat_field": st["flat_field"], "tile_gains": st.get("gains"),
-                           "seconds": round(time.time() - t0, 1)},
+                           "seconds": round(time.monotonic() - t0, 1)},
                    points=shots)
         return out
 
@@ -529,7 +529,7 @@ class _ImagingMixin:
         (placed where the tiles were stitched); <name>_relief.png (the mosaic lit by its heights, to look at) and
         <name>_3d.html (to turn in a browser; nothing loaded from the network)."""
         from . import analysis, relief, render
-        t0 = time.time()
+        t0 = time.monotonic()
         h, w = tile_hw
         files, extra = {}, {}
         sc = extent_um[0] / 1536.0
@@ -591,21 +591,21 @@ class _ImagingMixin:
         files.update(relief_png=f"{name}_relief.png", height_png=f"{name}_height.png", html=f"{name}_3d.html")
         return {"source": source, "files": files, **extra,
                 **({"contrast": topo["_contrast"]} if source == "topography" and topo.get("_contrast") else {}),
-                "html_mb": round(len(html) / 1e6, 2), "seconds": round(time.time() - t0, 1),
+                "html_mb": round(len(html) / 1e6, 2), "seconds": round(time.monotonic() - t0, 1),
                 "note": ("heights from the BSD's difference images, relative (not calibrated)"
                          if source == "topography" else
                          "heights from the brightness: a shaded-relief picture, not a measurement")}
 
     def _wait_until(self, t_end: float):
-        """Waits (checking STOP) until t_end; a long wait lets go of exclusive access so the UI is usable."""
-        long = t_end - time.time() > 10.0 and self._exclusive
+        """Waits (checking STOP) until t_end (time.monotonic); a long wait lets go of exclusive access so the UI is usable."""
+        long = t_end - time.monotonic() > 10.0 and self._exclusive
         if long:
             self.a.exclusive_release()
             self._exclusive = False
         try:
-            while time.time() < t_end:
+            while time.monotonic() < t_end:
                 self.check()
-                time.sleep(min(0.25, max(0.0, t_end - time.time())))
+                time.sleep(min(0.25, max(0.0, t_end - time.monotonic())))
         finally:
             if long:
                 self.a.exclusive_get(f"phnt: {self.id}")
@@ -623,7 +623,7 @@ class _ImagingMixin:
         px = fw / acq["size_px"][0]
         shots, first = [], None
         self._partial = {"name": name, "kind": "series", "setup": set_, "points": shots, "of": count}
-        t0 = time.time()
+        t0 = time.monotonic()
         for k in range(count):
             if k and interval:
                 self._wait_until(t0 + k * interval)
@@ -635,7 +635,7 @@ class _ImagingMixin:
                 res, dt = self._acquire(acq)
             sn = f"{name}_{k + 1:03d}"
             arr = res.get("array")
-            rec = {"index": k + 1, "t_s": round(time.time() - t0, 2), "seconds": dt}
+            rec = {"index": k + 1, "t_s": round(time.monotonic() - t0, 2), "seconds": dt}
             if arr is not None:
                 g = analysis.gray(arr)
                 rec["mean"] = round(float(g.mean()), 3)

@@ -149,7 +149,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self._waking = False
         self.leave_device = None    # a select study's device: where the sample stays at the end (2026.12.07.1)
         self.results = {"request": self.id, "version": __version__, "mode": config.mode(), "studies": {}}
-        self.started = time.time()
+        self.started = time.time()              # wall clock: lifecycle.exit_requested() and stop-file comparisons
+        self._started_mono = time.monotonic()   # monotonic: elapsed_s, results.seconds, survey duration
         self._watch_thread = None
         self._watch_info = {"reads": 0, "read_errors": 0, "last_error": None}
         # beam-on time (2026.12.07.12): the time the sample is under the SEM, the beam on it (phnt cannot blank the
@@ -178,7 +179,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def state(self, **kw):
         cur = store.read_json(self.folder / "state.json")
         cur.update(kw, request=self.id, updated=time.strftime("%Y-%m-%d %H:%M:%S"),
-                   elapsed_s=round(time.time() - self.started, 1))
+                   elapsed_s=round(time.monotonic() - self._started_mono, 1))
         store.write_json(self.folder / "state.json", cur)
         try:
             store.write_json(panel_dir() / "status.json", {**cur, "folder": str(self.folder)})
@@ -921,10 +922,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             try:
                 if abs(float(self.a.high_tension()["kv"]) - want) > 0.05:
                     self._view_changed = True      # 2026-12-03: 10 -> 5.3 kV with the contrast kept: black
-                    self._beam_changed_at = time.time()
+                    self._beam_changed_at = time.monotonic()
             except Exception:  # noqa: BLE001
                 self._view_changed = True
-                self._beam_changed_at = time.time()
+                self._beam_changed_at = time.monotonic()
             got = self.a.set_kv(want)
             self.changed.add("kv")
             if abs(got - want) > max(0.05, 0.01 * want):
@@ -935,10 +936,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             try:
                 if abs(float(self.a.spot()["value"]) - want) > 0.05:
                     self._view_changed = True
-                    self._beam_changed_at = time.time()
+                    self._beam_changed_at = time.monotonic()
             except Exception:  # noqa: BLE001
                 self._view_changed = True
-                self._beam_changed_at = time.time()
+                self._beam_changed_at = time.monotonic()
             got = self.a.set_spot(want)
             self.changed.add("spot")
             if abs(got - want) > 0.05:
@@ -1122,13 +1123,13 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
 
     def _exchange_wait(self, read, done, limit_s: float, what: str):
         """Waits for the Phenom's own sequence; a STOP ends the wait (the Phenom goes on: it cannot be interrupted)."""
-        t0 = time.time()
+        t0 = time.monotonic()
         v = read()
         while not done(v):
             why = self._stop_requested()
             if why:
                 raise Stop(f"{why} while waiting for {what} (the Phenom's own sequence goes on: {v} now)")
-            if time.time() - t0 > limit_s:
+            if time.monotonic() - t0 > limit_s:
                 raise RuntimeError(f"waited {limit_s:.0f} s for {what}: {v}")
             time.sleep(0.2)
             v = read()
@@ -1200,13 +1201,13 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         steps = ex["steps"] = {}
 
         def timed(key, fn):
-            t = time.time()
+            t = time.monotonic()
             fn()
-            steps[key] = round(time.time() - t, 2)
+            steps[key] = round(time.monotonic() - t, 2)
         if wake:
             self.state(message="waking the Phenom (Standby -> Operational): about 2 minutes")
             self.log("waking the Phenom before unloading")
-            t = time.time()
+            t = time.monotonic()
             mode = self.a.activate()
             if mode != "Operational":
                 raise RuntimeError(f"woken to {mode}, not Operational: nothing unloaded")
@@ -1217,7 +1218,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                                          60.0, "the sample live after waking")
             except RuntimeError:
                 om = self.a.operational_mode()
-            steps["wake_s"] = round(time.time() - t, 2)
+            steps["wake_s"] = round(time.monotonic() - t, 2)
             ex["woken"] = True
         if action == "unload" and om == "Loadpos":
             self.log("at the loading position already (after waking): not unloaded again")
@@ -1235,7 +1236,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             if door == "motor":
                 self.state(message="closing the door")
                 timed("close_door_s", self.a.close_door)
-            t = time.time()
+            t = time.monotonic()
             try:                                             # the XL loads by itself once the door is closed (X1c)
                 self._exchange_wait(self.a.operational_mode, lambda m: m != "Loadpos", 10.0, "the load to start")
                 ex["loaded_by_itself"] = True
@@ -1245,15 +1246,15 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 ex["loaded_by_itself"] = False
             self._exchange_wait(self.a.operational_mode, lambda m: m in ("LiveNavCam", "LiveSem"), 180.0,
                                 "the sample under the NavCam")
-            steps["load_s"] = round(time.time() - t, 2)
+            steps["load_s"] = round(time.monotonic() - t, 2)
             hid = str((self.a.holder() or {}).get("id") or "")
             if hid:
                 self._forget_holder(hid)
             if then == "sem":
                 self.state(message="the sample to the SEM (pumping)")
-                t = time.time()
+                t = time.monotonic()
                 self.need_device("Sem")
-                steps["to_sem_s"] = round(time.time() - t, 2)
+                steps["to_sem_s"] = round(time.monotonic() - t, 2)
         q2, h2 = self.a.quick(), self.a.holder() or {}
         ex["after"] = {"instrument_mode": q2.get("instrument_mode"), "operational_mode": q2.get("operational_mode"),
                        "door": q2.get("door"), "holder": h2}
@@ -1325,7 +1326,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         """Before the settings are read (H0c at the XL, 2026-12-04: a request sent while the Phenom went from the
         NavCam to the SEM failed on GetHFWRange, "not in NavCam or SEM mode"): wait, up to SETTLE_S, until the
         Phenom is under the SEM or the NavCam (or its field reads), saying so; STOP works meanwhile."""
-        t0, said, placed = time.time(), None, False
+        t0, said, placed = time.monotonic(), None, False
         while True:
             try:
                 om = self.a.operational_mode()
@@ -1352,7 +1353,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             r = self._stop_requested()
             if r:
                 raise Stop(r)
-            if time.time() - t0 > self.SETTLE_S:
+            if time.monotonic() - t0 > self.SETTLE_S:
                 raise Refused(f"the Phenom stayed in {om} for {self.SETTLE_S:.0f} s (not under the SEM or the "
                               "NavCam): nothing was changed; send the request again once it shows the SEM image")
             if om != said:
@@ -1434,9 +1435,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     self.confirm([woke])
                 self.state(state="running", study=woke, index=1, of=len(names), question=None)
                 self.log(f"study 1/{len(names)} {woke} (wake)")
-                t0 = time.time()
+                t0 = time.monotonic()
                 r = self.run_wake(woke, self.studies[woke])
-                r.setdefault("seconds", round(time.time() - t0, 2))
+                r.setdefault("seconds", round(time.monotonic() - t0, 2))
                 self.results["studies"][woke] = r
                 if not r.get("ok"):
                     raise Stop(f"the wake {woke} failed ({r.get('error')}): nothing else was run")
@@ -1480,9 +1481,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 s = self.studies[name]
                 self.state(state="running", study=name, index=i, of=len(names), question=None, message=None)
                 self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
-                t0 = time.time()
+                t0, t_wall = time.monotonic(), time.time()
                 self._partial = None
-                self._current = (name, s["kind"], t0)
+                self._current = (name, s["kind"], t_wall)
                 self._notes = []
                 try:
                     if self.survey_id and s.get("stub") and s["stub"] != self._stub:
@@ -1497,7 +1498,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 except Exception as e:  # noqa: BLE001 - one study fails, the request goes on
                     r = {"ok": False, "kind": s["kind"], "error": f"{type(e).__name__}: {e}"}
                     self.log(f"{name}: {r['error']}")
-                r.setdefault("seconds", round(time.time() - t0, 2))
+                r.setdefault("seconds", round(time.monotonic() - t0, 2))
                 for w in self._notes:
                     if w not in r.setdefault("warnings", []):
                         r["warnings"].append(w)
@@ -1567,7 +1568,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.results["watchdog"] = dict(self._watch_info)
             # the watchdog reads the mode: without its connection the time is not known (None), not 0
             self.results["beam_on_s"] = round(self.beam_on_s, 1) if self._watch_info["reads"] else None
-            self.results["seconds"] = round(time.time() - self.started, 1)
+            self.results["seconds"] = round(time.monotonic() - self._started_mono, 1)
             self.results["acquisition_s"] = {k: round(v, 1) for k, v in self.acq_s.items()}
             stopped_n = sum(1 for r in self.results["studies"].values() if r.get("stopped"))
             ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok") and not r.get("stopped"))
@@ -1594,7 +1595,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 try:
                     from . import survey
                     survey.record(self.survey_id, self.id, self.studies, self.results,
-                                  time.time() - self.started, final)
+                                  time.monotonic() - self._started_mono, final)
                 except Exception as e:  # noqa: BLE001
                     self.log(f"survey record: {e}")
             self.state(state=final, study=None, question=None, answer_where=None, studies_ok=ok_n,

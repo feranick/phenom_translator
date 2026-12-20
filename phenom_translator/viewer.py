@@ -17,6 +17,7 @@ request is counting and its spectra will appear here as each one ends.
 """
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -27,7 +28,8 @@ LIVE_STATES = ("queued", "running", "awaiting_confirmation")
 NO_DATA = {"title": "phnt view: no EDS spectrum yet", "unit": "counts", "x_label": "keV", "series": [], "points": 0,
            "expected": None, "live": False}
 
-_pages: dict = {}                     # (path, mtime_ns) -> the page's data (a page is parsed once)
+_pages: dict = {}                     # (path, mtime_ns, size) -> the page's data (a page is parsed once)
+_msas: dict = {}                      # (path, mtime_ns, size) -> legacy .msa series (parsed once)
 
 
 def _requests(base: Path) -> list[Path]:
@@ -55,24 +57,31 @@ def _counting(folders: list[Path]) -> str | None:
     return f.name if any(_is_eds(s) for s in studies.values()) else None
 
 
-def _newest_msa(folders: list[Path]) -> Path | None:
-    best, when = None, -1.0
+def _newest_msa(folders: list[Path]) -> tuple[Path | None, os.stat_result | None]:
+    best, best_st, when = None, None, -1.0
     for f in folders:
         try:
-            for p in f.glob("*.msa"):
-                m = p.stat().st_mtime
-                if m > when:
-                    best, when = p, m
+            with os.scandir(f) as it:
+                for entry in it:
+                    if not entry.name.lower().endswith(".msa"):
+                        continue
+                    try:
+                        st = entry.stat()
+                    except OSError:
+                        continue
+                    if st.st_mtime > when:
+                        best, best_st, when = Path(entry.path), st, st.st_mtime
         except OSError:
             continue
-    return best
+    return best, best_st
 
 
 def _page(path: Path) -> dict | None:
     """The plot page's data (lab_translator.plotpage), parsed once per version of the file; None without one."""
     from lab_translator import plotpage
     try:
-        key = (str(path), path.stat().st_mtime_ns)
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
     except OSError:
         return None
     if key not in _pages:
@@ -84,25 +93,37 @@ def _page(path: Path) -> dict | None:
     return _pages[key]
 
 
+def _msa_series(path: Path, st: os.stat_result | None = None) -> list:
+    """Legacy .msa fallback (a request from before 2026.12.17.4), parsed once per (path, mtime_ns, size)."""
+    try:
+        st = st or path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    if key not in _msas:
+        _msas.clear()
+        from . import eds
+        _msas[key] = eds.plot_series(eds.read_msa(path))
+    return _msas[key]
+
+
 def collect() -> dict:
     """What the view window draws now: the newest spectrum of this account's requests (its page's series, else the
     .msa's counts), and whether an EDS request is counting."""
     folders = _requests(config.out_dir())
     live = _counting(folders)
-    msa = _newest_msa(folders)
-    if msa is None:
+    msa, msa_st = _newest_msa(folders)
+    if msa is None or msa_st is None:
         out = dict(NO_DATA)
     else:
-        when = time.strftime("%H:%M:%S", time.localtime(msa.stat().st_mtime))
+        when = time.strftime("%H:%M:%S", time.localtime(msa_st.st_mtime))
         page = _page(msa.with_suffix(".html"))
         if page and page.get("series"):
             out = {"title": page.get("title") or msa.stem, "unit": page.get("unit") or "counts",
                    "x_label": page.get("x_label") or "keV", "series": page["series"],
                    "file": str(msa.with_suffix(".html")), "note": f"{msa.parent.name}"}
         else:
-            from . import eds
-            sp = eds.read_msa(msa)
-            out = {"title": msa.stem, "unit": "counts", "x_label": "keV", "series": eds.plot_series(sp),
+            out = {"title": msa.stem, "unit": "counts", "x_label": "keV", "series": _msa_series(msa, msa_st),
                    "file": str(msa), "note": f"{msa.parent.name}: no plot page (a request from before phnt "
                                              "2026.12.17.4): the counts alone"}
         out.update(points=len(out["series"][0]["x"]) if out["series"] else 0, expected=None, live=False, time=when)

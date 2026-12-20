@@ -87,34 +87,34 @@ class _FocusMixin:
         """select_device; for the SEM, while the Phenom rejects it as offline (after a wake: the NavCam at once, the
         SEM once the chamber has pumped down), tried again every SEM_RETRY_S up to SEM_ONLINE_S, saying so; STOP
         works meanwhile. What the SEM and the vacuum read while waiting is kept (results.sem_online)."""
-        t0, seen = time.time(), []
+        t0, seen = time.monotonic(), []
         while True:
             self.state(message=f"moving the sample under the {'SEM' if device == 'Sem' else 'NavCam'}")
             try:
                 got = self.a.select_device(device)
                 if seen:
-                    self.results["sem_online"] = {"waited_s": round(time.time() - t0, 1), "seen": seen[-12:]}
+                    self.results["sem_online"] = {"waited_s": round(time.monotonic() - t0, 1), "seen": seen[-12:]}
                 return got
             except Exception as e:  # noqa: BLE001
                 if device != "Sem" or "SEM offline" not in str(e):
                     raise
-                if time.time() - t0 > self.SEM_ONLINE_S:
-                    self.results["sem_online"] = {"waited_s": round(time.time() - t0, 1), "seen": seen[-12:]}
+                if time.monotonic() - t0 > self.SEM_ONLINE_S:
+                    self.results["sem_online"] = {"waited_s": round(time.monotonic() - t0, 1), "seen": seen[-12:]}
                     raise RuntimeError(f"the SEM stayed offline for {self.SEM_ONLINE_S:.0f} s: {e}") from e
             try:
                 q = self.a.quick()
                 cr = q.get("charge_reduction") or {}
-                seen.append({"t_s": round(time.time() - t0, 1), "sem_mode": self.a.sem_mode(),
+                seen.append({"t_s": round(time.monotonic() - t0, 1), "sem_mode": self.a.sem_mode(),
                              "pressure_pa": cr.get("pressure_pa"), "stable": cr.get("stable")})
             except Exception:  # noqa: BLE001
                 pass
             if len(seen) <= 1:
                 self.log("the SEM is offline (pumping down after the wake): trying again every "
                          f"{self.SEM_RETRY_S:g} s")
-            self.state(message=f"waiting for the SEM to come online ({time.time() - t0:.0f} s; the chamber pumping "
+            self.state(message=f"waiting for the SEM to come online ({time.monotonic() - t0:.0f} s; the chamber pumping "
                                "down after the wake)")
-            end = time.time() + self.SEM_RETRY_S
-            while time.time() < end:
+            end = time.monotonic() + self.SEM_RETRY_S
+            while time.monotonic() < end:
                 r = self._stop_requested()
                 if r:
                     raise Stop(r)
@@ -241,7 +241,7 @@ class _FocusMixin:
         0.1 mm steps, then 300 µm ±0.15 mm in 0.025 mm steps. The first two picked over their trend (`trend_peak`:
         the BSD's signal rises toward short WD). No clear peak in the first: the WD left as it was, with a warning.
         The field put back after."""
-        t0 = time.time()
+        t0 = time.monotonic()
         lo, hi = self.prof["ranges"]["wd_mm"]
         hfw0 = self.a.hfw()["hfw_m"]
         self.changed.update({"wd_m", "hfw_m"})
@@ -272,7 +272,7 @@ class _FocusMixin:
                 self.a.set_wd(wd_now)
                 return {"from": "search", "warning": f"no clear focus between {coarse[0] * 1e3:.1f} and "
                         f"{coarse[-1] * 1e3:.1f} mm (peak over the trend {peak:.2f}): the WD left at "
-                        f"{wd_now * 1e3:.2f} mm", "curve": curve, "seconds": round(time.time() - t0, 1)}
+                        f"{wd_now * 1e3:.2f} mm", "curve": curve, "seconds": round(time.monotonic() - t0, 1)}
             mid = around(coarse[i], 0.75, 0.1)
             sm = sweep(mid, 500e-6, 256)
             j, _ = trend_peak(mid, sm, deg=1) if len(mid) >= 7 else (int(np.argmax(sm)), 0.0)
@@ -282,31 +282,31 @@ class _FocusMixin:
             self.remember_wd(got, "focus search after a switch")
             return {"from": "search", "wd_mm": round(got * 1e3, 4), "was_mm": round(wd_now * 1e3, 4),
                     "peak_over_trend": round(peak, 2), "curve": curve, "frames": len(coarse) + len(mid) + len(fine),
-                    "seconds": round(time.time() - t0, 1)}
+                    "seconds": round(time.monotonic() - t0, 1)}
         finally:
             self.hfw_safe(hfw0)
 
     def wait_vacuum(self, timeout_s: float = 120.0) -> dict:
         """Until the vacuum is stable again (charge reduction's target reached), up to timeout_s."""
-        t0 = time.time()
+        t0 = time.monotonic()
         cr = {}
-        while time.time() - t0 < timeout_s:
+        while time.monotonic() - t0 < timeout_s:
             self.check()
             try:
                 cr = self.a.charge_reduction() or {}
             except Exception:  # noqa: BLE001
-                return {"s": round(time.time() - t0, 1), "note": "vacuum not readable"}
+                return {"s": round(time.monotonic() - t0, 1), "note": "vacuum not readable"}
             if cr.get("stable"):
-                return {"s": round(time.time() - t0, 1), "pressure_pa": cr.get("pressure_pa")}
+                return {"s": round(time.monotonic() - t0, 1), "pressure_pa": cr.get("pressure_pa")}
             time.sleep(1.0)
-        return {"s": round(time.time() - t0, 1), "pressure_pa": cr.get("pressure_pa"),
+        return {"s": round(time.monotonic() - t0, 1), "pressure_pa": cr.get("pressure_pa"),
                 "warning": f"the vacuum not stable {timeout_s:.0f} s after the switch"}
 
     def wait_signal(self, timeout_s: float = 60.0, hfw_um: float = 500.0) -> dict:
         """Small test frames, over a wide field (where a sample shows detail), until the image shows the sample:
         neighbouring pixels correlate in an image of something, not in noise. A saturated frame gets the automatic
         contrast once. The field is put back after. No detail within timeout_s: a warning, and the study goes on."""
-        t0 = time.time()
+        t0 = time.monotonic()
         hfw0 = self.a.hfw()["hfw_m"]
         lo, hi = self.a.hfw().get("range_m") or (0, hfw_um * 1e-6)
         self.changed.add("hfw_m")
@@ -327,7 +327,7 @@ class _FocusMixin:
             img = self.a.acquire_sem({"size_px": [256, 256], "frames": 2}).get("array")
             checks += 1
             if img is None:
-                return {"s": round(time.time() - t0, 1), "checks": checks, "note": "pixels not readable: not checked"}
+                return {"s": round(time.monotonic() - t0, 1), "checks": checks, "note": "pixels not readable: not checked"}
             a = np.asarray(img, dtype=float)
             if a.ndim == 3:
                 a = a.mean(axis=-1)
@@ -340,9 +340,9 @@ class _FocusMixin:
                 x, y = a[:, :-1].ravel(), a[:, 1:].ravel()
                 corr = float(np.corrcoef(x, y)[0, 1])
                 if corr > 0.3:
-                    return {"s": round(time.time() - t0, 1), "checks": checks, "corr": round(corr, 3), "beam": beam}
-            if time.time() - t0 > timeout_s:
-                return {"s": round(time.time() - t0, 1), "checks": checks, "corr": corr, "beam": beam,
+                    return {"s": round(time.monotonic() - t0, 1), "checks": checks, "corr": round(corr, 3), "beam": beam}
+            if time.monotonic() - t0 > timeout_s:
+                return {"s": round(time.monotonic() - t0, 1), "checks": checks, "corr": corr, "beam": beam,
                         "warning": f"no detail in a 500 µm field {timeout_s:.0f} s after the sample went under the "
                                    "SEM: a featureless sample, or no signal (check the images)"}
             time.sleep(1.0)
@@ -494,14 +494,15 @@ class _FocusMixin:
             # white, the automatic contrast then made it black, and the three tiles after it were taken black with
             # that contrast. The beam was still settling: wait for it, and try the contrast once more
             settle = float(getattr(self, "BEAM_SETTLE_S", 30.0))
-            wait = min(settle, max(3.0 if settle > 0 else 0.0,
-                                   settle - (time.time() - getattr(self, "_beam_changed_at", 0.0))))
+            changed_at = getattr(self, "_beam_changed_at", None)
+            rem = (settle - (time.monotonic() - changed_at)) if changed_at is not None else 0.0
+            wait = min(settle, max(3.0 if settle > 0 else 0.0, rem))
             self.log(f"image still {'saturated' if ex2['saturated'] >= ex2['black'] else 'black'}: "
                      f"{wait:.0f} s for the beam, auto contrast and again")
-            end = time.time() + wait
-            while time.time() < end:
+            end = time.monotonic() + wait
+            while time.monotonic() < end:
                 self.check()
-                time.sleep(min(0.5, max(0.0, end - time.time())))
+                time.sleep(min(0.5, max(0.0, end - time.monotonic())))
             cb3 = self.cb_for(acq.get("detector", "All"), {"setup": {"auto_contrast": True}})
             res3, dt3 = self._acquire(acq)
             ex3 = analysis.exposure(res3.get("array")) if res3.get("array") is not None else None
@@ -544,7 +545,7 @@ class _FocusMixin:
         # J7 (2026-12-03): the automatic contrast right after the SED came on set the brightness too low (0.23
         # against 0.31 ~10 s later, twice): the first image white. Its signal settles first
         self.log(f"the SED is on: {self.SED_SETTLE_S:g} s for its signal to settle")
-        self._wait_until(time.time() + self.SED_SETTLE_S)
+        self._wait_until(time.monotonic() + self.SED_SETTLE_S)
 
     def cb_for(self, detector: str, s: dict) -> dict | None:
         """The Phenom's automatic contrast and brightness when what the detector sees changed (the sample just
@@ -574,7 +575,7 @@ class _FocusMixin:
             return {"mode": "none"}
         self._wd_coarse = False
         self.changed.add("wd_m")
-        t0 = time.time()
+        t0 = time.monotonic()
         if mode == "fixed_wd":
             wd_mm = f.get("wd_mm", (s.get("setup") or {}).get("wd_mm"))
             if wd_mm is None:
@@ -671,7 +672,7 @@ class _FocusMixin:
         lo, hi = self.prof["ranges"]["wd_mm"]
         if not lo <= got * 1000.0 <= hi:
             raise RuntimeError(f"the focus ended at WD {got * 1000:.3f} mm, outside {lo}-{hi} mm")
-        out.update(wd_mm=round(got * 1000.0, 4), seconds=round(time.time() - t0, 2))
+        out.update(wd_mm=round(got * 1000.0, 4), seconds=round(time.monotonic() - t0, 2))
         if out.get("warning") and getattr(self, "note", None):
             # 2026-12-07: a focus warning stayed inside the image's focus block, not in the study's warnings
             self.note(f"focus ({mode}): {out['warning']}")

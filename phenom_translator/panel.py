@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -43,6 +44,7 @@ OK, WARN, BAD, NONE = "ok", "warn", "bad", "none"
 COLORS = {OK: "#1b7f3b", WARN: "#a86400", BAD: "#b3261e", NONE: "#555555"}
 STOP_IDLE_BG = "#9e9e9e"     # STOP with nothing to stop: grey, not red
 FULL_EVERY_S = 15.0
+ALIVE_EVERY_S = 1.5          # panel_alive() checks < 5 s: no need to rewrite `alive` on every poll/click
 
 
 def _f(x, fmt="{:.3g}"):
@@ -266,13 +268,21 @@ def latest_image(st: dict | None, cache: dict | None = None) -> dict | None:
     folder = (st or {}).get("folder")
     if not folder:
         return None
+    p, mt = None, -1.0
     try:
-        pngs = [p for p in Path(folder).glob("*.png")]
-        if not pngs:
-            return None
-        p = max(pngs, key=lambda q: q.stat().st_mtime)
-        mt = p.stat().st_mtime
+        with os.scandir(folder) as it:
+            for entry in it:
+                if not entry.name.lower().endswith(".png"):
+                    continue
+                try:
+                    m = entry.stat().st_mtime
+                except OSError:
+                    continue
+                if m > mt:
+                    p, mt = Path(entry.path), m
     except OSError:
+        return None
+    if p is None:
         return None
     key = f"{Path(folder).name}/{p.name}@{mt:.0f}"
     if cache.get("key") != key:
@@ -411,12 +421,16 @@ class Local:
         self.reader = Reader(every_s)
         self.reader.start()
         self.where = "this PC"
+        self._alive_at: float | None = None
 
     def view(self) -> dict:
-        try:
-            touch_alive()
-        except OSError:
-            pass
+        now = time.monotonic()
+        if self._alive_at is None or now - self._alive_at >= ALIVE_EVERY_S:
+            try:
+                touch_alive()
+                self._alive_at = now
+            except OSError:
+                pass
         return view(self.reader)
 
     def stop(self, request):
@@ -460,12 +474,16 @@ def feed(every_s: float = 1.0, out=None, inp=None) -> int:
         done.set()
     threading.Thread(target=commands, name="feed-commands", daemon=True).start()
     sent = None
+    alive_at: float | None = None
     try:
         while not done.is_set():
-            try:
-                touch_alive()
-            except OSError:
-                pass
+            now = time.monotonic()
+            if alive_at is None or now - alive_at >= ALIVE_EVERY_S:
+                try:
+                    touch_alive()
+                    alive_at = now
+                except OSError:
+                    pass
             v = view(reader)
             lt = v.get("latest")
             if lt and lt.get("key") == sent:
@@ -684,6 +702,19 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
     lt_img = tk.Label(lt)
     lt_img.pack()
 
+    idle_ms = max(250, min(1000, int(every_s * 1000)))
+    yes_job = [None]
+
+    def update_yes():
+        yes_job[0] = None
+        can = bool(state.get("can_answer"))
+        wait = YES_DELAY_S - (time.monotonic() - state.get("asked", 0.0))
+        ready = can and wait <= 0
+        yes.configure(state="normal" if ready else "disabled",
+                      text="Yes, go ahead" if ready or not can else f"Yes, go ahead ({math.ceil(wait)})")
+        if can and wait > 0:
+            yes_job[0] = root.after(min(250, max(50, int(wait * 1000))), update_yes)
+
     def refresh():
         v = src.view()
         if v.get("instrument") and v["instrument"] != state.get("name"):
@@ -706,15 +737,16 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
         rv = v["request"]
         state["request"] = rv.get("request")
         state["question_id"] = rv.get("question_id")
+        state["can_answer"] = bool(rv["can_answer"])
         req.configure(text=rv["line"], fg=COLORS.get(rv["level"], COLORS[NONE]))
         q.configure(text=rv["question"])
         key = (rv.get("request"), rv["question"]) if rv["can_answer"] else None
         if key != state.get("key"):
             state["key"], state["asked"] = key, time.monotonic()
-        wait = YES_DELAY_S - (time.monotonic() - state["asked"])
-        ready = rv["can_answer"] and wait <= 0
-        yes.configure(state="normal" if ready else "disabled",
-                      text="Yes, go ahead" if ready or not rv["can_answer"] else f"Yes, go ahead ({math.ceil(wait)})")
+        if yes_job[0] is not None:
+            root.after_cancel(yes_job[0])
+            yes_job[0] = None
+        update_yes()
         no.configure(state="normal" if rv["can_answer"] else "disabled")
         # grey without a request: a disabled tk button keeps its red and looks pressable (ls6t 2026.12.07.1)
         stp.configure(state="normal" if rv["can_stop"] else "disabled",
@@ -728,7 +760,7 @@ def main(every_s: float = 1.0, close_after_s: float | None = None, ssh: str | No
                 state["img"] = None
             lt_img.configure(image=state["img"] or "")
         lt_label.configure(text=la.get("label") or "none yet")
-        root.after(250 if rv["can_answer"] and wait > 0 else 500, refresh)
+        root.after(idle_ms, refresh)
 
     def close():
         src.close()

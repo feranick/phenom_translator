@@ -29,23 +29,55 @@ def _window(h, w):
     return np.outer(np.hanning(h), np.hanning(w))
 
 
+def _upsampled_dft_rfft(R_half: np.ndarray, h: int, w: int, region: int, upsample: int,
+                        offsets: tuple[float, float]) -> np.ndarray:
+    """Real-valued Guizar-Sicairos (2008) upsampled inverse DFT over a `region x region` window around `offsets`
+    directly from the `rfft2` half-spectrum (Hermitian folding, split real/imag dot to avoid Accelerate zgemm flags)."""
+    im2pi = 1j * 2.0 * math.pi
+    ky = np.fft.fftfreq(h) * h
+    kx = np.arange(w // 2 + 1, dtype=float)
+    y_out = (np.arange(region) - offsets[0])[None, :]
+    x_out = (np.arange(region) - offsets[1])[None, :]
+    ker_y = np.exp((im2pi / (h * upsample)) * (ky[:, None] * y_out))
+    ker_x = np.exp((im2pi / (w * upsample)) * (kx[:, None] * x_out))
+    w_x = np.full(w // 2 + 1, 2.0)
+    w_x[0] = 1.0
+    if w % 2 == 0:
+        w_x[-1] = 1.0
+    Rw = R_half * w_x[None, :]
+    tmp_r = np.dot(ker_y.real.T, Rw.real) - np.dot(ker_y.imag.T, Rw.imag)
+    tmp_i = np.dot(ker_y.real.T, Rw.imag) + np.dot(ker_y.imag.T, Rw.real)
+    return np.dot(tmp_r, ker_x.real) - np.dot(tmp_i, ker_x.imag)
+
+
 def phase_corr(a, b) -> dict:
     """The shift (dx, dy) in pixels that moves image a onto image b (b(x) ≈ a(x - d)), and the peak's strength:
     its height over the correlation surface's spread (a z-score: ~4-5 for unrelated images, >10 for a match).
-    The shift is scikit-image's phase correlation, refined to 1/20 pixel by upsampling (until 2026.12.08.7 a
-    parabola through the peak); the strength is phnt's own, from the same windowed phase-correlation surface."""
+    Single-pass windowed rfft2/irfft2 phase correlation refined to 1/20 pixel by Guizar-Sicairos upsampled DFT."""
     a, b = gray(a), gray(b)
     h, w = a.shape
     win = _window(h, w)
     aw, bw = (a - a.mean()) * win, (b - b.mean()) * win
-    A, B = np.fft.fft2(aw), np.fft.fft2(bw)
-    from skimage.registration import phase_cross_correlation
-    shift, _, _ = phase_cross_correlation(B, A, upsample_factor=20, space="fourier", normalization="phase")
-    dy, dx = float(shift[0]), float(shift[1])
+    A, B = np.fft.rfft2(aw), np.fft.rfft2(bw)
     R = B * np.conj(A)
-    R /= np.abs(R) + 1e-12
-    r = np.fft.irfft2(R[:, :w // 2 + 1], s=(h, w))
+    mag = np.abs(R)
+    if not np.any(mag > 0):
+        return {"dx": 0.0, "dy": 0.0, "strength": 0.0}
+    R /= mag + 1e-12
+    r = np.fft.irfft2(R, s=(h, w))
     strength = float((r.max() - r.mean()) / (r.std() + 1e-12))
+    iy, ix = np.unravel_index(int(np.argmax(np.abs(r))), (h, w))
+    sy = float(iy - h if iy > h // 2 else iy)
+    sx = float(ix - w if ix > w // 2 else ix)
+    up = 20
+    sy = round(sy * up) / up
+    sx = round(sx * up) / up
+    region = int(math.ceil(up * 1.5))
+    off = region // 2
+    cc = _upsampled_dft_rfft(R, h, w, region, up, (off - sy * up, off - sx * up))
+    uy, ux = np.unravel_index(int(np.argmax(np.abs(cc))), cc.shape)
+    dy = sy + (float(uy) - off) / up
+    dx = sx + (float(ux) - off) / up
     return {"dx": dx, "dy": dy, "strength": strength}
 
 
@@ -543,7 +575,7 @@ def separate(mask: np.ndarray, min_diameter_px: float) -> tuple[np.ndarray, int]
     if nm:
         idx = np.arange(1, nm + 1)
         r_in = np.asarray(ndimage.maximum(dist, ws, idx), float)
-        area = np.asarray(ndimage.sum(np.ones_like(dist), ws, idx), float)
+        area = np.bincount(ws.ravel(), minlength=nm + 1)[1:nm + 1].astype(float)
         owner = np.asarray(ndimage.maximum(comp, ws, idx), int)
         r_eq = np.sqrt(np.maximum(area, 1.0) / math.pi)
         thin = (r_in / r_eq) < BLOB_MIN

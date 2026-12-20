@@ -686,8 +686,8 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     wait_s = max(0.0, min(float(wait_s or 0.0), WAIT_MAX_S))
     if wait_s:
         asked = st.get("question") if st.get("state") == "awaiting_confirmation" else None
-        end = time.time() + wait_s
-        while time.time() < end:
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
             if st.get("state") in r_mod.FINAL:
                 break
             if st.get("state") == "awaiting_confirmation" and st.get("question") and st.get("question") != asked:
@@ -699,7 +699,7 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
                 break
             time.sleep(0.25)
             st = store.read_json(f / "state.json")
-        st["waited_s"] = round(wait_s - max(0.0, end - time.time()), 1)
+        st["waited_s"] = round(wait_s - max(0.0, end - time.monotonic()), 1)
     out = {"ok": True, **st, "final": st.get("state") in r_mod.FINAL, "folder": str(f)}
     res = store.read_json(f / "results.json")
     if res:
