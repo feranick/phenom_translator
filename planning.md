@@ -1064,7 +1064,8 @@ phnt 2026.12.20.2 on the Pure's PC (BRKRSPC-SEM2, Windows 10 1809); `probe_pheno
   stubs; and its door is opened and closed by hand (as the profile's `door: manual` already says). So the XL's holder
   maps, surveys across stubs and returns to a socket do not apply to the Pure at all, and its exchange is the person's
   (the UI's Eject, the door by hand; how the Pure loads once its door closes was measured only on the XL). Moving to
-  another part of the sample is, as far as Nicola knows, by beam shift only (to be confirmed). The probe found no
+  another part of the sample is, as far as Nicola knows, by beam shift only (to be confirmed; it is not: the arrow
+  keys move a motorized stage, below). The probe found no
   shift control in the UI's tree. The image cannot be dragged (Nicola): a held left button draws a box and zooms
   into it on release. The UI's own shortcut list (below) moves the field from the keyboard instead. PyPhenom has the
   shift (`SetSemImageShift`, phnt's `set_image_shift`, its range read by `GetSemImageShiftRange`), as on the XL,
@@ -1127,6 +1128,51 @@ read with more than `-Burst` (40) elements added or removed prints one line per 
 the Phenom UI included, writes a numbered `MARK n` (read with `GetAsyncKeyState`, every 50 ms, not taken from the
 window); notes typed in the probe's own window as before. Still read only; first run at the Pure is again its syntax
 check (no PowerShell here). Case-only name clashes: none (scanned).
+
+**Arrow keys at the Pure (2026-12-20 15:48, Nicola; record `ui_BRKRSPC-SEM2_20261220_154844_arrows_watch.txt`).** The
+new probe ran (syntax check passed) and recorded no noise: in two minutes of SEM live only the clock changed. Right
+and Left, single presses: **the image moves** (Nicola, on screen), without clicking the image first. `+` and `=`
+(with and without Shift): nothing, the magnification stayed at 560 ×. A click on the image: nothing in the tree. None
+of these shows in the UI's elements (no position anywhere), so a move made by key would be sent blind and seen only
+in the next image. Still open: whether repeated presses keep moving (the sample) or stop (the beam shift's range).
+
+**Answered (Nicola, 15:57): the arrows move the sample.** Repeated presses keep going, well past the stub, out to the
+edge of the NavCam image: the Pure has a motorized stage over the whole NavCam field, not beam shift only (this
+corrects "moving is by beam shift only" above). The NavCam view shows where the SEM is with a blue cross (Nicola's
+screenshot: the cross at the stub's right edge; the NavCam image a mosaic of tiles, black where none was taken). The
+cross and the image are pixels, not UI elements: the position is still not readable through UI Automation.
+
+What it changes for a UI route: moves are known in size though not read back. A press moves 50 % of the field
+(Ctrl + arrow 10 %, by the UI's shortcut list), and the field width is in the databar, so a position can be counted
+from the start (dead reckoning): an arrow press is a step of 0.5 × FW. That allows several areas of one sample and a
+grid of neighbouring fields (a montage), with the stage's own step error unmeasured and no read-back to correct it.
+Next, if pursued: measure a step (an image, Right ×4, Left ×4, the same image again; the offset between the two by
+phase correlation is the error over 8 steps), and whether the step is 50 % of FW at every magnification.
+
+**Step test (2026-12-20 16:02-16:05, Nicola; `Ni-post-flash16`-`19.tiff` in `phenom_xl/Probe_pure`).** An image,
+Right ×4, Left ×4, the same image again; at 550 × (16, 17) and at 2600 × (18, 19); 3840×2160 BSD, 200 ns, 16
+integrations. Offset between each pair by phase correlation (numpy, Hann window, image area above the databar; peak
+well clear of the next: 0.44 vs 0.002 at 550 ×, 0.054 vs 0.003 at 2600 ×; the same within 0.1 px with a 1-2 px blur):
+
+| Pair | FW | Travel (8 × 0.5 FW) | Offset after returning |
+|---|---|---|---|
+| 16 → 17 (550 ×, 329 nm/px) | 1264 µm | about 5 mm | -2.35, +1.10 px = **-0.77, +0.36 µm** |
+| 18 → 19 (2600 ×, 69.7 nm/px) | 268 µm | about 1.1 mm | -8.8, +1.1 px = **-0.61, +0.08 µm** |
+
+So a there-and-back of 8 key steps returns within about 0.6-0.8 µm, mostly along the axis travelled (backlash-like),
+at both magnifications: 0.06 % of the field at 550 ×, 0.2 % at 2600 ×. Drift over the minute between the images is
+in that number too. Small against a field, so neighbouring fields by key steps would overlap as planned; a montage
+would still want its tiles registered by image (as phnt's do on the XL).
+
+**And the TIFF has what the UI does not show.** The Pure's saved TIFF (`AcquireButton`, tag 34683, `FeiImage` XML)
+holds `samplePosition` x, y (m), `pixelWidth`/`pixelHeight` (nm), `workingDistance`, `highVoltage`, spot,
+detector, dwell, integrations, `beamShift`, contrast/brightness, time, the Pure's id (`MVE093710-60515-S`, "G6 Phenom
+Pure2019"), its software 6.8.2 and **PPI 1.22.0_release** (PPI is installed; the license is what is missing). So
+a UI route reads the position back, after each acquisition, from the file. Here `samplePosition` was the same in all
+four images (-316.583, 361.809 µm) while the images moved by up to 0.8 µm: it is the position the stage was sent to
+(or read to a coarser step), not the true one. `beamShift` was exactly 0.005 × `samplePosition` in all four (a
+coupling of the Pure's, not understood). Next: an image, Right once, an image: the `samplePosition` difference should
+be 0.5 FW (632 µm at 550 ×) if the metadata follows the keys.
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
