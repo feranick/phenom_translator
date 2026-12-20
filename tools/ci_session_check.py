@@ -13,7 +13,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 
 os.environ.setdefault("PHNT_MODE", "fake")
 os.environ.setdefault("PHNT_CONFIRM", "never")

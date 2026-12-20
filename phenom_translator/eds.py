@@ -603,7 +603,9 @@ def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr
             for _, le, w in ls:
                 ea = _uncorrect(le, corr)
                 s = float(fwhm(le, mn)) / 2.3548
-                g += (w / tot) * np.exp(-0.5 * ((e - ea) / s) ** 2) * (ev_per_ch * inv_sqrt2pi / s)
+                m = np.abs(e - ea) <= 10.0 * s          # skip far tails (exp(-50) ~ 2e-22, avoids subnormals)
+                if np.any(m):
+                    g[m] += (w / tot) * np.exp(-0.5 * ((e[m] - ea) / s) ** 2) * (ev_per_ch * inv_sqrt2pi / s)
             if col_cache is not None:
                 col_cache[ckey] = g
         cols.append(g)
@@ -623,7 +625,7 @@ def _nnls_active(G: np.ndarray, t: np.ndarray, wts: np.ndarray, *, need_cov: boo
     if need_cov and active:
         Aa = A[:, active]
         try:
-            cov = np.linalg.inv(Aa.T @ Aa)
+            cov = np.linalg.inv(np.dot(Aa.T, Aa))       # np.dot avoids Apple Silicon Accelerate matmul FPU flags
         except np.linalg.LinAlgError:
             cov = None
     return coef, active, cov
@@ -649,7 +651,7 @@ def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0, _col_cac
     t = (y - bg)[sel]
     wts = 1.0 / np.sqrt(np.maximum(y[sel], 1.0))
     coef, active, cov = _nnls_active(G, t, wts, need_cov=True)
-    model = bg + cols_T @ coef
+    model = bg + np.dot(cols_T, coef)                   # np.dot avoids Apple Silicon Accelerate matmul FPU flags
     r = ((y - model)[sel] * wts) ** 2
     res["model"] = model
     res["chi2_per_ch"] = round(float(r.mean()), 3)

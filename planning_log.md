@@ -287,3 +287,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-20, 2026.12.20.2: study_status returns final: bool (state in FINAL) and INSTRUCTIONS/SESSION_INSTRUCTIONS list all six final states alongside final: true.
 - 2026-12-20, 2026.12.20.3: conftest turns lifecycle's watchers off inside pytest (a leftover one could end the run); "start_survey for one Yes" back in INSTRUCTIONS.
 - 2026-12-20, 2026.12.20.4: audit Tier 2: single-pass rfft2 phase_corr and bincount separate; panel scandir, rate-limited touch_alive, 1 s idle Tk refresh with decoupled Yes countdown; viewer caches legacy .msa fallback; in-process runner/api timers switched to time.monotonic (None sentinel on _beam_changed_at).
+- 2026-12-20, 2026.12.20.5: audit Tier 3: drop unused time import in tools/ci_session_check.py; INSTALL.md Homebrew Tk example @3.12; eds.py Gaussian basis clamped to +-10 sigma and np.dot() in _nnls_active/fit (zero Accelerate matmul warnings).

@@ -195,7 +195,7 @@ the Claude app). On a Mac:
    python3 -m phenom_translator.cli panel --ssh <user>@<instrument-pc>
    ```
    If it says it needs tkinter: `python3 -c "import tkinter; print(tkinter.TkVersion)"` fails too; with Homebrew,
-   install the one for your Python's version (`python3 --version`), e.g. `brew install python-tk@3.13`.
+   install the one for your Python's version (`python3 --version`), e.g. `brew install python-tk@3.12`.
    It runs `phnt panel-feed` on the PC (on its PATH; `--python PATH` for another phnt, such as a per-user install
    of before 2026.12.03.17, `C:\Users\<you>\AppData\Local\Programs\phnt\python\python.exe`), which reads
    the instrument there and sends what the window shows once a second; STOP and Yes/No go back over the same

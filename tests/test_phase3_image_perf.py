@@ -144,7 +144,7 @@ def test_relief_detrend_integrate_resample_match_references():
     # Reference SVD detrend
     M = np.stack([np.ones(a.size), xx.ravel() / 160, yy.ravel() / 120], axis=1)
     c, *_ = np.linalg.lstsq(M, a.ravel(), rcond=None)
-    ref_dt = a - (M @ c).reshape(a.shape)
+    ref_dt = a - np.dot(M, c).reshape(a.shape)
     got_dt = relief.detrend(a)
     assert np.allclose(got_dt, ref_dt, atol=1e-11)
 
