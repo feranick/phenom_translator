@@ -1032,6 +1032,41 @@ drive the Pure the way the research translators drive their software, through th
   (images where the stage is, presets, autofocus, NavCam, save, door) and weigh it against the license's arrival, which
   would replace it. Opaque: the Pure waits for the license; meanwhile phnt runs on its PC on PyPhenom's simulator (M12).
 
+**First probe at the Pure (2026-12-20, Nicola; data only, the plan unchanged: license or new system still open).**
+phnt 2026.12.20.2 on the Pure's PC (BRKRSPC-SEM2, Windows 10 1809); `probe_phenom_ui.ps1` ran without a parse error
+(its first syntax check) in four states: start, NavCam, SEM live, SEM live `-Raw`. The outlines are in Nicola's
+`phenom_xl/Probe_pure`.
+
+- **The UI:** Phenom User Interface 1.10.6-rel [52b3d18], a Qt 5 Qt Quick (QML) app (Quick Controls 2, Material
+  style, Qt 3D; OpenGL/Direct3D). **Readable:** 52 elements at the start screen, 81 in NavCam, 96 in SEM live (raw view
+  94: the control view hides nothing), all framework Qt, read in under a second.
+- **Read, in SEM live (the databar):** magnification (`560` ×), field width (`1240` µm), WD (`7.116` mm), the sample's
+  label, as Edit fields; HV (`10 kV`), beam intensity (`Point`), detector (`BSD 45°`), vacuum (`7.7 Pa`), date and
+  time, as texts. In NavCam the databar has magnification, FW (mm) and WD.
+- **The settings panel, by stable Qt ids:** `highTensionButton(-5300)` / `(-10000)` (5 and 10 kV: the Pure's two
+  presets), `spotSizeButton(Image|Point)`, `detectorModeButton(All|Topo)` (BSD Full / Topo; `Sed` and `Mix` are plain
+  buttons, not toggles: likely not on this Pure), live averaging and scan size (720×405 to 1920×1080),
+  `averagingButton(Live|Medium|High|Best)` and `acquireSizeButton(960×540 … 7680×4320)` for acquisition; each a
+  CheckBox with its on/off state (Toggle). "Time estimate", "Remaining time" as texts.
+- **Buttons, unnamed but by class:** `AcquireButton`, `SemFocusButton` / `NavCamFocusButton`,
+  `SemContrastBrightnessButton` / `NavCamContrastBrightnessButton`, `SemMagnifyButton`, `MoveToSemButton` (NavCam),
+  `SemEjectButton` / `EjectButton`, `SettingsButton`, `OpenFilterMenuButton`, three `ProbarButton`s; all with Invoke
+  (a press without the mouse). The class names end in `_QMLTYPE_<n>`, which may change between UI versions: match on
+  the name before it.
+- **Writable in principle (not tried: no write was made):** the databar's Edits report `IsReadOnly` false (Value
+  pattern); the sliders (magnification, focus, contrast, brightness, rotation) report RangeValue with min = max = 0
+  and a value in 0..1: Qt's range is not filled in, so setting them is doubtful.
+- **Not there:** the stage's position and any way to move it (no X/Y field, no arrows: navigation is clicks on the
+  NavCam and SEM images, which UI Automation does not see); the images themselves (acquired through `AcquireButton`
+  to the UI's own gallery, then a file to find); the door; a status for "busy" beyond the BusyIndicators; any lock
+  against a hand at the PC.
+- **What this would allow, if pursued:** a reduced adapter over the UI: the state (mode by which buttons exist, kV,
+  intensity, detector, mag/FW/WD, vacuum), the presets (kV, intensity, detector, averaging, scan size), focus and
+  contrast/brightness by their buttons, an acquisition at the current position, NavCam → SEM, unload. **Not:** stage
+  moves, so no surveys, montages, holder maps, grids or returns to a stub. Next tests, when wanted: a write (an Edit's
+  SetValue for magnification, a preset's Toggle) watched on screen, and where `AcquireButton` saves (folder, TIFF
+  metadata).
+
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
 Nicola, 2026-12-09: follow the white paper's steps in order from step 0; leave labt alone and send what labt needs
