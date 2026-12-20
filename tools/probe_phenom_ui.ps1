@@ -32,9 +32,24 @@ moves anything, sends no keys or clicks, and does not touch PyPhenom or the inst
 the Phenom UI shows (sample, folder and user names): look at the files before passing them on.
 
 Options: -Match <regex> (default 'Phenom'): which windows to walk, by window title, process name or path.
+         -Process <regex>: and only windows of a process so named (e.g. PhenomUserInterface: a browser whose tab
+         title says "phenom" is then left out).
          -MaxDepth 30, -MaxNodes 20000, -MaxSeconds 180: limits per window (the summary says if one was reached).
          -Raw: UI Automation's raw view (every element) instead of its control view (the ones meant for users).
 Exit code: 0 a window matched and was walked; 1 none matched (the summary lists every top-level window seen).
+
+Watch mode (2026-12-20: what changes while a person works the UI, e.g. clicks on parts of the sample in SEM mode):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File probe_phenom_ui.ps1 -Watch 180 -Tag clicks
+
+For -Watch seconds it reads the Phenom UI's elements every -Every seconds (default 0.5; a read takes ~0.6 s) and
+records each change: '~ old -> new' (a value, a state, a text), '+' an element that appeared, '-' one that went. It
+also follows the log files modified in the last two days under %ProgramData%, %LOCALAPPDATA% and %APPDATA%, in
+folders whose name matches -Logs (default 'Phenom|Thermo|FEI'), and records the lines added to them while it
+watches (read only, shared with the program writing them). Type any key to add a note to the record (what you just
+did: 'click top left', 'double click', 'drag'); Ctrl+C ends early, the record so far kept. Written as it goes to
+ui_<PC>_<time>_<tag>_watch.txt in -Out. -Process defaults to PhenomUserInterface here. Read only, as above: it
+never clicks, sets or writes anything but its own record.
 #>
 param(
     [string]$Match = 'Phenom',
@@ -43,7 +58,11 @@ param(
     [int]$MaxDepth = 30,
     [int]$MaxNodes = 20000,
     [int]$MaxSeconds = 180,
-    [switch]$Raw
+    [switch]$Raw,
+    [string]$Process = '',
+    [int]$Watch = 0,
+    [double]$Every = 0.5,
+    [string]$Logs = 'Phenom|Thermo|FEI'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -190,12 +209,119 @@ foreach ($w in $tops) {
         if (-not $procs.ContainsKey($c.ProcessId)) { $procs[$c.ProcessId] = Proc-Info $c.ProcessId }
         $p = $procs[$c.ProcessId]
         $hit = ($c.Name -match $Match) -or ($p.name -match $Match) -or ($p.path -and $p.path -match $Match)
+        if ($Watch -gt 0 -and -not $Process) { $Process = 'PhenomUserInterface' }
+        if ($Process -and -not ($p.name -match $Process)) { $hit = $false }
         [void]$windows.Add([ordered]@{ title = (Clip $c.Name); class = $c.ClassName; framework = $c.FrameworkId;
                                       pid = $c.ProcessId; process = $p.name; matched = [bool]$hit; element = $w })
     } catch { }
 }
 
 $walker = if ($Raw) { [System.Windows.Automation.TreeWalker]::RawViewWalker } else { [System.Windows.Automation.TreeWalker]::ControlViewWalker }
+
+# ---- watch mode: what changes while a person works the UI ----------------------------------------------------------
+function Snapshot($top) {
+    # Every element as one outline line, keyed by its place in the tree (child indices) and its type and class.
+    $map = [ordered]@{}
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@($top, '0'))
+    $count = 0
+    while ($stack.Count -gt 0 -and $count -lt $MaxNodes) {
+        $item = $stack.Pop(); $el = $item[0]; $path = [string]$item[1]
+        $count++
+        try { $n = Element-Info $el 0 } catch { continue }
+        $map["$path $($n.type) .$($n.class)"] = (Outline-Line $n).Trim()
+        $kids = New-Object System.Collections.ArrayList
+        try {
+            $ch = $walker.GetFirstChild($el)
+            while ($null -ne $ch) { [void]$kids.Add($ch); $ch = $walker.GetNextSibling($ch) }
+        } catch { }
+        for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push(@($kids[$i], "$path/$i")) }
+    }
+    return $map
+}
+
+function Read-Added([string]$path, [long]$from) {
+    # The bytes added to a log since `from` (at most 64 KB a read), read without locking it: @(new offset, text).
+    $fs = $null
+    try {
+        $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        if ($fs.Length -lt $from) { $from = 0 }                    # rotated or truncated: from its start
+        $n = [int][math]::Min([long]($fs.Length - $from), [long]65536)
+        if ($n -le 0) { return @($fs.Length, '') }
+        [void]$fs.Seek($from, [IO.SeekOrigin]::Begin)
+        $buf = New-Object byte[] $n
+        $got = $fs.Read($buf, 0, $n)
+        return @(($from + $got), [Text.Encoding]::UTF8.GetString($buf, 0, $got))
+    } catch {
+        return @($from, '')
+    } finally {
+        if ($fs) { $fs.Dispose() }
+    }
+}
+
+if ($Watch -gt 0) {
+    $w = @($windows | Where-Object { $_.matched }) | Select-Object -First 1
+    if (-not $w) {
+        Write-Output "no window of process '$Process' matching '$Match' to watch. The windows seen:"
+        foreach ($x in $windows) { Write-Output ("  '{0}'  process {1}" -f $x.title, $x.process) }
+        exit 1
+    }
+    $events = Join-Path $Out "ui_${pc}_${stamp}${label}_watch.txt"
+    function Say-Event([string]$s) {
+        $line = (Get-Date).ToString('HH:mm:ss.fff') + '  ' + $s
+        Write-Host $line
+        [IO.File]::AppendAllText($events, $line + "`r`n", $Utf8)
+    }
+    $logRoots = @($env:ProgramData, $env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    $since = (Get-Date).AddDays(-2)
+    $logs = @{}
+    foreach ($r in $logRoots) {
+        foreach ($d in @(Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Logs })) {
+            $found = @(Get-ChildItem -LiteralPath $d.FullName -Recurse -File -ErrorAction SilentlyContinue |
+                       Where-Object { $_.Extension -match '^\.(log|txt)$' -and $_.LastWriteTime -gt $since } |
+                       Sort-Object LastWriteTime -Descending | Select-Object -First 50)
+            foreach ($f in $found) { $logs[$f.FullName] = [long]$f.Length }
+        }
+    }
+    Say-Event "phnt UI probe, watch: '$($w.title)' ($($w.process)), $pc, for $Watch s, a read every $Every s, view $($session.view)"
+    Say-Event "log files followed: $($logs.Count) (modified since $($since.ToString('s')), folders matching '$Logs' under $($logRoots -join ', '))"
+    foreach ($k in @($logs.Keys | Sort-Object)) { Say-Event "  log: $k ($($logs[$k]) bytes)" }
+    Say-Event "type any key to add a note (what you just did); Ctrl+C ends early (the record so far is kept)"
+    $prev = Snapshot $w.element
+    Say-Event "start: $($prev.Count) elements"
+    foreach ($k in $prev.Keys) { [IO.File]::AppendAllText($events, "      = $($prev[$k])`r`n", $Utf8) }
+    $t0 = Get-Date
+    $polls = 0
+    $keysOk = $true
+    while (((Get-Date) - $t0).TotalSeconds -lt $Watch) {
+        $tp = Get-Date
+        try {
+            if ($keysOk -and [Console]::KeyAvailable) { $note = Read-Host 'note'; Say-Event "NOTE: $note" }
+        } catch { $keysOk = $false }
+        $now = Snapshot $w.element
+        $polls++
+        foreach ($k in $now.Keys) {
+            if (-not $prev.Contains($k)) { Say-Event "+ $($now[$k])" }
+            elseif ($prev[$k] -ne $now[$k]) { Say-Event "~ $($prev[$k])  ->  $($now[$k])" }
+        }
+        foreach ($k in $prev.Keys) { if (-not $now.Contains($k)) { Say-Event "- $($prev[$k])" } }
+        $prev = $now
+        foreach ($f in @($logs.Keys)) {
+            $res = Read-Added $f $logs[$f]
+            $logs[$f] = [long]$res[0]
+            if ($res[1]) {
+                foreach ($ln in ($res[1] -split "`r?`n")) {
+                    if ($ln.Trim()) { Say-Event ("log " + (Split-Path $f -Leaf) + ": " + (Clip $ln 300)) }
+                }
+            }
+        }
+        $left = $Every - ((Get-Date) - $tp).TotalSeconds
+        if ($left -gt 0) { Start-Sleep -Milliseconds ([int]($left * 1000)) }
+    }
+    Say-Event "end: $polls reads in $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s"
+    Write-Host "record: $events"
+    exit 0
+}
 $targets = New-Object System.Collections.ArrayList
 foreach ($w in ($windows | Where-Object { $_.matched })) {
     $walk = Walk $w.element $walker

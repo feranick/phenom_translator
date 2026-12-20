@@ -290,3 +290,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-20, 2026.12.20.5: audit Tier 3: drop unused time import in tools/ci_session_check.py; INSTALL.md Homebrew Tk example @3.12; eds.py Gaussian basis clamped to +-10 sigma and np.dot() in _nnls_active/fit (zero Accelerate matmul warnings).
 - 2026-12-20: the UI probe at the Pure (data only): Phenom UI 1.10.6, Qt Quick, readable; imaging controls and the databar by stable ids, no stage position or moves (planning.md).
 - 2026-12-20: the Pure: a single-sample mount (no XL holder), its door by hand, no EDS, moving on the sample by beam shift as far as known (Nicola); noted in the probe's findings.
+- 2026-12-20: probe_phenom_ui.ps1 -Watch: what changes in the UI's tree, and the lines added to Phenom/Thermo logs, while a person clicks (to see whether a click on the sample moves the stage or shifts the beam); -Process.
