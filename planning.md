@@ -1063,7 +1063,11 @@ phnt 2026.12.20.2 on the Pure's PC (BRKRSPC-SEM2, Windows 10 1809); `probe_pheno
 - **The Pure itself (Nicola, 2026-12-20):** a single-sample mount, not the XL's large stage with a holder of many
   stubs; and its door is opened and closed by hand (as the profile's `door: manual` already says). So the XL's holder
   maps, surveys across stubs and returns to a socket do not apply to the Pure at all, and its exchange is the person's
-  (the UI's Eject, the door by hand; how the Pure loads once its door closes was measured only on the XL).
+  (the UI's Eject, the door by hand; how the Pure loads once its door closes was measured only on the XL). Moving to
+  another part of the sample is, as far as Nicola knows, by beam shift only (to be confirmed). The probe found no
+  shift control in the UI's tree (in the Phenom UI the image is dragged), so a UI route could not move at all;
+  PyPhenom has it (`SetSemImageShift`, phnt's `set_image_shift`, its range read by `GetSemImageShiftRange`), as on
+  the XL, where it places only the last few µm.
 - **What this would allow, if pursued:** a reduced adapter over the UI: the state (mode by which buttons exist, kV,
   intensity, detector, mag/FW/WD, vacuum), the presets (kV, intensity, detector, averaging, scan size), focus and
   contrast/brightness by their buttons, an acquisition at the current position, NavCam → SEM, unload. **Not:** stage
