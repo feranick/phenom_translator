@@ -274,18 +274,18 @@ if ($Watch -gt 0) {
     }
     $logRoots = @($env:ProgramData, $env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
     $since = (Get-Date).AddDays(-2)
-    $logs = @{}
+    $followed = @{}
     foreach ($r in $logRoots) {
         foreach ($d in @(Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Logs })) {
             $found = @(Get-ChildItem -LiteralPath $d.FullName -Recurse -File -ErrorAction SilentlyContinue |
                        Where-Object { $_.Extension -match '^\.(log|txt)$' -and $_.LastWriteTime -gt $since } |
                        Sort-Object LastWriteTime -Descending | Select-Object -First 50)
-            foreach ($f in $found) { $logs[$f.FullName] = [long]$f.Length }
+            foreach ($f in $found) { $followed[$f.FullName] = [long]$f.Length }
         }
     }
     Say-Event "phnt UI probe, watch: '$($w.title)' ($($w.process)), $pc, for $Watch s, a read every $Every s, view $($session.view)"
-    Say-Event "log files followed: $($logs.Count) (modified since $($since.ToString('s')), folders matching '$Logs' under $($logRoots -join ', '))"
-    foreach ($k in @($logs.Keys | Sort-Object)) { Say-Event "  log: $k ($($logs[$k]) bytes)" }
+    Say-Event "log files followed: $($followed.Count) (modified since $($since.ToString('s')), folders matching '$Logs' under $($logRoots -join ', '))"
+    foreach ($k in @($followed.Keys | Sort-Object)) { Say-Event "  log: $k ($($followed[$k]) bytes)" }
     Say-Event "type any key to add a note (what you just did); Ctrl+C ends early (the record so far is kept)"
     $prev = Snapshot $w.element
     Say-Event "start: $($prev.Count) elements"
@@ -306,9 +306,9 @@ if ($Watch -gt 0) {
         }
         foreach ($k in $prev.Keys) { if (-not $now.Contains($k)) { Say-Event "- $($prev[$k])" } }
         $prev = $now
-        foreach ($f in @($logs.Keys)) {
-            $res = Read-Added $f $logs[$f]
-            $logs[$f] = [long]$res[0]
+        foreach ($f in @($followed.Keys)) {
+            $res = Read-Added $f $followed[$f]
+            $followed[$f] = [long]$res[0]
             if ($res[1]) {
                 foreach ($ln in ($res[1] -split "`r?`n")) {
                     if ($ln.Trim()) { Say-Event ("log " + (Split-Path $f -Leaf) + ": " + (Clip $ln 300)) }
