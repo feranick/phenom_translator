@@ -1060,12 +1060,18 @@ phnt 2026.12.20.2 on the Pure's PC (BRKRSPC-SEM2, Windows 10 1809); `probe_pheno
   NavCam and SEM images, which UI Automation does not see); the images themselves (acquired through `AcquireButton`
   to the UI's own gallery, then a file to find); the door; a status for "busy" beyond the BusyIndicators; any lock
   against a hand at the PC.
+- **The Pure itself (Nicola, 2026-12-20):** a single-sample mount, not the XL's large stage with a holder of many
+  stubs; and its door is opened and closed by hand (as the profile's `door: manual` already says). So the XL's holder
+  maps, surveys across stubs and returns to a socket do not apply to the Pure at all, and its exchange is the person's
+  (the UI's Eject, the door by hand; how the Pure loads once its door closes was measured only on the XL).
 - **What this would allow, if pursued:** a reduced adapter over the UI: the state (mode by which buttons exist, kV,
   intensity, detector, mag/FW/WD, vacuum), the presets (kV, intensity, detector, averaging, scan size), focus and
   contrast/brightness by their buttons, an acquisition at the current position, NavCam → SEM, unload. **Not:** stage
-  moves, so no surveys, montages, holder maps, grids or returns to a stub. Next tests, when wanted: a write (an Edit's
-  SetValue for magnification, a preset's Toggle) watched on screen, and where `AcquireButton` saves (folder, TIFF
-  metadata).
+  moves. On a single mount that costs less than on the XL (no stubs to go between), but still: no montages, no several
+  areas of one sample and nothing that needs a known position. The Pure has no EDS (Nicola), so none of phnt's EDS
+  studies apply. Next tests, when wanted: a
+  write (an Edit's SetValue for magnification, a preset's Toggle) watched on screen, and where `AcquireButton` saves
+  (folder, TIFF metadata).
 
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
