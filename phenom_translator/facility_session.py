@@ -66,7 +66,13 @@ class Panel(webpanel.NetPanel):
         if self._admin is not True:
             return []
         r = getattr(self.src, "reader", None)
-        s = panel.merge(r.full, r.quick) if r is not None else {}
+        if r is None:
+            s = {}
+        elif hasattr(r, "snapshot"):
+            full, quick = r.snapshot()[:2]
+            s = panel.merge(full, quick)
+        else:
+            s = panel.merge(r.full, r.quick)
         if s.get("instrument_mode") != "Operational":
             return []
         om = s.get("operational_mode")

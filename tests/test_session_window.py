@@ -41,6 +41,8 @@ SCRIPT = textwrap.dedent(f"""
 
 
 def _screen_not_blank():
+    if sys.platform == "darwin":        # macOS Tk renders native Aqua, not XQuartz's X11 DISPLAY
+        return True
     try:
         from PIL import ImageGrab
         im = ImageGrab.grab(xdisplay=os.environ.get("DISPLAY")) if os.name != "nt" else ImageGrab.grab()

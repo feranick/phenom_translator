@@ -15,7 +15,7 @@ import argparse
 import functools
 import inspect
 
-from . import api
+from . import __version__, api
 
 try:  # MCP Python SDK 2.x
     from mcp.server.mcpserver import Image, MCPServer as _Server
@@ -28,22 +28,23 @@ except ImportError:  # 1.x
 
 INSTRUCTIONS = """phenom-translator (phnt, phase 5) runs SEM and EDS studies on a Thermo Scientific Phenom XL through
 PyPhenom on the instrument PC, while a person can watch (the PC panel) and stop it. Call study_format(kind=...) for
-the exact schema of any kind (`image`, `navcam`, `move`, `focus`, `montage`, `series`, `calibration`, `particles`,
-`eds_point`, `eds_grid`, `select`, `wake`). EDS gives raw spectra (.msa), peaks, identified elements, net counts,
-and an approximate standardless composition (wt%/at% with absorption correction; full calibrated quantification
-needs Thermo's Spectroscopy license — always report compositions as approximate). A spectrum cannot stop early:
-STOP waits for the one in progress. Stage positions are µm offsets from home (+x right, +y up; scan_center/eds.spots
-are fractions of field width, +y down); settings and stage are restored at the end (unless a move stayed). An image
-without points is taken where the stage is (after a move or a points study, where that ended): points [[0, 0]] for
-the start. Switching NavCam <-> SEM takes ~30 s each way.
+a kind's schema (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select,
+wake). EDS gives raw spectra (.msa), peaks, identified elements, net counts, and approximate standardless wt%/at%
+(absorption-corrected; full quantification needs Thermo's Spectroscopy license — always report compositions as
+approximate). A spectrum cannot stop early: STOP waits for the one in progress. Stage positions are µm offsets from
+home (+x right, +y up; scan_center/eds.spots are fractions of field width, +y down); settings and stage are restored
+at the end (unless a move stayed). An image without points is taken where the stage is (after a move or a points
+study, where that ended): points [[0, 0]] for the start. Switching NavCam <-> SEM takes ~30 s each way.
 
 Only these tools reach the instrument. Never use scripts, shell commands, or PyPhenom directly: they bypass phnt's
 limits and the operator. If no tool does it, say so; do not look for a way.
 
 Workflow: study_format once (use `kind` to save context); instrument status (summary.can_image, warnings); write
 {name: study} (number names 1_..., 2_... when order matters); validate_studies and fix every error; run_studies;
-study_status(request, wait_s=50) until final (done, stopped, failed, refused, not_confirmed); get_image to look.
+study_status(request, wait_s=50) until final; get_image to look.
 A list named in an answer's `compacted` is shown in part: never take it as every value.
+Reporting: each value by itself under its own name and unit (no cause, no link, no "as expected"): follow `reporting`
+in instrument and study_status.
 Plot pages: show an EDS result's plot_file via get_file, exactly as returned (an HTML artifact); never redraw it.
 Confirmation: when study_status says awaiting_confirmation, show its question word for word and call confirm only
 with the person's own answer, never on your own (they may also answer in the panel: wait with study_status wait_s).
@@ -54,10 +55,9 @@ run_studies(..., survey=<id>), survey_status, end_survey); inside a survey no qu
 steps as approved by anyone but the person who answered its question.
 
 Limits come from the profile a person reviewed; you cannot change them: when one is in the way, give the person the
-command (phnt profile set KEY VALUE). Units: µm, mm, kV, s. On a facility
-PC (status.facility), the admin's policy sets kinds and caps: a refusal naming the facility's policy or ending
-"ask the instrument's admin" means tell the person to ask the admin (never work around it); only this account's
-requests are reachable."""
+command (phnt profile set KEY VALUE). Units: µm, mm, kV, s. On a facility PC (status.facility), the policy sets kinds
+and caps: on a policy refusal ("ask the instrument's admin"), tell the person to ask the admin (never work around it);
+only this account's requests are reachable."""
 
 # A facility user's session (labt's, `phnt session`): what its chat reads, and the tools it serves
 SESSION_INSTRUCTIONS = """phnt session: a Thermo Phenom SEM (its name: pair's instrument_name) at a shared facility, through a session the person started at
@@ -68,6 +68,8 @@ that names the facility's policy or ends "ask the instrument's admin": tell the 
 never try to get round it. When study_status says awaiting_confirmation, show its question to the person word for
 word and call confirm only with their own answer. STOP: cancel. Only this account's requests are reachable.
 panel_access only when the person asks, and never open the link yourself. Read warnings and checks before numbers.
+Reporting: each value by itself, as returned, under its own name and unit (no link, no cause, no "as expected"):
+follow `reporting` in instrument and study_status.
 An EDS spectrum's plot_file is an interactive page of it: offer it; to show it, get_file(request, plot_file) and give
 the page exactly as returned (an artifact of that HTML), never a plot of your own and never a changed page.
 Every tool answers within 40 s; poll study_status with wait_s rather than often (each call costs tokens). A running
@@ -76,7 +78,11 @@ USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "
               "validate_survey", "start_survey", "survey_status", "end_survey", "study_status", "confirm", "cancel",
               "jobs", "panel_access", "get_image", "get_file", "overlay", "element_colors", "sample_exchange")
 
-server = _Server("phenom-translator", instructions=INSTRUCTIONS)
+try:  # serverInfo.version: phnt's own (labt 2026.12.18.1's template: it was "")
+    server = _Server("phenom-translator", instructions=INSTRUCTIONS, version=__version__)
+except TypeError:  # SDK 1.x: FastMCP takes no version; its low-level server does (else it gives mcp's own)
+    server = _Server("phenom-translator", instructions=INSTRUCTIONS)
+    server._mcp_server.version = __version__
 
 
 def _session():

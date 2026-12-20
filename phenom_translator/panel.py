@@ -348,7 +348,13 @@ class Reader(threading.Thread):
         super().__init__(name="panel-reader", daemon=True)
         self.every_s = every_s
         self.full, self.quick, self.error, self.when, self.read_s = None, None, None, None, None
+        self._lock = threading.Lock()
         self.done = threading.Event()
+
+    def snapshot(self) -> tuple[dict | None, dict | None, str | None, str | None, float | None]:
+        """Consistent (full, quick, error, when, read_s) read under the lock, never waiting on PyPhenom."""
+        with self._lock:
+            return self.full, self.quick, self.error, self.when, self.read_s
 
     def run(self):
         a, next_full = None, 0.0
@@ -359,14 +365,20 @@ class Reader(threading.Thread):
                     a = adapter.get()
                 skip = adapter.QUIET_WHILE_RUNNING if runner.request_active() else None
                 if t0 >= next_full:
-                    self.full, self.quick = a.status(skip), None
+                    full = a.status(skip)
+                    when, read_s = time.strftime("%H:%M:%S"), time.monotonic() - t0
+                    with self._lock:
+                        self.full, self.quick, self.error, self.when, self.read_s = full, None, None, when, read_s
                     next_full = t0 + FULL_EVERY_S
                 else:
-                    self.quick = a.quick(skip)
-                self.error, self.when = None, time.strftime("%H:%M:%S")
-                self.read_s = time.monotonic() - t0
+                    quick = a.quick(skip)
+                    when, read_s = time.strftime("%H:%M:%S"), time.monotonic() - t0
+                    with self._lock:
+                        self.quick, self.error, self.when, self.read_s = quick, None, when, read_s
             except Exception as e:  # noqa: BLE001
-                self.error = f"{type(e).__name__}: {e}"
+                err = f"{type(e).__name__}: {e}"
+                with self._lock:
+                    self.error = err
                 a = None
                 self.done.wait(5.0)
             self.done.wait(max(0.0, self.every_s - (time.monotonic() - t0)))
@@ -376,10 +388,14 @@ class Reader(threading.Thread):
 
 def view(reader: "Reader") -> dict:
     """Everything the window shows, ready to draw: what the PC sends to a panel on another computer, too."""
-    s = merge(reader.full, reader.quick)
+    full, quick, error, read_when, read_s = (
+        reader.snapshot() if hasattr(reader, "snapshot")
+        else (reader.full, reader.quick, reader.error, reader.when, reader.read_s)
+    )
+    s = merge(full, quick)
     errs = s.get("read_errors")
-    when = ((f"read {reader.when}" + (f" in {reader.read_s:.2f} s" if reader.read_s else "")) if reader.when
-            else "reading…") + (f"   could not read: {reader.error}" if reader.error else "") \
+    when = ((f"read {read_when}" + (f" in {read_s:.2f} s" if read_s else "")) if read_when
+            else "reading…") + (f"   could not read: {error}" if error else "") \
         + (f"   read errors: {errs}" if errs else "")
     ctx = context()
     r = rows(s)
@@ -487,6 +503,7 @@ class Remote:
         self._png = {}                                 # the latest picture, by its key (sent once)
         self.done = threading.Event()
         self.lock = threading.Lock()
+        self._state_lock = threading.Lock()
         threading.Thread(target=self._run, name="panel-remote", daemon=True).start()
 
     def _run(self):
@@ -505,19 +522,26 @@ class Remote:
                             self._png = {lt["key"]: lt["png"]}
                         elif lt.get("key") in self._png:
                             lt["png"] = self._png[lt["key"]]
-                        self.latest, self.error = d, None
+                        with self._state_lock:
+                            self.latest, self.error = d, None
                     elif d.get("error"):
-                        self.error = d["error"]
+                        with self._state_lock:
+                            self.error = d["error"]
                 err = (self.proc.stderr.read() or "").strip().splitlines()
                 if any("invalid choice: 'panel-feed'" in e for e in err):
                     # 2026-12-01: the Mac's panel against a PC still on 2026.12.01.5
-                    self.error = ("the phnt on the PC is older than 2026.12.01.6 (no panel-feed): install the "
-                                  "latest phnt-setup there; this window connects again by itself")
+                    msg = ("the phnt on the PC is older than 2026.12.01.6 (no panel-feed): install the "
+                           "latest phnt-setup there; this window connects again by itself")
                 else:
-                    self.error = "the connection ended" + (f": {err[-1]}" if err else "")
+                    msg = "the connection ended" + (f": {err[-1]}" if err else "")
+                with self._state_lock:
+                    self.error = msg
             except Exception as e:  # noqa: BLE001
-                self.error = f"{type(e).__name__}: {e}"
-            self.latest, self._png = None, {}
+                with self._state_lock:
+                    self.error = f"{type(e).__name__}: {e}"
+            with self._state_lock:
+                self.latest = None
+            self._png = {}
             self.done.wait(5.0)                        # then connect again
 
     def _send(self, cmd: dict):
@@ -528,13 +552,15 @@ class Remote:
                 p.stdin.flush()
 
     def view(self) -> dict:
-        if self.latest:
-            v = dict(self.latest)
-            if self.error:
-                v["when"] = f"{v.get('when', '')}   {self.error}"
+        with self._state_lock:
+            latest, error = self.latest, self.error
+        if latest:
+            v = dict(latest)
+            if error:
+                v["when"] = f"{v.get('when', '')}   {error}"
             return v
         return {"rows": rows({}), "groups": groups({}, {}, ""), "warnings": [], "request": request_view({}),
-                "when": f"connecting to {self.where}…" + (f"   {self.error}" if self.error else "")}
+                "when": f"connecting to {self.where}…" + (f"   {error}" if error else "")}
 
     def stop(self, request):
         self._send({"cmd": "stop", "request": request})

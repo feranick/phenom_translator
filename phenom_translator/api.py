@@ -28,6 +28,15 @@ PHASE_NOTE = "5: surveys of a holder's stubs"
 RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
             "eds_grid", "select", "wake")
 
+REPORTING = ("phnt's own judgements (`warnings`, `warning`, `charging`, `pileup`, `start_check`, "
+             "`could_also_be`) are its text: quote them, and add none of your own about the Phenom, "
+             "PyPhenom or the sample; standardless EDS compositions are approximate.")
+
+
+def _reporting_note() -> str:
+    from lab_translator import reporting
+    return reporting.note(REPORTING)
+
 
 def tool_status() -> dict:
     """Versions and what this machine has (the shape of the llm-translators contract): translator, the backend
@@ -190,7 +199,7 @@ def instrument(action: str = "status") -> dict:
             if nav:
                 s.setdefault("summary", {})["stage_under_navcam"] = {k: v for k, v in nav.items() if k != "warning"}
                 s.setdefault("warnings", []).append(nav["warning"])
-            return {"ok": True, "name": profile.instrument_name(), **s}
+            return {"ok": True, "name": profile.instrument_name(), **s, "reporting": _reporting_note()}
         d = a.discover()
     except adapter.AdapterError as e:
         return {"ok": False, "error": str(e)}
@@ -202,7 +211,7 @@ def instrument(action: str = "status") -> dict:
     prop = profile.propose(d)
     return {"ok": True, "discovery": str(path), "proposal": str(profile.proposed_path()),
             "summary": d.get("summary"), "warnings": d.get("warnings"), "read_errors": d.get("read_errors"),
-            "changes": _changes(before, prop),
+            "changes": _changes(before, prop), "reporting": _reporting_note(),
             "next": "a person reviews the proposal and runs: phnt profile import " + str(profile.proposed_path())}
 
 
@@ -700,6 +709,7 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
                   "session_ended_during_run"):
             if k in res:
                 out[k] = res[k]
+    out["reporting"] = _reporting_note()                # each value by itself (labt 2026.12.16.1)
     return out
 
 

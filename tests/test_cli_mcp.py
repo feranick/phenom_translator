@@ -13,9 +13,13 @@ from phenom_translator import __version__, cli
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _py_path() -> str:
+    return os.pathsep.join(p for p in (str(ROOT), os.environ.get("PYTHONPATH")) if p)
+
+
 def run_cli(*args, stdin=None):
     p = subprocess.run([sys.executable, "-m", "phenom_translator.cli", *args], capture_output=True, text=True,
-                       input=stdin, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)})
+                       input=stdin, cwd=ROOT, env={**os.environ, "PYTHONPATH": _py_path()})
     return p.returncode, (json.loads(p.stdout) if p.stdout.strip().startswith(("{", "[")) else p.stdout), p.stderr
 
 
@@ -57,7 +61,7 @@ def test_mcp_server_over_stdio():
 
     async def go():
         params = StdioServerParameters(command=sys.executable, args=["-m", "phenom_translator.mcp_server"],
-                                       env={**os.environ, "PYTHONPATH": str(ROOT)}, cwd=str(ROOT))
+                                       env={**os.environ, "PYTHONPATH": _py_path()}, cwd=str(ROOT))
         async with stdio_client(params) as (r, w):
             async with ClientSession(r, w) as s:
                 init = await s.initialize()

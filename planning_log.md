@@ -283,3 +283,4 @@ changed per version, in [CHANGELOG.md](CHANGELOG.md); the evidence, in [docs/dis
 - 2026-12-19, 2026.12.19.2: labt 2026.12.19.1 (tool lists compare without MCP SDK 2.4.0's dropped title labels); tests pass with mcp 2.4.0 and 2.3.0.
 - 2026-12-19: the Pure without PyPhenom: a UI route weighed (planning.md); tools/probe_phenom_ui.ps1 written, read only; its testing on hold (Nicola).
 - 2026-12-19, 2026.12.19.3: labt 2026.12.19.5 (a user's session keeps serving the certificate it cannot renew); with the UI probe and its planning note.
+- 2026-12-20, 2026.12.20.1: audit Tier 1: thread-safe panel Reader/Remote snapshots; MCP serverInfo.version and labt reporting.note() parity on instrument and study_status; build_wheel() clears build/lib; test_session_window skips X11 grab on macOS Aqua.

@@ -106,6 +106,8 @@ def stage_python(zip_path: Path, pydir: Path) -> str:
 def build_wheel() -> Path:
     out = BUILD / "wheel"
     shutil.rmtree(out, ignore_errors=True)
+    shutil.rmtree(ROOT / "build" / "lib", ignore_errors=True)    # setuptools' copy of an earlier build: a module
+                                                                 # removed since would ride along
     run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", out, ROOT])
     whl = sorted(out.glob("phenom_translator-*.whl"))
     if not whl:
