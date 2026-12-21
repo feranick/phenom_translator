@@ -205,3 +205,53 @@ def test_stage_u2_key_step_planner():
     assert passes_long[0]["hfw_um"] is not None and passes_long[0]["hfw_um"] > 400.0
     assert sum(len(p["steps"]) for p in passes_long) <= 12
     assert abs(sum(p["expected_um"][0] for p in passes_long) - 2000.0) < 10.0
+
+    # Small move at wide field (125, -75 um at 2498 um FW, 16:10): zooms directly in 1 same-direction pass (no overshoot)
+    passes_small = ui_map.plan_move_passes(125.0, -75.0, 2498.0, y_aspect=0.625, y_sign=1)
+    assert len(passes_small) == 1
+    assert passes_small[0]["hfw_um"] is not None and passes_small[0]["hfw_um"] < 500.0
+    assert all(d in ("right", "down") for d, _ in passes_small[0]["steps"])
+    assert abs(passes_small[0]["expected_um"][0] - 125.0) < 5.0
+    assert abs(passes_small[0]["expected_um"][1] - (-75.0)) < 5.0
+
+
+def test_win_set_hfw_crosses_um_to_mm_via_mag():
+    """Verify WinPureBackend.set_hfw hops via Mag. when crossing µm -> mm and polishes in mm."""
+    from phenom_translator import ui_win
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    cur = {"hfw_m": 500e-6, "fw_unit": "µm", "mag": 1400.0}
+    commits: list[tuple[str, str]] = []
+
+    def fake_read():
+        return dict(cur)
+
+    def fake_commit(field: str, val_str: str):
+        commits.append((field, val_str))
+        if field == "mag":
+            # Simulate Phenom UI switching FW into mm when Mag drops from 1400 -> 280
+            cur["mag"] = float(val_str)
+            cur["hfw_m"] = round(0.700 / cur["mag"], 6)
+            cur["fw_unit"] = "mm"
+        elif field == "fw":
+            if cur["fw_unit"] == "mm":
+                cur["hfw_m"] = float(val_str) * 1e-3
+            else:
+                cur["hfw_m"] = float(val_str) * 1e-6
+            cur["mag"] = round(0.700 / cur["hfw_m"], 1)
+        return dict(cur)
+
+    bk.read_state = fake_read
+    bk._commit_databar_edit = fake_commit
+
+    # Crossing up 500 um -> 2498 um: goes straight to Mag. ('280') -> lands at 2.500 mm (within 0.1%)
+    st = bk.set_hfw(2498e-6)
+    assert commits == [("mag", "280")]
+    assert st["fw_unit"] == "mm"
+    assert st["hfw_m"] == pytest.approx(2500e-6, rel=0.01)
+
+    # Crossing back down 2.500 mm -> 416 um: single FW commit in mm ('0.416')
+    commits.clear()
+    st2 = bk.set_hfw(416e-6)
+    assert commits == [("fw", "0.416")]
+    assert st2["hfw_m"] == pytest.approx(416e-6, rel=0.01)

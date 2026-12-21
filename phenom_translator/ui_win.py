@@ -734,22 +734,14 @@ class WinPureBackend:
             )
         return st
 
-    def set_hfw(self, hfw_m: float) -> dict:
+    def _commit_databar_edit(self, field: str, val_str: str) -> dict:
         w, nodes, elems = self._snapshot()
         ed = ui_map.find_databar_edits(nodes)
-        fw = ed.get("fw")
-        if fw is None:
-            raise RuntimeError("Databar FW Edit control not found (is Phenom in SEM live view?)")
-        idx = nodes.index(fw["node"])
+        slot = ed.get(field)
+        if slot is None:
+            raise RuntimeError(f"Databar {field.upper()} Edit control not found (is Phenom in SEM live view?)")
+        idx = nodes.index(slot["node"])
         el = elems[idx]
-        unit = (fw.get("unit") or "µm").strip().lower()
-        if "mm" in unit:
-            val_str = f"{hfw_m * 1e3:.3f}"
-        elif "nm" in unit:
-            val_str = f"{round(hfw_m * 1e9):d}"
-        else:
-            val_um = hfw_m * 1e6
-            val_str = f"{val_um:.1f}" if val_um < 100 else f"{round(val_um):d}"
         uia = self._get_uia()
         uia.set_value_and_focus(el, val_str)
         time.sleep(0.15)
@@ -757,8 +749,55 @@ class WinPureBackend:
         uia.focus_element(el)
         time.sleep(0.15)
         self.win.send_key(VK_RETURN)
-        time.sleep(1.2)
+        time.sleep(1.0)
+        # Press Escape after Enter so any uncommitted/rejected string in the TextField reverts immediately to the
+        # true live value rather than poisoning subsequent read_state() or move_stage() calls.
+        self.win.send_key(VK_ESCAPE)
+        time.sleep(0.2)
         return self.read_state()
+
+    def set_hfw(self, hfw_m: float) -> dict:
+        target_m = float(hfw_m)
+        st0 = self.read_state()
+        cur_m = st0.get("hfw_m")
+        cur_mag = st0.get("mag")
+        cur_unit = (st0.get("fw_unit") or "µm").strip().lower()
+        if cur_m and abs(cur_m - target_m) / max(target_m, 1e-9) < 0.005:
+            return st0
+
+        def _close(st: dict) -> bool:
+            got = st.get("hfw_m")
+            return bool(got and abs(got - target_m) / max(target_m, 1e-9) <= 0.025)
+
+        def _fmt_fw(unit_str: str) -> str:
+            u = (unit_str or "µm").strip().lower()
+            if "mm" in u:
+                return f"{target_m * 1e3:.3f}"
+            if "nm" in u:
+                return f"{round(target_m * 1e9):d}"
+            val_um = target_m * 1e6
+            return f"{val_um:.1f}" if val_um < 100 else f"{round(val_um):d}"
+
+        # Crossing upward from µm -> mm (e.g. 500 µm -> 2498 µm): Phenom UI's µm Edit rejects >= 1000 µm, while
+        # Databar Mag. ('×') spans the full zoom range without unit switches. Hop via Mag. first, then polish FW.
+        cross_up = ("mm" not in cur_unit) and (target_m >= 990e-6)
+        st = st0
+        if not cross_up:
+            st = self._commit_databar_edit("fw", _fmt_fw(cur_unit))
+            if _close(st):
+                return st
+
+        got_m = st.get("hfw_m") or cur_m
+        got_mag = st.get("mag") or cur_mag
+        if got_m and got_mag and got_m > 0 and got_mag > 0:
+            want_mag = max(1, int(round(float(got_mag) * (float(got_m) / target_m))))
+            st = self._commit_databar_edit("mag", f"{want_mag:d}")
+            if _close(st):
+                return st
+            new_unit = (st.get("fw_unit") or "µm").strip().lower()
+            if not (("mm" not in new_unit) and (target_m >= 990e-6)):
+                st = self._commit_databar_edit("fw", _fmt_fw(new_unit))
+        return st
 
     def auto_contrast(self) -> dict:
         w, btn, _ = self._find_toolbar_button("SemContrastBrightnessButton")
@@ -914,6 +953,15 @@ class WinPureBackend:
                 "y_aspect": round(eff_y_aspect, 6),
                 "seconds": 0.0,
             }
+
+        # Clear any stray uncommitted Databar Edit before planning arrow steps so orig_hfw_m is the true live FW
+        w0 = self._window()
+        self.win.focus_window(w0["hwnd"])
+        self.win.send_key(VK_ESCAPE)
+        time.sleep(0.1)
+        st0 = self.read_state()
+        orig_hfw_m = st0.get("hfw_m") or orig_hfw_m
+        eff_y_aspect = float(y_aspect) if y_aspect is not None else ui_map.viewport_y_aspect(st0)
 
         passes = ui_map.plan_move_passes(
             dx_um, dy_um, orig_hfw_m * 1e6,

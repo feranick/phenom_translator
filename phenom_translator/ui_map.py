@@ -277,8 +277,17 @@ def plan_move_passes(dx_um: float, dy_um: float, cur_hfw_um: float, *,
 
     passes = [{"hfw_um": None, "steps": direct_steps, "expected_um": [dex, dey]}]
     rx, ry = dx_um - dex, dy_um - dey
-    tol_x = max(fine_tol_min_um, fine_tol_frac * cur)
-    tol_y = max(fine_tol_min_um, fine_tol_frac * cur * ya)
+    tol_x = min(20.0, max(fine_tol_min_um, fine_tol_frac * cur))
+    tol_y = min(20.0, max(fine_tol_min_um, fine_tol_frac * cur * ya))
+    # If the whole move is smaller than one Ctrl+Arrow step on both axes and outside tolerance, zoom directly to a
+    # single fine pass instead of overshooting at cur_hfw and reversing direction (avoids extra backlash).
+    if allow_hfw_zoom and abs(dx_um) < 0.10 * cur and abs(dy_um) < 0.10 * cur * ya and (abs(dx_um) > tol_x or abs(dy_um) > tol_y):
+        fine_fw = max(abs(dx_um) / 0.30, abs(dy_um) / (0.30 * ya))
+        fine_fw = min(cur * 0.65, max(hfw_lo, fine_fw))
+        if fine_fw < cur * 0.85:
+            f_steps, (fex, fey) = _plan_at_hfw(dx_um, dy_um, fine_fw, y_aspect=ya, y_sign=y_sign)
+            if f_steps and len(f_steps) <= max_direct_steps:
+                return [{"hfw_um": round(fine_fw, 2), "steps": f_steps, "expected_um": [fex, fey]}]
     # Optional fine pass only when residual exceeds tolerance (montage steps have rx=ry=0 -> zero FW changes!)
     if allow_hfw_zoom and (abs(rx) > tol_x or abs(ry) > tol_y):
         fine_fw = max(abs(rx) / 0.30, abs(ry) / (0.30 * ya))
@@ -650,6 +659,7 @@ def parse_snapshot(nodes: list[dict]) -> dict:
         "detector": detector,
         "detector_text": databar.get("detector_text"),
         "hfw_m": databar.get("hfw_m"),
+        "fw_unit": databar.get("fw_unit"),
         "mag": databar.get("mag"),
         "wd_m": databar.get("wd_m"),
         "pressure_pa": databar.get("pressure_pa"),
