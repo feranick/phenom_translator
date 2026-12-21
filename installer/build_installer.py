@@ -47,7 +47,7 @@ DEFAULT_PYTHON = "3.12.10"       # the last 3.12 release with Windows binaries (
 EXTRAS = "mcp"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
-WINDOWS_ONLY = ["pywin32>=306", "colorama"]
+WINDOWS_ONLY = ["pywin32>=306", "colorama", "comtypes>=1.2"]
 DOCS = ["README.md", "INSTALL.md", "ADMIN_GUIDE.md", "USER_GUIDE.md"]
 
 CSS = """body{font-family:Segoe UI,system-ui,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;

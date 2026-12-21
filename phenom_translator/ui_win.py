@@ -275,6 +275,15 @@ def _safe(fn, default=None):
         return default
 
 
+def _prim(v):
+    """Strip COM sentinel objects (e.g. UIA ReservedNotSupportedValue) to plain JSON-safe primitives."""
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return v
+    if isinstance(v, (tuple, list)):
+        return [_prim(x) for x in v]
+    return None
+
+
 class UIAReader:
     """Cached UIA subtree reader + fast targeted lookups for PhenomUserInterface (comtypes)."""
 
@@ -323,8 +332,9 @@ class UIAReader:
         self.shallow_cr.TreeFilter = self.auto.ControlViewCondition
 
     def _node_dict(self, el, ancestry: str, full: bool = True) -> dict:
-        g = lambda n: _safe(lambda: el.GetCachedPropertyValue(self.P[n]))
-        ct = self.ctypes.get(g("ControlType"), str(g("ControlType") or ""))
+        g = lambda n: _prim(_safe(lambda: el.GetCachedPropertyValue(self.P[n])))
+        ct_raw = g("ControlType")
+        ct = self.ctypes.get(ct_raw, str(ct_raw or ""))
         cls = str(g("ClassName") or "")
         cls_base = ui_map.strip_qml(cls)
         aid = str(g("AutomationId") or "")
@@ -368,6 +378,8 @@ class UIAReader:
     def snapshot(self, hwnd: int, max_nodes: int = 2000) -> tuple[list[dict], list]:
         """Single cross-process cached read of the Phenom UI tree. Returns `(nodes, elements)`."""
         root = self.auto.ElementFromHandleBuildCache(hwnd, self.cr)
+        if not root:
+            raise RuntimeError(f"ElementFromHandleBuildCache returned NULL for hwnd {hwnd}")
         nodes: list[dict] = []
         elems: list = []
         stack = [(root, "")]
@@ -379,9 +391,11 @@ class UIAReader:
             seg = f"{nd['type']}.{nd['class_base']}" + (f"#{nd['id']}" if nd["id"] else "")
             next_anc = f"{anc}/{seg}" if anc else seg
             kids = _safe(lambda e=el: e.GetCachedChildren())
-            if kids is not None:
-                for i in range(kids.Length - 1, -1, -1):
-                    stack.append((kids.GetElement(i), next_anc))
+            n = _safe(lambda k=kids: k.Length, 0) if kids else 0
+            for i in range(n - 1, -1, -1):
+                kid = _safe(lambda k=kids, idx=i: k.GetElement(idx))
+                if kid:
+                    stack.append((kid, next_anc))
         return nodes, elems
 
     def set_value_and_focus(self, el, text: str) -> None:
@@ -394,9 +408,11 @@ class UIAReader:
     def find_cancel_rect(self, hwnd: int) -> list[int] | None:
         """Fallback targeted FindFirst for a visible Cancel button (called only on STOP if not in shallow panes)."""
         root = self.auto.ElementFromHandle(hwnd)
+        if not root:
+            return None
         cond_cancel = self.auto.CreatePropertyCondition(self.P["Name"], "Cancel")
         el_cancel = _safe(lambda: root.FindFirst(self.U.TreeScope_Descendants, cond_cancel))
-        if el_cancel is not None:
+        if el_cancel:
             off = bool(_safe(lambda: el_cancel.CurrentIsOffscreen, True))
             r = _safe(lambda: el_cancel.CurrentBoundingRectangle)
             if not off and r is not None and r.right > r.left and r.bottom > r.top:
@@ -411,43 +427,50 @@ class UIAReader:
         LiveToolbar (verified on BRKRSPC-SEM2 W5: Cancel sits directly under the busy/progress indicator pane).
         """
         top = self.auto.ElementFromHandleBuildCache(hwnd, self.shallow_cr)
-        panes = _safe(lambda: top.GetCachedChildren())
+        panes = _safe(lambda: top.GetCachedChildren()) if top else None
         acquire_visible = False
         busy_kind = None
         countdown = None
         cancel_rect = None
-        if panes is not None:
-            for i in range(panes.Length):
-                pane = panes.GetElement(i)
-                cls = ui_map.strip_qml(_safe(lambda p=pane: p.GetCachedPropertyValue(self.P["ClassName"]), ""))
-                off = bool(_safe(lambda p=pane: p.GetCachedPropertyValue(self.P["IsOffscreen"]), False))
-                if off:
-                    continue
-                if cls in ("TimedProgressIndicator", "PhenomBusyIndicator"):
-                    busy_kind = "acquiring" if cls == "TimedProgressIndicator" else (busy_kind or "autofocus")
-                    sub = _safe(lambda p=pane: p.BuildUpdatedCache(self.shallow_cr))
-                    ch = _safe(lambda s=sub: s.GetCachedChildren()) if sub else None
-                    if ch is not None:
-                        for j in range(ch.Length):
-                            el = ch.GetElement(j)
-                            t = ui_map.norm_space(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["Name"]), ""))
-                            if cls == "TimedProgressIndicator" and re.fullmatch(r"\d+:\d{2}", t):
-                                countdown = t
-                            elif t.lower() in ("cancel", "stop", "abort"):
-                                coff = bool(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsOffscreen"]), True))
-                                r = _safe(lambda c=el: c.CachedBoundingRectangle)
-                                if not coff and r is not None and r.right > r.left and r.bottom > r.top:
-                                    cancel_rect = [int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)]
-                elif cls == "LiveToolbar":
-                    sub = _safe(lambda p=pane: p.BuildUpdatedCache(self.shallow_cr))
-                    ch = _safe(lambda s=sub: s.GetCachedChildren()) if sub else None
-                    if ch is not None:
-                        for j in range(ch.Length):
-                            bc = ui_map.strip_qml(_safe(lambda c=ch.GetElement(j): c.GetCachedPropertyValue(self.P["ClassName"]), ""))
-                            boff = bool(_safe(lambda c=ch.GetElement(j): c.GetCachedPropertyValue(self.P["IsOffscreen"]), True))
-                            ben = bool(_safe(lambda c=ch.GetElement(j): c.GetCachedPropertyValue(self.P["IsEnabled"]), False))
-                            if bc == "AcquireButton" and not boff and ben:
-                                acquire_visible = True
+        n_panes = _safe(lambda: panes.Length, 0) if panes else 0
+        for i in range(n_panes):
+            pane = _safe(lambda idx=i: panes.GetElement(idx))
+            if not pane:
+                continue
+            cls = ui_map.strip_qml(_prim(_safe(lambda p=pane: p.GetCachedPropertyValue(self.P["ClassName"]), "")))
+            off = bool(_prim(_safe(lambda p=pane: p.GetCachedPropertyValue(self.P["IsOffscreen"]), False)))
+            if off:
+                continue
+            if cls in ("TimedProgressIndicator", "PhenomBusyIndicator"):
+                busy_kind = "acquiring" if cls == "TimedProgressIndicator" else (busy_kind or "autofocus")
+                sub = _safe(lambda p=pane: p.BuildUpdatedCache(self.shallow_cr))
+                ch = _safe(lambda s=sub: s.GetCachedChildren()) if sub else None
+                n_ch = _safe(lambda c=ch: c.Length, 0) if ch else 0
+                for j in range(n_ch):
+                    el = _safe(lambda c=ch, idx=j: c.GetElement(idx))
+                    if not el:
+                        continue
+                    t = ui_map.norm_space(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["Name"]), "")))
+                    if cls == "TimedProgressIndicator" and re.fullmatch(r"\d+:\d{2}", t):
+                        countdown = t
+                    elif t.lower() in ("cancel", "stop", "abort"):
+                        coff = bool(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsOffscreen"]), True)))
+                        r = _safe(lambda c=el: c.CachedBoundingRectangle)
+                        if not coff and r is not None and r.right > r.left and r.bottom > r.top:
+                            cancel_rect = [int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)]
+            elif cls == "LiveToolbar":
+                sub = _safe(lambda p=pane: p.BuildUpdatedCache(self.shallow_cr))
+                ch = _safe(lambda s=sub: s.GetCachedChildren()) if sub else None
+                n_ch = _safe(lambda c=ch: c.Length, 0) if ch else 0
+                for j in range(n_ch):
+                    el = _safe(lambda c=ch, idx=j: c.GetElement(idx))
+                    if not el:
+                        continue
+                    bc = ui_map.strip_qml(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["ClassName"]), "")))
+                    boff = bool(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsOffscreen"]), True)))
+                    ben = bool(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsEnabled"]), False)))
+                    if bc == "AcquireButton" and not boff and ben:
+                        acquire_visible = True
 
         return {
             "busy": busy_kind,
