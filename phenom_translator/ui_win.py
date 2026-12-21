@@ -1251,7 +1251,17 @@ class WinPureBackend:
                             "stage_m": list(self._pos_m),
                         })
                     if settle_s > 0:
-                        time.sleep(settle_s)
+                        step_um = math.hypot(sdx, sdy) * 1e6
+                        # Coarse 50%-field Arrow moves travel 5x farther than 10% Ctrl+Arrow steps; waiting
+                        # ~0.9+ s after coarse Arrow prevents Phenom UI from swallowing the next Ctrl+Arrow keystroke.
+                        wait_step = (
+                            (max(settle_s * 1.8, 0.90) + min(0.8, step_um / 2000.0))
+                            if not ctrl
+                            else max(settle_s, 0.55)
+                        )
+                        time.sleep(wait_step)
+                if settle_s > 0:
+                    time.sleep(0.25)
         finally:
             if hfw_changed:
                 try:
