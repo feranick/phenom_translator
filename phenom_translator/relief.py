@@ -33,8 +33,9 @@ SHADE_GRID = 512      # for the shaded PNG
 # the difference images' signs: NorthSouth is the top two BSD segments minus the bottom two, EastWest the right two
 # minus the left two (PyPhenom's DetectorMode). A face tilted towards the top of the image sends more electrons up:
 # NorthSouth follows +dz/dv (v down the image) and EastWest -dz/du. SIGN_EW checked on the XL (2026-12-03: four
-# particles on the penny, 10-30 µm, all came out raised with it); SIGN_NS not yet (that XL's C and D segments give
-# almost no signal). A scan rotation does not give the other slope: the detector stays where it is over the sample
+# particles on the penny, 10-30 µm, all came out raised with it); SIGN_NS verified on the 4-segment Phenom Pure
+# (BRKRSPC-SEM2, 2026-12-21: raised faceted crystals with BSD 0° = NorthSouth, BSD 270° = EastWest). A scan rotation
+# does not give the other slope: the detector stays where it is over the sample
 SIGN_NS = 1.0
 SIGN_EW = -1.0
 

@@ -42,13 +42,18 @@ SPOT_PRESETS = (
 DETECTOR_PRESETS = {
     "All": "detectorModeButton(All)",
     "Topo": "detectorModeButton(Topo)",
-    "EastWest": "topo_dial:0",
-    "NorthSouth": "topo_dial:90",
+    "NorthSouth": "topo_dial:0",
+    "EastWest": "topo_dial:270",
 }
 
+# Measured live on Phenom Pure (BRKRSPC-SEM2, 2026-12-21, rotation=0):
+#   BSD 0°   lights crystal tops    (+dz/dv -> NorthSouth, matches relief.SIGN_NS = +1.0)
+#   BSD 45°  lights crystal top-left (classic NW relief lighting)
+#   BSD 90°  lights crystal lefts   (+dz/du -> -EastWest)
+#   BSD 270° lights crystal rights  (-dz/du -> EastWest,   matches relief.SIGN_EW = -1.0)
 TOPO_DETECTOR_ANGLES = {
-    "EastWest": 0.0,
-    "NorthSouth": 90.0,
+    "NorthSouth": 0.0,
+    "EastWest": 270.0,
 }
 
 ACQUIRE_AVERAGING = (
@@ -161,9 +166,9 @@ def resolve_detector_preset(detector: str) -> tuple[str, str]:
         return "All", DETECTOR_PRESETS["All"]
     if low in ("topo", "bsd topo", "bsd-topo", "bsd 45°", "bsd 45"):
         return "Topo", DETECTOR_PRESETS["Topo"]
-    if low in ("eastwest", "east-west", "ew", "bsd 0°", "bsd 0"):
+    if low in ("eastwest", "east-west", "ew", "bsd 270°", "bsd 270"):
         return "EastWest", DETECTOR_PRESETS["EastWest"]
-    if low in ("northsouth", "north-south", "ns", "bsd 90°", "bsd 90"):
+    if low in ("northsouth", "north-south", "ns", "bsd 0°", "bsd 0"):
         return "NorthSouth", DETECTOR_PRESETS["NorthSouth"]
     raise ValueError(f"unsupported Pure detector {detector!r}: use All, Topo, EastWest, or NorthSouth")
 
@@ -454,9 +459,9 @@ def parse_databar(nodes: list[dict]) -> dict:
                 ang = float(m_ang.group(1)) % 360.0
                 out["topo_angle_deg"] = round(ang, 1)
                 if min(ang, 360.0 - ang) <= 5.0:
-                    out["detector"] = "EastWest"
-                elif abs(ang - 90.0) <= 5.0:
                     out["detector"] = "NorthSouth"
+                elif abs(ang - 270.0) <= 5.0:
+                    out["detector"] = "EastWest"
                 else:
                     out["detector"] = "Topo"
             elif "topo" in low or "45" in low:

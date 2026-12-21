@@ -43,48 +43,6 @@ def pure_env(tmp_path, monkeypatch):
         profile.clear_cache()
 
 
-def test_stage_u3_pure_topography_3d_and_dial(pure_env):
-    """End-to-end Pure 3D topographic reconstruction (All + EastWest 0° + NorthSouth 90°) and setup.topo dial."""
-    bk = pure_env["backend"]
-    req = pure_env["out"] / "req_u3_topo"
-    req.mkdir(parents=True)
-    store.write_json(req / "request.json", {
-        "request": req.name, "mode": "ui",
-        "studies": {
-            "1_topo3d": {
-                "kind": "montage",
-                "montage": {"tiles": [1, 1], "relief": "topography"},
-                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
-            },
-            "2_dial": {
-                "kind": "image",
-                "setup": {"topo": [135, 0.9]},
-                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
-            },
-        },
-    })
-    assert runner.Run(req).run() == 0
-    res = store.read_json(req / "results.json")
-    assert res["state"] == "done"
-    assert not res.get("restore_errors")
-    t3d = res["studies"]["1_topo3d"]
-    assert t3d["ok"] is True
-    assert t3d["relief"]["source"] == "topography"
-    assert not t3d["relief"].get("one_direction")
-    lk = t3d["relief"]["likeness_to_normal"]
-    assert abs(lk["EastWest"]) < 0.7
-    assert abs(lk["NorthSouth"]) < 0.7
-    for key in ("eastwest_png", "northsouth_png", "height_png", "relief_png", "heights_npy", "html"):
-        assert key in t3d["files"] and (req / t3d["files"][key]).exists()
-    # setup.topo study drove set_topo_dial(135, 0.9) and recorded it
-    d2 = res["studies"]["2_dial"]
-    assert d2["ok"] is True
-    assert d2["setup"]["topo"]["angle_deg"] == pytest.approx(135.0)
-    assert any(c[0] == "set_topo_dial" and c[1]["angle_deg"] == pytest.approx(135.0) for c in bk.calls)
-    # Detector restored cleanly back to All
-    assert bk.state["detector"] == "All"
-
-
 def test_config_and_tool_status_for_ui_mode(pure_env):
     assert config.mode() == "ui"
     assert config.simulated() is False
@@ -524,7 +482,10 @@ def test_stage_u2_tracks_live_16_10_viewport_aspect(tmp_path, monkeypatch):
 
 
 def test_stage_u3_pure_topography_3d_and_dial(pure_env):
-    """End-to-end Pure 3D topographic reconstruction (All + EastWest 0° + NorthSouth 90°) and setup.topo dial."""
+    """End-to-end Pure 3D topographic reconstruction (All + NorthSouth 0° + EastWest 270°) and setup.topo dial."""
+    import numpy as np
+    from phenom_translator import relief, render
+
     bk = pure_env["backend"]
     req = pure_env["out"] / "req_u3_topo"
     req.mkdir(parents=True)
@@ -556,6 +517,12 @@ def test_stage_u3_pure_topography_3d_and_dial(pure_env):
     assert abs(lk["NorthSouth"]) < 0.7
     for key in ("eastwest_png", "northsouth_png", "height_png", "relief_png", "heights_npy", "html"):
         assert key in t3d["files"] and (req / t3d["files"][key]).exists()
+    # Reconstructed heights must correlate positively with the raised bright domes (catches 90°/sign swaps!)
+    z = np.load(req / t3d["files"]["heights_npy"])
+    norm = relief._fit(render.read_tiff((req / t3d["files"]["tiff"]).read_bytes()), max(z.shape))
+    a, b = z.ravel() - z.mean(), norm.ravel() - norm.mean()
+    corr = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
+    assert corr > 0.35, f"reconstructed topography height did not raise domes (corr={corr:.3f})"
     # setup.topo study drove set_topo_dial(135, 0.9) and recorded it
     d2 = res["studies"]["2_dial"]
     assert d2["ok"] is True

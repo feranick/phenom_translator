@@ -558,7 +558,6 @@ class _ImagingMixin:
         t0 = time.monotonic()
         h, w = tile_hw
         files, extra = {}, {}
-        sc = extent_um[0] / 1536.0
         if source == "topography":
             dets = [d for d in ("NorthSouth", "EastWest") if d in topo]
             if any(len(topo[d]) != len(pos) for d in dets):
@@ -573,8 +572,9 @@ class _ImagingMixin:
                 # field), so that the slopes join without steps
                 small = {k: relief.detrend(analysis.shrink(v, f)) for k, v in topo[det].items()}
                 mos[det] = analysis.blend(small, sp, next(iter(small.values())).shape)
+                pv_det = render.to_u8(render.preview(mos[det], 1536))
                 render.png(self.folder / f"{name}_{det.lower()}.png",
-                           render.scale_bar(render.to_u8(render.preview(mos[det], 1536)), sc))
+                           render.scale_bar(pv_det, extent_um[0] / pv_det.shape[1]))
                 files[f"{det.lower()}_png"] = f"{name}_{det.lower()}.png"
             # the BSD's own check: a difference image that is the normal image over again means a segment pair
             # gives (almost) no signal (2026-12-03, the XL: C and D ~1/200 of A and B, NorthSouth = A + B)

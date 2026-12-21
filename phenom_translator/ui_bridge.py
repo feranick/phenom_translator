@@ -167,9 +167,9 @@ class FakeUiBackend:
         self.state["topo_strength"] = k
         self.state["detector_text"] = f"BSD {int(round(ang))}°"
         if min(ang, 360.0 - ang) <= 5.0:
-            self.state["detector"] = "EastWest"
-        elif abs(ang - 90.0) <= 5.0:
             self.state["detector"] = "NorthSouth"
+        elif abs(ang - 270.0) <= 5.0:
+            self.state["detector"] = "EastWest"
         else:
             self.state["detector"] = "Topo"
         return self.read_state()
@@ -193,13 +193,13 @@ class FakeUiBackend:
                 self.state["detector_text"] = "BSD Full"
                 self.state["topo_angle_deg"] = None
                 self.state["topo_strength"] = 0.0
-            elif det == "EastWest":
+            elif det == "NorthSouth":
                 self.state["detector_text"] = "BSD 0°"
                 self.state["topo_angle_deg"] = 0.0
                 self.state["topo_strength"] = 1.0
-            elif det == "NorthSouth":
-                self.state["detector_text"] = "BSD 90°"
-                self.state["topo_angle_deg"] = 90.0
+            elif det == "EastWest":
+                self.state["detector_text"] = "BSD 270°"
+                self.state["topo_angle_deg"] = 270.0
                 self.state["topo_strength"] = 1.0
             else:
                 self.state["detector_text"] = "BSD 45°"
@@ -299,13 +299,14 @@ class FakeUiBackend:
             height[mask] += 40.0 * np.sqrt(np.maximum(0.0, 1.0 - r2[mask] / (rad ** 2)))
         det_now = self.state["detector"]
         if det_now in ("Topo", "EastWest", "NorthSouth"):
-            # Physical BSD slope signal: EastWest (0 deg) = -dz/du, NorthSouth (90 deg) = +dz/dv (matching relief.py)
+            # Physical Pure BSD dial slope (verified 2026-12-21 on BRKRSPC-SEM2):
+            #   0° = NorthSouth (+dz/dv, top lit), 45° = top-left lit, 90° = left lit (+dz/du), 270° = EastWest (-dz/du)
             gy, gx = np.gradient(height)
             ang = self.state.get("topo_angle_deg")
             if ang is None:
-                ang = 0.0 if det_now == "EastWest" else (90.0 if det_now == "NorthSouth" else 45.0)
+                ang = 0.0 if det_now == "NorthSouth" else (270.0 if det_now == "EastWest" else 45.0)
             rad_a = math.radians(float(ang))
-            slope = (-gx) * math.cos(rad_a) + gy * math.sin(rad_a)
+            slope = gy * math.cos(rad_a) + gx * math.sin(rad_a)
             k = float(self.state.get("topo_strength") or 1.0)
             topo_img = np.clip(128.0 + slope * 18.0, 0, 255)
             base = (1.0 - k) * base + k * topo_img

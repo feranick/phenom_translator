@@ -345,8 +345,9 @@ def test_topo_dial_geometry_and_databar_angles():
     # Databar angle parsing
     for det_text, want_det, want_ang in [
         ("BSD Full", "All", None),
-        ("BSD 0°", "EastWest", 0.0),
-        ("BSD 90°", "NorthSouth", 90.0),
+        ("BSD 0°", "NorthSouth", 0.0),
+        ("BSD 270°", "EastWest", 270.0),
+        ("BSD 90°", "Topo", 90.0),
         ("BSD 45°", "Topo", 45.0),
         ("BSD 135°", "Topo", 135.0),
     ]:
@@ -385,9 +386,10 @@ def test_topo_dial_geometry_and_databar_angles():
     assert geom["cx"] == pytest.approx(1242.0, abs=1.0)
     assert geom["cy"] == pytest.approx(856.1, abs=1.0)
     assert geom["r_rim"] == pytest.approx(76.0, abs=1.0)
-    # 0 deg -> right rim, 90 deg -> top rim, center -> strength 0
+    # 0 deg -> right rim (NorthSouth), 90 deg -> top rim, 270 deg -> bottom rim (EastWest), center -> strength 0
     assert ui_map.topo_dial_click_xy(geom, 0.0, 1.0) == (1316, 856)
     assert ui_map.topo_dial_click_xy(geom, 90.0, 1.0) == (1242, 782)
+    assert ui_map.topo_dial_click_xy(geom, 270.0, 1.0) == (1242, 931)
     assert ui_map.topo_dial_click_xy(geom, 45.0, 0.0) == (1242, 856)
 
 
@@ -444,9 +446,9 @@ def test_win_set_drawer_close_and_topo_remembered_angle(monkeypatch):
     assert st_closed["drawer_open"] is False
     assert bk.win.keys == [ui_win.VK_ESCAPE]
 
-    # 2. Switching All -> Topo opens drawer, clicks Topo, closes drawer, and accepts remembered BSD 0° (EastWest)
+    # 2. Switching All -> Topo opens drawer, clicks Topo, closes drawer, and accepts remembered BSD 0° (NorthSouth)
     bk.win.keys.clear()
     st_topo = bk.set_presets(detector="Topo")
     assert st_topo["drawer_open"] is False
-    assert st_topo["detector"] == "EastWest"
+    assert st_topo["detector"] == "NorthSouth"
     assert st_topo["topo_angle_deg"] == 0.0
