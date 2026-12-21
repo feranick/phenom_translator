@@ -41,7 +41,33 @@ VK_RIGHT = 0x27
 VK_DOWN = 0x28
 VK_O = 0x4F
 SW_RESTORE = 9
+GA_ROOT = 2
+GWL_EXSTYLE = -20
+WS_EX_TOPMOST = 0x00000008
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
 _ARROW_VK = {"left": VK_LEFT, "right": VK_RIGHT, "up": VK_UP, "down": VK_DOWN}
+
+
+def _ensure_thread_dpi_aware() -> None:
+    """Put the calling thread in Per-Monitor-V2 DPI awareness so UIA rects and SetCursorPos share physical pixels.
+
+    Crucial when `ui-bridge` runs on worker threads inside `phnt session` (`pythonw.exe` + Tk): Tk owns the main
+    thread's DPI context, while per-thread DPI awareness aligns UIA BoundingRectangle, SetCursorPos, and
+    WindowFromPoint on the bridge threads without disturbing Tk's scaling.
+    """
+    try:
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        fn = getattr(u32, "SetThreadDpiAwarenessContext", None)
+        if fn is None:
+            return
+        fn.argtypes = [ctypes.c_void_p]
+        fn.restype = ctypes.c_void_p
+        if not fn(ctypes.c_void_p(-4)):  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            fn(ctypes.c_void_p(-3))      # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE
+    except Exception:  # noqa: BLE001
+        pass
 
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
 
@@ -119,6 +145,30 @@ class Win32Input:
         self.user32.IsIconic.restype = wt.BOOL
         self.user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
         self.user32.ShowWindow.restype = wt.BOOL
+        self.user32.GetAncestor.argtypes = [wt.HWND, ctypes.c_uint]
+        self.user32.GetAncestor.restype = wt.HWND
+        self.user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+        self.user32.GetWindowLongW.restype = ctypes.c_long
+        self.user32.SetWindowPos.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+        ]
+        self.user32.SetWindowPos.restype = wt.BOOL
+        self.user32.GetWindowTextLengthW.argtypes = [wt.HWND]
+        self.user32.GetWindowTextLengthW.restype = ctypes.c_int
+        self.user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        self.user32.GetWindowTextW.restype = ctypes.c_int
+
+    def _window_title(self, hwnd: int) -> str:
+        try:
+            n = int(self.user32.GetWindowTextLengthW(hwnd))
+            if n <= 0:
+                return ""
+            buf = ctypes.create_unicode_buffer(n + 1)
+            self.user32.GetWindowTextW(hwnd, buf, n + 1)
+            return buf.value
+        except Exception:  # noqa: BLE001
+            return ""
 
     def find_window(self, process_name: str = "PhenomUserInterface", title_match: str = "Phenom") -> dict | None:
         import psutil
@@ -225,44 +275,86 @@ class Win32Input:
             raise RuntimeError(f"SendInput Ctrl+0x{vk:x} returned {sent}/4 (win32 error {err})")
         return sent
 
-    def click_screen(self, x: int, y: int, *, expected_pid: int | None = None) -> dict:
+    def click_screen(self, x: int, y: int, *, expected_pid: int | None = None,
+                     target_hwnd: int | None = None) -> dict:
+        _ensure_thread_dpi_aware()
         prev = wt.POINT()
         had_prev = bool(self.user32.GetCursorPos(ctypes.byref(prev)))
-        self.user32.SetCursorPos(int(x), int(y))
-        time.sleep(0.04)
-        cur = wt.POINT()
-        self.user32.GetCursorPos(ctypes.byref(cur))
-        hpt = self.user32.WindowFromPoint(cur)
-        pt_pid = wt.DWORD(0)
-        if hpt:
-            self.user32.GetWindowThreadProcessId(hpt, ctypes.byref(pt_pid))
+        lowered: tuple[int, bool] | None = None
+        try:
+            def _probe_point() -> tuple[wt.POINT, int, int]:
+                self.user32.SetCursorPos(int(x), int(y))
+                time.sleep(0.04)
+                c = wt.POINT()
+                self.user32.GetCursorPos(ctypes.byref(c))
+                h = self.user32.WindowFromPoint(c)
+                p = wt.DWORD(0)
+                if h:
+                    self.user32.GetWindowThreadProcessId(h, ctypes.byref(p))
+                return c, int(h or 0), int(p.value)
 
-        def _mouse(flags: int) -> int:
-            inp = _INPUT()
-            inp.type = INPUT_MOUSE
-            inp.u.mi.dwFlags = flags
-            return int(self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
+            cur, hpt, pt_pid = _probe_point()
+            # If our own `phnt session` window (which defaults to "Always on top") covers the button,
+            # temporarily lower it during this click and restore its topmost state right after.
+            if expected_pid is not None and pt_pid != int(expected_pid) and pt_pid == os.getpid() and hpt:
+                hroot = int(self.user32.GetAncestor(hpt, GA_ROOT) or hpt)
+                was_top = bool(int(self.user32.GetWindowLongW(hroot, GWL_EXSTYLE)) & WS_EX_TOPMOST)
+                self.user32.SetWindowPos(
+                    ctypes.c_void_p(hroot),
+                    ctypes.c_void_p(-2 if was_top else 1),  # HWND_NOTOPMOST or HWND_BOTTOM
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+                lowered = (hroot, was_top)
+                if target_hwnd:
+                    self.focus_window(target_hwnd)
+                    self.user32.BringWindowToTop(target_hwnd)
+                time.sleep(0.10)
+                cur, hpt, pt_pid = _probe_point()
 
-        s1 = _mouse(MOUSEEVENTF_MOVE)
-        time.sleep(0.04)
-        s2 = _mouse(MOUSEEVENTF_LEFTDOWN)
-        time.sleep(0.06)
-        s3 = _mouse(MOUSEEVENTF_LEFTUP)
-        total = s1 + s2 + s3
-        err = ctypes.get_last_error() if total != 3 else 0
-        if had_prev:
-            time.sleep(0.03)
-            self.user32.SetCursorPos(prev.x, prev.y)
-        info = {
-            "x": int(x), "y": int(y), "actual_x": int(cur.x), "actual_y": int(cur.y),
-            "point_pid": int(pt_pid.value), "sent": total, "win32_err": err,
-        }
-        if expected_pid is not None:
-            info["target_pid"] = int(expected_pid)
-            info["hit_target"] = int(pt_pid.value) == int(expected_pid)
-        if total != 3:
-            raise RuntimeError(f"SendInput mouse click at ({x},{y}) returned {total}/3 (win32 error {err})")
-        return info
+            if expected_pid is not None and pt_pid != int(expected_pid):
+                hroot = int(self.user32.GetAncestor(hpt, GA_ROOT) or hpt) if hpt else 0
+                cov = self._window_title(hroot) if hroot else ""
+                raise RuntimeError(
+                    f"cannot click Phenom UI at ({x},{y}): point is covered by window {cov!r} (pid={pt_pid}, "
+                    f"expected pid={expected_pid}); move or unpin covering windows and retry"
+                )
+
+            def _mouse(flags: int) -> int:
+                inp = _INPUT()
+                inp.type = INPUT_MOUSE
+                inp.u.mi.dwFlags = flags
+                return int(self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
+
+            s1 = _mouse(MOUSEEVENTF_MOVE)
+            time.sleep(0.04)
+            s2 = _mouse(MOUSEEVENTF_LEFTDOWN)
+            time.sleep(0.06)
+            s3 = _mouse(MOUSEEVENTF_LEFTUP)
+            total = s1 + s2 + s3
+            err = ctypes.get_last_error() if total != 3 else 0
+            info = {
+                "x": int(x), "y": int(y), "actual_x": int(cur.x), "actual_y": int(cur.y),
+                "point_pid": int(pt_pid), "sent": total, "win32_err": err,
+            }
+            if expected_pid is not None:
+                info["target_pid"] = int(expected_pid)
+                info["hit_target"] = int(pt_pid) == int(expected_pid)
+            if total != 3:
+                raise RuntimeError(f"SendInput mouse click at ({x},{y}) returned {total}/3 (win32 error {err})")
+            return info
+        finally:
+            if had_prev:
+                time.sleep(0.03)
+                self.user32.SetCursorPos(prev.x, prev.y)
+            if lowered is not None and lowered[1]:
+                time.sleep(0.05)
+                self.user32.SetWindowPos(
+                    ctypes.c_void_p(lowered[0]),
+                    ctypes.c_void_p(-1),  # HWND_TOPMOST
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
 
 
 # ---- COM UI Automation reader ---------------------------------------------------------------------------------------
@@ -293,6 +385,7 @@ class UIAReader:
         import comtypes
         import comtypes.client
 
+        _ensure_thread_dpi_aware()
         try:
             comtypes.CoInitializeEx()
         except OSError:
@@ -604,7 +697,7 @@ class WinPureBackend:
         cx = int(rect[0] + rect[2] // 2)
         cy = int(rect[1] + rect[3] // 2)
         self.win.focus_window(w["hwnd"])
-        return self.win.click_screen(cx, cy, expected_pid=w["pid"])
+        return self.win.click_screen(cx, cy, expected_pid=w["pid"], target_hwnd=w["hwnd"])
 
     def _find_toolbar_button(self, class_prefix: str) -> tuple[dict, dict, list[dict]]:
         """Focus Phenom UI first so occluded/auto-hidden LiveToolbar buttons come onscreen, then locate button."""
@@ -688,7 +781,7 @@ class WinPureBackend:
                         raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
                     if nd.get("toggle") == "On":
                         break
-                    self._click_node(w, nd)
+                    self._click_node(w, nd, allow_offscreen_rect=True)
                     time.sleep(settle)
                     _, nodes2, _ = self._snapshot()
                     nd2 = ui_map.find_preset(nodes2, aid)
@@ -819,7 +912,11 @@ class WinPureBackend:
                 r = p.get("cancel_rect") or uia.find_cancel_rect(w["hwnd"])
                 if r:
                     self.win.focus_window(w["hwnd"])
-                    self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2, expected_pid=w["pid"])
+                    try:
+                        self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2,
+                                              expected_pid=w["pid"], target_hwnd=w["hwnd"])
+                    except Exception:  # noqa: BLE001
+                        self.win.send_key(VK_ESCAPE)
                 else:
                     self.win.focus_window(w["hwnd"])
                     self.win.send_key(VK_ESCAPE)
@@ -862,7 +959,11 @@ class WinPureBackend:
                 r = p.get("cancel_rect") or uia.find_cancel_rect(w["hwnd"])
                 if r:
                     self.win.focus_window(w["hwnd"])
-                    self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2, expected_pid=w["pid"])
+                    try:
+                        self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2,
+                                              expected_pid=w["pid"], target_hwnd=w["hwnd"])
+                    except Exception:  # noqa: BLE001
+                        self.win.send_key(VK_ESCAPE)
                 else:
                     self.win.focus_window(w["hwnd"])
                     self.win.send_key(VK_ESCAPE)

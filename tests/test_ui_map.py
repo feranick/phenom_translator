@@ -255,3 +255,86 @@ def test_win_set_hfw_crosses_um_to_mm_via_mag():
     st2 = bk.set_hfw(416e-6)
     assert commits == [("fw", "0.416")]
     assert st2["hfw_m"] == pytest.approx(416e-6, rel=0.01)
+
+
+def test_win_click_screen_lowers_own_topmost_and_refuses_foreign_cover(monkeypatch):
+    """click_screen lowers own topmost session window if covering target, and refuses foreign covering windows."""
+    import ctypes
+    import os
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win, "_ensure_thread_dpi_aware", lambda: None)
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    class FakeUser32:
+        def __init__(self, pids):
+            self.pids = list(pids)
+            self.pos = (10, 20)
+            self.swp_calls = []
+            self.send_inputs = 0
+            self.focused = []
+
+        def GetCursorPos(self, pt_ref):
+            pt = pt_ref._obj
+            pt.x, pt.y = self.pos
+            return 1
+
+        def SetCursorPos(self, x, y):
+            self.pos = (x, y)
+            return 1
+
+        def WindowFromPoint(self, pt):
+            return 777
+
+        def GetWindowThreadProcessId(self, hwnd, pid_ref):
+            pid_ref._obj.value = self.pids.pop(0) if len(self.pids) > 1 else self.pids[0]
+            return 1
+
+        def GetAncestor(self, hwnd, flag):
+            return 888
+
+        def GetWindowLongW(self, hwnd, idx):
+            return ui_win.WS_EX_TOPMOST
+
+        def SetWindowPos(self, hwnd, after, x, y, w, h, flags):
+            self.swp_calls.append((hwnd.value, after.value))
+            return 1
+
+        def BringWindowToTop(self, hwnd):
+            self.focused.append(hwnd)
+            return 1
+
+        def SendInput(self, n, ptr, sz):
+            self.send_inputs += n
+            return n
+
+        def GetWindowTextLengthW(self, hwnd):
+            return len("Other App")
+
+        def GetWindowTextW(self, hwnd, buf, n):
+            buf.value = "Other App"
+            return len("Other App")
+
+    # Case 1: covered first by our own topmost phnt session window -> lowered -> hits Phenom -> restored topmost
+    win = object.__new__(ui_win.Win32Input)
+    u32 = FakeUser32([os.getpid(), 15708])
+    win.user32 = u32
+    win.focus_window = lambda hwnd: u32.focused.append(hwnd) or True
+    info = win.click_screen(1200, 300, expected_pid=15708, target_hwnd=999)
+    assert info["hit_target"] is True
+    assert u32.send_inputs == 3
+    # HWND_NOTOPMOST (-2) before click, HWND_TOPMOST (-1) restored in finally
+    assert len(u32.swp_calls) == 2
+    assert ctypes.c_long(u32.swp_calls[0][1]).value == -2
+    assert ctypes.c_long(u32.swp_calls[1][1]).value == -1
+    assert u32.pos == (10, 20)  # cursor restored
+
+    # Case 2: covered by a foreign window -> raises clearly WITHOUT sending mouse clicks
+    win2 = object.__new__(ui_win.Win32Input)
+    u32_bad = FakeUser32([42424])
+    win2.user32 = u32_bad
+    win2.focus_window = lambda hwnd: True
+    with pytest.raises(RuntimeError, match="Other App"):
+        win2.click_screen(1200, 300, expected_pid=15708, target_hwnd=999)
+    assert u32_bad.send_inputs == 0
+    assert u32_bad.pos == (10, 20)

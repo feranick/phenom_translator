@@ -386,6 +386,8 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
 
     def v_set_presets(ctx):
         a = ctx.args
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "LiveSem",
+                     "sem_mode": "Imaging", "busy": "setting_presets"})
         st = backend.set_presets(
             kv=a.get("kv"),
             spot=a.get("spot"),
