@@ -1037,21 +1037,22 @@ every one is refused before any confirmation with a clear Pure UI capability mes
 Re-run `phnt instrument discover` and import the proposed profile (`capabilities.stage_moves: true`, `limits.max_move_mm: 5.0`),
 and raise `max_move_mm` on `phnt admin` to `5` mm.
 
-**U2a Axis sign and Y-step verification (`image.points`).** From Live SEM, run `image` with `hfw_um: 500`, `size_px: [960, 540]`,
-`frames: 4`, and `points: [[0, 0], [250, 0], [250, 140.625]]` (one `Right` 50% step, then one `Up` 50% step). Pass:
-compare `<FeiImage>` `<samplePosition>` across `_p01`, `_p02`, `_p03` (in their `.json` sidecars): `_p02 - _p01` is
-`(+250, 0) µm`, and `_p03 - _p02` confirms `ui.stage_y_sign` (`+1` vs `-1`) and `ui.stage_y_aspect` (`0.5625` = `140.625 µm`
-vs `1.0` = `250 µm`); stage returns to `_p01` at the end.
+**U2a Axis sign and Y-step verification (`image.points`).** From Live SEM, run `image` with `hfw_um: 500`,
+`frames: 4`, and `points: [[0, 0], [250, 0], [250, 140.625]]` (16:9) or `[250, 156.25]` (16:10) — one `Right` 50% step,
+then one `Up` 50% step. Pass: compare `<FeiImage>` `<samplePosition>` across `_p01`, `_p02`, `_p03` (in their `.json`
+sidecars): `_p02 - _p01` is `(+250, 0) µm`, and `_p03 - _p02` confirms `ui.stage_y_sign` (`+1`) and that `Up`/`Down`
+follow the live viewport `acquire_size_px` height/width ratio (`0.5625` on 16:9, `0.625` on 16:10); stage returns to
+`_p01` at the end.
 
 **U2b `move` and picked-pixel `move.image`.** Run a `move` (`x_um: 125, y_um: -75` — exercises optional fine-zoom pass
 and HFW restore), then pick a recognizable feature on `U2a`'s `_p01.png` (`move: {image: "<req>/..._p01", at: [fx, fy], stay: true}`)
 followed by an `image` at the new spot. Pass: the picked feature lands near the centre of the new image (verifies
 `<FeiImage>` anchor promotion between requests).
 
-**U2c `2×2` registered `montage`.** Run a `2×2` `montage` (`hfw_um: 500`, `size_px: [960, 540]`, `frames: 4`, `overlap: 0.15`).
-Pass: `plan.montage_step` snaps to `[400, 225] µm` (zero temporary FW changes during tiling); all 4 tiles acquire and
-`analysis.stitch()` measures all 4 overlaps with low residual (`< 2 px`) despite the Pure's ~1.5° stage-to-image angle;
-mosaic `.tiff`, `.png`, and `_sheet.png` are written; stage and presets restore cleanly.
+**U2c `2×2` registered `montage`.** Run a `2×2` `montage` (`hfw_um: 500`, `frames: 4`, `overlap: 0.15`).
+Pass: `plan.montage_step` snaps to `[400, 225] µm` (16:9) or `[400, 250] µm` (16:10) with zero temporary FW changes
+during tiling; all 4 tiles acquire and `analysis.stitch()` measures all 4 overlaps with low residual (`< 2 px`) despite
+the Pure's ~1.5° stage-to-image angle; mosaic `.tiff`, `.png`, and `_sheet.png` are written; stage and presets restore cleanly.
 
 **U2d `calibration: stage_repeatability` (and `montage.relief: "topography"` refusal).** Run `stage_repeatability`
 (`distance_um: 500`, `repeats: 2`, `hfw_um: 500`, `size_px: [960, 540]`) and verify `validate` refuses
@@ -1080,6 +1081,11 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| U2e | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2 (`PHNT_MODE=ui`): mid-move `STOP` (`run_20261221_142643_9bfec7`, `x_um: 2000, y_um: 1000`, `phnt stop` 1.5 s after confirm): stopped `0.03 s` after `STOP` during stage move (`state: stopped`), stage cleanly restored to home `[125.09, 60.794] µm`, watchdog 3 reads / 0 errors. Preceding unstopped run (`run_20261221_142447_2da760`) also verified the `2000, 1000 µm` coarse-zoom move in `7.92 s` (`error_um: 0.0`, watchdog 32 / 0) |
+| U2d | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2: `calibration: stage_repeatability` (`run_20261221_142324_2a1f26`, `distance_um: 500`, `repeats: 2`, `hfw_um: 500`, `960×600`, `4 frames`, `16.84 s`): returns `[-1.15, -1.33] µm` (`match 309.1`) and `[-1.48, -1.59] µm` (`match 477.1`), **`rms_um: 1.975 µm`**, **`max_um: 2.174 µm`**, watchdog 43 / 0. `validate` cleanly refused `montage.relief: "topography"` (requires NorthSouth/EastWest BSD segments) |
+| U2c | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2: `2×2` registered `montage` (`run_20261221_141609_417fe8`, `500 µm`, `960×600`, `4 frames`, `overlap 0.15`, `25.16 s`): `field_um [500.0, 312.5]`, `step_um [400.0, 250.0]` (0 mid-montage FW changes, 2.2–2.6 s/move), **4 / 4 pairs measured, 0 rejected, `residual_px: 0.179 px`** (`< 0.1 µm`), `tile_gains [0.994, 1.008]`, `1759×1100` mosaic + contact sheet + 3D relief HTML, clean `[0, 0]` restore, watchdog 66 / 0 |
+| U2b | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2: `1_move` (`125, -75 µm` fine-zoom, `error_um 2.13 µm`, `7.91 s`) + `2_pick` (`move.image` picking `[0.75, 0.25]` on `run_20261221_140639_67adf1/u2a_axes_p01`, `<FeiImage>` anchor promoted between requests, `error_um 0.07 µm`) + `3_verify` (`run_20261221_141850_a89476`): `<FeiImage>` center `(+125.09, +60.79) µm` vs target `(+125.00, +60.77) µm` (**90 nm X, 20 nm Y**), watchdog 48 / 0. Caught & fixed in `74d17cd` from first U2b try (`run_20261221_140919_c4effa`): `set_hfw` now sends `Esc` after `Enter` (so rejected/out-of-range values never linger uncommitted in `Edit[2]`), crosses `µm -> mm` via Databar `Mag.` fallback, and `plan_move_passes` runs sub-step moves in 1 same-direction pass |
+| U2a | 2026-12-21 | 2026.12.21.1+u2 (`4b19486`) | **pass** | BRKRSPC-SEM2: first run (`run_20261221_135355_0cbb61`, auto NavCam→SEM + 3 points, 127 reads / 0 errors) revealed `Right` = `+250.00 µm` exact, `y_sign = +1`, and `Up` = `+156.25 µm = 0.50 × 500 × 0.625` matching the live 16:10 viewport (`3840×2400` vs 16:9 `3840×2160` earlier). Fixed in `4b19486` to derive `y_aspect` and `acquire_sizes` dynamically from the live viewport; re-check (`run_20261221_140639_67adf1`, `13.67 s`, 39 reads / 0 errors) measured ΔX = `+250.000 µm` (`0.00 µm` err), ΔY = `+156.2502 µm` (`0.2 nm` err), `ext = 500.0×312.5 µm`, clean `[0, 0]` restore |
 | U1f | 2026-12-21 | 2026.12.20.5+u1 (`03e40a9`) | **pass** | BRKRSPC-SEM2 (`PHNT_MODE=ui`): `validate` refused `eds_point`, `montage`, `kv: 15`, `focus.mode: curve` with Pure capability errors; mid-acquire `STOP` (`run_20261221_113900_d8d0d3`, 3840×2160 High) aborted via `Cancel` in 0.5 s (`beam_on_s` 5.7 s of ~26 s, `state: stopped`, gallery TIFF count 121 -> 121, presets restored, watchdog 12 reads / 0 errors) |
 | U1e | 2026-12-21 | 2026.12.20.5+u1 (`03e40a9`) | **pass** | BRKRSPC-SEM2: `particles` (`run_20261221_113255_d140d1`, 800 µm, 1920×1080, 4 frames) 200 particles (median 23.77 µm, area fraction 0.3774, CSV + outlines PNG, 4.19 s, watchdog 78 / 0); `series` (`run_20261221_113706_e3b40d`, 3 frames at 960×540, 8 s interval) drift 0.0274 µm (0.0905 µm/min, match 48.8), brightness −0.05 %, restored to High / 3840×2160 / 1240 µm, watchdog 41 / 0. Caught & fixed in `03e40a9`: `960×540` click missed during 0.65 s drawer open animation (`_set_drawer` now waits 0.9 s and verifies `toggle == "On"` before closing) |
 | U1d | 2026-12-21 | 2026.12.20.5+u1 (`ec5d8ce`) | **pass** | BRKRSPC-SEM2: `select: Sem` from `LiveNavCam` (`run_20261221_111903_387085`, 31.4 s via `MoveToSemButton`); `focus: auto` (`run_20261221_113110_439091`, 4.66 s, WD 7.098 mm) |
