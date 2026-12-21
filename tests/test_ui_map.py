@@ -389,3 +389,64 @@ def test_topo_dial_geometry_and_databar_angles():
     assert ui_map.topo_dial_click_xy(geom, 0.0, 1.0) == (1316, 856)
     assert ui_map.topo_dial_click_xy(geom, 90.0, 1.0) == (1242, 782)
     assert ui_map.topo_dial_click_xy(geom, 45.0, 0.0) == (1242, 856)
+
+
+def test_win_set_drawer_close_and_topo_remembered_angle(monkeypatch):
+    """_set_drawer(False) closes with Esc alone (never Esc+O reopen); All->Topo accepts remembered BSD 0°/90°."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    class FakeWin:
+        def __init__(self, state):
+            self.state = state
+            self.keys = []
+
+        def focus_window(self, hwnd):
+            return True
+
+        def send_key(self, vk):
+            self.keys.append(vk)
+            if vk == ui_win.VK_ESCAPE and self.state["drawer_open"]:
+                self.state["drawer_open"] = False
+            elif vk == ui_win.VK_O:
+                self.state["drawer_open"] = not self.state["drawer_open"]
+
+        def click_screen(self, x, y, **kw):
+            # Clicking detectorModeButton(Topo) turns on BSD Topo at its remembered angle (0 deg = EastWest)
+            self.state["detector_text"] = "BSD 0°"
+            self.state["topo_toggle"] = "On"
+            return {"hit_target": True}
+
+    state = {"drawer_open": True, "detector_text": "BSD Full", "topo_toggle": "Off"}
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk.win = FakeWin(state)
+
+    def fake_snapshot():
+        nodes = [
+            {"type": "Button", "class": "SemFocusButton_QMLTYPE_1", "offscreen": False, "rect": [0, 800, 40, 40]},
+            {"type": "Text", "name": "Det.", "ancestry": "Pane.Databar"},
+            {"type": "Text", "name": state["detector_text"], "ancestry": "Pane.Databar"},
+            {"type": "CheckBox", "id": "detectorModeButton(All)",
+             "toggle": "Off" if state["topo_toggle"] == "On" else "On",
+             "offscreen": not state["drawer_open"], "rect": [400, 150, 100, 30]},
+            {"type": "CheckBox", "id": "detectorModeButton(Topo)",
+             "toggle": state["topo_toggle"],
+             "offscreen": not state["drawer_open"], "rect": [520, 150, 100, 30]},
+        ]
+        return {"hwnd": 123, "pid": 456, "title": "Phenom"}, nodes, [None] * len(nodes)
+
+    bk._snapshot = fake_snapshot
+    bk.read_state = lambda: ui_map.parse_snapshot(fake_snapshot()[1])
+
+    # 1. Closing an open drawer sends ONLY VK_ESCAPE (never VK_O, which would reopen it)
+    st_closed = bk._set_drawer(False)
+    assert st_closed["drawer_open"] is False
+    assert bk.win.keys == [ui_win.VK_ESCAPE]
+
+    # 2. Switching All -> Topo opens drawer, clicks Topo, closes drawer, and accepts remembered BSD 0° (EastWest)
+    bk.win.keys.clear()
+    st_topo = bk.set_presets(detector="Topo")
+    assert st_topo["drawer_open"] is False
+    assert st_topo["detector"] == "EastWest"
+    assert st_topo["topo_angle_deg"] == 0.0

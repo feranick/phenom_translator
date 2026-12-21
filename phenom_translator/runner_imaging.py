@@ -252,8 +252,12 @@ class _ImagingMixin:
 
     def run_montage(self, name: str, s: dict) -> dict:
         from . import analysis, plan, render
-        set_, acq = self._prepare(s)
         m = s.get("montage") or {}
+        relief_src = m.get("relief", "brightness")
+        if relief_src == "topography" and not (s.get("setup") or {}).get("detector"):
+            if (self.a.viewing_mode().get("detector") or "") in ("Topo", "EastWest", "NorthSouth"):
+                s = {**s, "setup": {**(s.get("setup") or {}), "detector": "All"}}
+        set_, acq = self._prepare(s)
         nx, ny, _ = plan.montage_grid(s, self.prof, live_size_px=acq["size_px"])
         fw, fh = self._field_um(acq)
         ov = float(m.get("overlap", 0.15))
@@ -263,7 +267,6 @@ class _ImagingMixin:
         f = s.get("focus") if "focus" in s else None
         every = int((f or {}).get("every_n", 0))
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
-        relief_src = m.get("relief", "brightness")
         topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
         grid = self._montage_grid_setup(s, acq, m, sx, sy, fw) if m.get("eds_grid") else None
         tiles, at, shots = {}, {}, []

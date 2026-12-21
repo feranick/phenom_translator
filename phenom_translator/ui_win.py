@@ -720,6 +720,18 @@ class WinPureBackend:
         st = ui_map.parse_snapshot(nodes)
         if bool(st.get("drawer_open")) == want_open:
             return st
+        if not want_open:
+            # Esc closes OperationalSettings directly on Phenom UI 1.10.6-rel; sending Esc then 'O'
+            # closes and immediately reopens it. Try Esc first, falling back to plain 'O' only if still open.
+            for key, wait_s in ((VK_ESCAPE, 0.7), (VK_O, 0.9)):
+                self.win.focus_window(w["hwnd"])
+                self.win.send_key(key)
+                time.sleep(wait_s)
+                _, nodes, _ = self._snapshot()
+                st = ui_map.parse_snapshot(nodes)
+                if not st.get("drawer_open"):
+                    return st
+            raise RuntimeError("could not close OperationalSettings drawer")
         for _ in range(2):
             self.win.focus_window(w["hwnd"])
             self.win.send_key(VK_ESCAPE)
@@ -728,9 +740,9 @@ class WinPureBackend:
             time.sleep(0.9)
             _, nodes, _ = self._snapshot()
             st = ui_map.parse_snapshot(nodes)
-            if bool(st.get("drawer_open")) == want_open:
+            if bool(st.get("drawer_open")):
                 return st
-        raise RuntimeError(f"could not {'open' if want_open else 'close'} OperationalSettings drawer with 'O'")
+        raise RuntimeError("could not open OperationalSettings drawer with 'O'")
 
     def _set_side_panel(self, want_open: bool) -> dict:
         w, nodes, _ = self._snapshot()
@@ -765,12 +777,15 @@ class WinPureBackend:
             raise RuntimeError(f"cannot set topo dial in {st0['instrument_mode']} / {st0['operational_mode']}")
         # Close OperationalSettings first so it never overlaps SidePanel or the '<'/'>' chevron
         if st0.get("drawer_open"):
-            self._set_drawer(False)
+            st0 = self._set_drawer(False)
+        # Switch to BSD Topo BEFORE opening SidePanel so OperationalSettings never overlaps SidePanel
+        if (st0.get("detector") or "") not in ("Topo", "EastWest", "NorthSouth"):
+            st0 = self.set_presets(detector="Topo")
 
         was_side_open = bool(st0.get("side_panel_open"))
         sp = self._set_side_panel(True)
         try:
-            # If 'Topological imaging' header isn't visible yet (e.g. while in BSD Full), enable BSD Topo first
+            # Safety fallback if 'Topological imaging' still wasn't visible yet
             if sp["topo_header"] is None:
                 self.set_presets(detector="Topo")
                 _, nodes, _ = self._snapshot()
@@ -907,8 +922,15 @@ class WinPureBackend:
                     return False
                 if want_spot is not None and (s_.get("spot_preset") or "").lower() != want_spot.lower():
                     return False
-                if want_det is not None and (s_.get("detector") or "").lower() != want_det.lower():
-                    return False
+                if want_det is not None:
+                    got_det = (s_.get("detector") or "").lower()
+                    if want_det == "Topo":
+                        # Switching All -> BSD Topo restores the dial's last angle (e.g. BSD 0°/90°/45°),
+                        # any of which means BSD Topo mode is now active.
+                        if got_det not in ("topo", "eastwest", "northsouth"):
+                            return False
+                    elif got_det != want_det.lower():
+                        return False
                 if want_avg is not None and (s_.get("averaging") or "").lower() != want_avg.lower():
                     return False
                 if want_size is not None and list(s_.get("acquire_size_px") or []) != want_size:
