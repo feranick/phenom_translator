@@ -1070,16 +1070,16 @@ With all four Pure BSD segments active on a sample with raised 3D features (e.g.
 **U3a Single-field (`1×1`) 3D topography and `SIGN_NS` sign check.** Run `{"1_topo3d": {"kind": "montage", "montage":
 {"tiles": [1, 1], "relief": "topography"}, "acquire": {"hfw_um": 500, "size_px": [960, 600], "frames": 4}}}`.
 Pass: `ui_win.set_topo_dial()` opens `SidePanel` via `<`, expands `Topological imaging`, clicks `0°` (`BSD 0°` =
-`EastWest`) and `90°` (`BSD 90°` = `NorthSouth`) with closed-loop Databar verification, and restores `SidePanel` and the
-starting detector cleanly; `relief.likeness_to_normal["EastWest"]` and `["NorthSouth"]` are both well below `0.9` (no
-`one_direction` warning); `_eastwest.png`, `_northsouth.png`, `_height.png`, `_relief.png`, `_heights.npy`, and `_3d.html`
-are written; visually verify that raised crystals appear high (bright) in `_height.png` and `_3d.html` (confirming both
-`relief.SIGN_EW` and `relief.SIGN_NS` on real 4-segment hardware).
+`NorthSouth`) and `270°` (`BSD 270°` = `EastWest`) with closed-loop Databar verification, and restores `SidePanel` and
+the starting detector cleanly; `relief.likeness_to_normal["EastWest"]` and `["NorthSouth"]` are both well below `0.7`
+(no `one_direction` warning); `_eastwest.png`, `_northsouth.png`, `_height.png`, `_relief.png`, `_heights.npy`, and
+`_3d.html` are written; visually verify that raised crystals appear high (bright) in `_height.png` and `_3d.html`
+(confirming both `relief.SIGN_EW` and `relief.SIGN_NS` on real 4-segment hardware).
 
 **U3b `2×2` 3D topographic `montage` and arbitrary `setup.topo`.** Run a `2×2` topographic montage (`tiles: [2, 2]`,
 `overlap: 0.15`, `relief: "topography"`) and an image with `setup: {"topo": [135, 0.9]}`.
-Pass: each tile acquires `All`, `NorthSouth` (`BSD 90°`), and `EastWest` (`BSD 0°`), stitches cleanly into the 3D mosaic
-and `_3d.html`; the `setup.topo` image reads `BSD 135°` on the Databar and restores the starting detector cleanly.
+Pass: each tile acquires `All`, `EastWest` (`BSD 270°`), and `NorthSouth` (`BSD 0°`), stitches cleanly into the 3D
+mosaic and `_3d.html`; the `setup.topo` image reads `BSD 135°` on the Databar and restores the starting detector cleanly.
 
 ## The installer
 
@@ -1100,6 +1100,8 @@ stays.
 
 | Test | Date | Version | Result | Notes |
 |---|---|---|---|---|
+| U3b | 2026-12-21 | 2026.12.21.4+u3 (`835a79f` / `35d9762`) | **pass** | BRKRSPC-SEM2 (`PHNT_MODE=ui`): `2×2` stitched 3D topographic montage (`run_20261221_161037_fc7551`, `500 µm`, `960×600`, `4 frames`, `overlap 0.15`, `76.39 s`, 12 images across `All`/`EastWest`/`NorthSouth`, watchdog 164 / 0): `1759×1112` mosaic (`916.1×579.2 µm`), **4 / 4 pairs stitched at `0.182 px` residual**, `likeness_to_normal {"NorthSouth": -0.073, "EastWest": -0.168}`, `1_topo2x2_3d.html` (`0.54 MB`), clean home & preset restore. Re-run with `relief.align_slope()` (`run_20261221_162152_906e83`, `78.14 s`, watchdog 168 / 0) snapped inter-pass slope seams razor-sharp and revealed a dropped `Ctrl+Left` right after a coarse 50% `Arrow` step at `0.45 s` settle -> fixed in `7bb9b16` (`0.90+ s` coarse Arrow settle, `0.55 s` `Ctrl+Arrow`, `0.25 s` post-pass) |
+| U3a | 2026-12-21 | 2026.12.21.4+u3 (`835a79f`) | **pass** | BRKRSPC-SEM2 (`PHNT_MODE=ui`): `1_topo3d` (`1×1`, `500 µm`, `960×600`, `4 frames`, `26.06 s`) + `2_dial135` (`setup.topo: [135, 0.9]`, `2.44 s`) in `run_20261221_160737_a0a6b3`: 2/2 ok, watchdog 71 / 0, clean `All`/High/`3840×2400` restore; `likeness_to_normal {"NorthSouth": 0.067, "EastWest": -0.097}`, `1_topo3d_3d.html` (`0.64 MB`). Pixel slope verification on saved PNGs: `BSD 0°` (`NorthSouth`) `corr(+dz/dv) = +0.5623`, `BSD 270°` (`EastWest`) `corr(-dz/du) = +0.5350`, `corr(EW, NS) = -0.0440` (orthogonal), saved `1_topo3d_height.png` high-pass correlation with `All` **`+0.5717`** (`crystals 123.7` vs `tape 97.5`, `+26.1` levels raised) — **live-verifies `relief.SIGN_NS = +1.0` & `SIGN_EW = -1.0` on real 4-segment hardware!** Preceding bring-up runs (`154347`, `155239`, `160231`) caught and fixed `_set_drawer(False)` `Esc+O` reopen (`7eac264`), Pure dial `0°=NS`/`270°=EW` + slope scale bar (`7b51b2d`), and `r_rim - 4 px` dial hit-circle inset + inward retry (`835a79f`) |
 | U2e | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2 (`PHNT_MODE=ui`): mid-move `STOP` (`run_20261221_142643_9bfec7`, `x_um: 2000, y_um: 1000`, `phnt stop` 1.5 s after confirm): stopped `0.03 s` after `STOP` during stage move (`state: stopped`), stage cleanly restored to home `[125.09, 60.794] µm`, watchdog 3 reads / 0 errors. Preceding unstopped run (`run_20261221_142447_2da760`) also verified the `2000, 1000 µm` coarse-zoom move in `7.92 s` (`error_um: 0.0`, watchdog 32 / 0) |
 | U2d | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2: `calibration: stage_repeatability` (`run_20261221_142324_2a1f26`, `distance_um: 500`, `repeats: 2`, `hfw_um: 500`, `960×600`, `4 frames`, `16.84 s`): returns `[-1.15, -1.33] µm` (`match 309.1`) and `[-1.48, -1.59] µm` (`match 477.1`), **`rms_um: 1.975 µm`**, **`max_um: 2.174 µm`**, watchdog 43 / 0. `validate` cleanly refused `montage.relief: "topography"` (requires NorthSouth/EastWest BSD segments) |
 | U2c | 2026-12-21 | 2026.12.21.1+u2 (`74d17cd`) | **pass** | BRKRSPC-SEM2: `2×2` registered `montage` (`run_20261221_141609_417fe8`, `500 µm`, `960×600`, `4 frames`, `overlap 0.15`, `25.16 s`): `field_um [500.0, 312.5]`, `step_um [400.0, 250.0]` (0 mid-montage FW changes, 2.2–2.6 s/move), **4 / 4 pairs measured, 0 rejected, `residual_px: 0.179 px`** (`< 0.1 µm`), `tile_gains [0.994, 1.008]`, `1759×1100` mosaic + contact sheet + 3D relief HTML, clean `[0, 0]` restore, watchdog 66 / 0 |
