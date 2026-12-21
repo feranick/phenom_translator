@@ -11,7 +11,7 @@ UIAutomationClient).
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe_phenom_ui_write.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe_phenom_ui_write.ps1 -GalleryDir "C:\Users\...\Pictures"
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe_phenom_ui_write.ps1 -Steps W0,W1,W2
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe_phenom_ui_write.ps1 -Steps W5 -GalleryDir "C:\Users\...\Pictures"
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe_phenom_ui_write.ps1 -TestWD
 
 Steps:
@@ -23,6 +23,9 @@ Steps:
   W3  Action buttons via UIA Invoke (Auto C/B, AutoFocus, AcquireButton) + live UI polling for completion signals
       and Cancel/Abort buttons + auto-discovery of where AcquireButton writes its .tiff (and FeiImage XML check)
   W4  Optional local Win32 SendInput Ctrl+Right / Ctrl+Left (bypasses macOS RDP Ctrl+Arrow interception)
+  W5  Qt QML click verification: background Invoke() on detectorModeButton(Topo), open-drawer ('O') UIA-rect
+      mouse clicks on presets (detector + averaging + Time estimate), and UIA-rect mouse clicks on Auto C/B,
+      AutoFocus, AcquireButton (+ TIFF/FeiImage XML check), and optional Acquire Abort/STOP
 
 Outputs (written to -Out, default Desktop\phenom_ui_probe):
   write_<PC>_<time><tag>.txt    live human-readable transcript
@@ -34,7 +37,7 @@ param(
     [string]$Tag = '',
     [string]$Out = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'phenom_ui_probe'),
     [string]$GalleryDir = '',
-    [string]$Steps = 'W0,W1,W2,W3,W4',
+    [string]$Steps = 'W0,W1,W2,W3,W4,W5',
     [switch]$TestWD,
     [int]$MaxNodes = 5000
 )
@@ -94,7 +97,28 @@ namespace PhntWriteProbe {
         [DllImport("user32.dll", SetLastError = true)]
         public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetCursorPos(int X, int Y);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT Point);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT {
+            public int X;
+            public int Y;
+        }
+
+        public const uint INPUT_MOUSE = 0;
         public const uint INPUT_KEYBOARD = 1;
+        public const uint MOUSEEVENTF_MOVE = 0x0001;
+        public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        public const uint MOUSEEVENTF_LEFTUP = 0x0004;
         public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
         public const uint KEYEVENTF_KEYUP = 0x0002;
 
@@ -178,6 +202,49 @@ namespace PhntWriteProbe {
             uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
             if (sent != (uint)inputs.Length) LastSendError = Marshal.GetLastWin32Error();
             return sent;
+        }
+
+        public static uint LastClickPointPid = 0;
+        public static int LastClickActualX = 0;
+        public static int LastClickActualY = 0;
+
+        public static uint ClickScreen(int x, int y) {
+            POINT prevPt;
+            bool hadPrev = GetCursorPos(out prevPt);
+            SetCursorPos(x, y);
+            System.Threading.Thread.Sleep(40);
+            POINT curPt;
+            GetCursorPos(out curPt);
+            LastClickActualX = curPt.X;
+            LastClickActualY = curPt.Y;
+            IntPtr hPt = WindowFromPoint(curPt);
+            uint ptPid = 0;
+            if (hPt != IntPtr.Zero) GetWindowThreadProcessId(hPt, out ptPid);
+            LastClickPointPid = ptPid;
+
+            INPUT mv = new INPUT();
+            mv.type = INPUT_MOUSE;
+            mv.U.mi.dwFlags = MOUSEEVENTF_MOVE;
+            INPUT down = new INPUT();
+            down.type = INPUT_MOUSE;
+            down.U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            INPUT up = new INPUT();
+            up.type = INPUT_MOUSE;
+            up.U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+
+            LastSendError = 0;
+            uint s1 = SendInput(1, new INPUT[] { mv }, Marshal.SizeOf(typeof(INPUT)));
+            System.Threading.Thread.Sleep(40);
+            uint s2 = SendInput(1, new INPUT[] { down }, Marshal.SizeOf(typeof(INPUT)));
+            System.Threading.Thread.Sleep(60);
+            uint s3 = SendInput(1, new INPUT[] { up }, Marshal.SizeOf(typeof(INPUT)));
+            uint total = s1 + s2 + s3;
+            if (total != 3) LastSendError = Marshal.GetLastWin32Error();
+            if (hadPrev) {
+                System.Threading.Thread.Sleep(30);
+                SetCursorPos(prevPt.X, prevPt.Y);
+            }
+            return total;
         }
 
         public static uint ForegroundPid() {
@@ -876,34 +943,68 @@ function Run-StepW2 {
 }
 
 # ---- Step W3: Action Buttons + Live UI Polling + Gallery TIFF Watch + Optional Abort --------------------------------
+function Click-NodeCenter {
+    param($Win, $TargetNode)
+    if ($null -eq $TargetNode -or $null -eq $TargetNode.rect -or $TargetNode.rect.Count -lt 4) {
+        throw 'Target node has no valid bounding rect'
+    }
+    if ($TargetNode.offscreen) {
+        throw "Target node is offscreen (rect=$($TargetNode.rect -join ','))"
+    }
+    $cx = [int]($TargetNode.rect[0] + [math]::Floor($TargetNode.rect[2] / 2))
+    $cy = [int]($TargetNode.rect[1] + [math]::Floor($TargetNode.rect[3] / 2))
+    [void][PhntWriteProbe.Win32]::SetForegroundWindow($Win.hwnd)
+    Start-Sleep -Milliseconds 250
+    $sent = [PhntWriteProbe.Win32]::ClickScreen($cx, $cy)
+    return [ordered]@{
+        x = $cx
+        y = $cy
+        actual_x = [int][PhntWriteProbe.Win32]::LastClickActualX
+        actual_y = [int][PhntWriteProbe.Win32]::LastClickActualY
+        point_pid = [int][PhntWriteProbe.Win32]::LastClickPointPid
+        target_pid = [int]$Win.pid
+        hit_target = ([int][PhntWriteProbe.Win32]::LastClickPointPid -eq [int]$Win.pid)
+        sent = [int]$sent
+        win32_err = [int][PhntWriteProbe.Win32]::LastSendError
+    }
+}
+
 function Watch-ActionButton {
-    param($Win, [string]$Label, [string]$ClassPrefix, [int]$MaxWaitSec = 30, [switch]$WatchTiffs)
+    param($Win, [string]$Label, [string]$ClassPrefix, [int]$MaxWaitSec = 30, [switch]$WatchTiffs, [switch]$UseClick)
     $nodes0 = @(Walk-PhenomTree $Win.element)
     $btn = @($nodes0 | Where-Object { $_.type -eq 'Button' -and $_.class_base -eq $ClassPrefix }) | Select-Object -First 1
     if (-not $btn) {
-        Write-Log "W3 ${Label}: button '.$ClassPrefix' not found" 'Yellow'
+        Write-Log "Action ${Label}: button '.$ClassPrefix' not found" 'Yellow'
         return [ordered]@{ label = $Label; skipped = "button $ClassPrefix not found" }
     }
-    $promptText = "Invoke '.$ClassPrefix' (enabled=$($btn.enabled), patterns=$($btn.patterns -join ',')) via UIA while PowerShell keeps focus, and poll UIA every 250 ms up to ${MaxWaitSec}s."
-    if (-not (Ask-Action "W3 ($Label) UIA Invoke" $promptText)) {
+    $modeTag = if ($UseClick) { 'UIA-rect mouse click' } else { 'UIA Invoke' }
+    $promptText = if ($UseClick) {
+        "Focus PhenomUserInterface and mouse-click '.$ClassPrefix' at live UIA rect=$($btn.rect -join ',') (enabled=$($btn.enabled), offscreen=$($btn.offscreen)), then poll UIA every 250 ms up to ${MaxWaitSec}s."
+    } else {
+        "Invoke '.$ClassPrefix' (enabled=$($btn.enabled), patterns=$($btn.patterns -join ',')) via UIA while PowerShell keeps focus, and poll UIA every 250 ms up to ${MaxWaitSec}s."
+    }
+    if (-not (Ask-Action "$Label ($modeTag)" $promptText)) {
         return [ordered]@{ label = $Label; skipped = 'user skipped' }
     }
     $nodes0 = @(Walk-PhenomTree $Win.element)
     $btn = @($nodes0 | Where-Object { $_.type -eq 'Button' -and $_.class_base -eq $ClassPrefix }) | Select-Object -First 1
     if (-not $btn) {
-        Write-Log "W3 ${Label}: button '.$ClassPrefix' vanished before Invoke" 'Red'
-        return [ordered]@{ label = $Label; error = "button $ClassPrefix vanished before Invoke" }
+        Write-Log "Action ${Label}: button '.$ClassPrefix' vanished before trigger" 'Red'
+        return [ordered]@{ label = $Label; error = "button $ClassPrefix vanished before trigger" }
     }
     $galleryRoots = if ($WatchTiffs) { @(Get-CandidateGalleryDirs) } else { @() }
     $tStart = Get-Date
     $baseBtns = @($nodes0 | Where-Object { $_.type -eq 'Button' } | ForEach-Object { "$($_.class_base)|$($_.name)|$($_.id)" } | Sort-Object -Unique)
     $baseTexts = @($nodes0 | Where-Object { $_.type -eq 'Text' -and $_.name } | ForEach-Object { $_.name } | Sort-Object -Unique)
+    $basePlaceholders = @($nodes0 | Where-Object { -not $_.offscreen -and $_.class_base -match 'Placeholder|Busy|Progress' } | ForEach-Object { $_.class_base } | Sort-Object -Unique)
     $res = [ordered]@{
         label = $Label
         button_class = $ClassPrefix
+        trigger_mode = $(if ($UseClick) { 'click' } else { 'invoke' })
         fg_before = (Get-ForegroundInfo)
         invoke_ok = $false
         invoke_error = $null
+        click_info = $null
         fg_after_invoke = $null
         events = (New-Object System.Collections.ArrayList)
         buttons_seen_during = @()
@@ -917,13 +1018,20 @@ function Watch-ActionButton {
         new_tiffs = @()
     }
     try {
-        $btn.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $res.invoke_ok = $true
-        $res.fg_after_invoke = Get-ForegroundInfo
-        Write-Log "W3 ${Label}: invoked '.$ClassPrefix' (fg=$($res.fg_after_invoke.process))" 'Green'
+        if ($UseClick) {
+            $res.click_info = Click-NodeCenter $Win $btn
+            $res.invoke_ok = ($res.click_info.sent -eq 3)
+            $res.fg_after_invoke = Get-ForegroundInfo
+            Write-Log ("Action {0}: clicked '.{1}' at ({2},{3}) actual=({4},{5}) hit_target={6} sent={7} err={8}" -f $Label, $ClassPrefix, $res.click_info.x, $res.click_info.y, $res.click_info.actual_x, $res.click_info.actual_y, $res.click_info.hit_target, $res.click_info.sent, $res.click_info.win32_err) 'Green'
+        } else {
+            $btn.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $res.invoke_ok = $true
+            $res.fg_after_invoke = Get-ForegroundInfo
+            Write-Log "Action ${Label}: invoked '.$ClassPrefix' (fg=$($res.fg_after_invoke.process))" 'Green'
+        }
     } catch {
         $res.invoke_error = $_.Exception.Message
-        Write-Log "W3 ${Label}: Invoke FAILED: $($res.invoke_error)" 'Red'
+        Write-Log "Action ${Label}: trigger FAILED: $($res.invoke_error)" 'Red'
         return $res
     }
 
@@ -951,18 +1059,19 @@ function Watch-ActionButton {
                 if ($desc -match 'Cancel|Stop|Abort|Close') { $cancelMap[$desc] = (Node-Summary $bItem) }
             }
         }
-        $placeholders = @($curNodes | Where-Object { $_.class_base -match 'Placeholder|Busy|Progress' } | ForEach-Object { $_.class_base } | Sort-Object -Unique)
+        $visPlaceholders = @($curNodes | Where-Object { -not $_.offscreen -and $_.class_base -match 'Placeholder|Busy|Progress' } | ForEach-Object { $_.class_base } | Sort-Object -Unique)
+        $newPlaceholders = @($visPlaceholders | Where-Object { $basePlaceholders -notcontains $_ })
         $btnState = if (-not $curBtn) { 'ABSENT' } elseif (-not $curBtn.enabled) { 'DISABLED' } else { 'ENABLED' }
         $busyTextHits = @($newTexts | Where-Object { $_ -match 'Acquiring|Performing|Auto Focus|Contrast|Moving|Preparing' })
-        $isBusyNow = ($btnState -ne 'ENABLED') -or ($busyTextHits.Count -gt 0)
+        $isBusyNow = ($btnState -ne 'ENABLED') -or ($busyTextHits.Count -gt 0) -or ($newPlaceholders.Count -gt 0)
         if ($isBusyNow) { $seenBusy = $true; $quietPolls = 0 }
         else { $quietPolls++ }
 
-        $sig = "$btnState|$($newTexts -join ';')|$($newBtnDescs -join ';')|$($placeholders -join ',')"
+        $sig = "$btnState|$($newTexts -join ';')|$($newBtnDescs -join ';')|$($newPlaceholders -join ',')"
         if ($sig -ne $prevSig) {
-            $ev = [ordered]@{ t_s = $elapsed; btn = $btnState; new_texts = $newTexts; new_buttons = @($newBtnDescs); indicators = $placeholders }
+            $ev = [ordered]@{ t_s = $elapsed; btn = $btnState; new_texts = $newTexts; new_buttons = @($newBtnDescs); indicators = $newPlaceholders }
             [void]$res.events.Add($ev)
-            Write-Log ("  t={0,5:F2}s  btn={1}  texts=[{2}]  new_btns=[{3}]  ind=[{4}]" -f $elapsed, $btnState, ($newTexts -join ' | '), ($newBtnDescs -join ' | '), ($placeholders -join ','))
+            Write-Log ("  t={0,5:F2}s  btn={1}  texts=[{2}]  new_btns=[{3}]  ind=[{4}]" -f $elapsed, $btnState, ($newTexts -join ' | '), ($newBtnDescs -join ' | '), ($newPlaceholders -join ','))
             $prevSig = $sig
         }
         if ($seenBusy -and (-not $isBusyNow) -and $quietPolls -ge 6) {
@@ -1114,6 +1223,228 @@ function Run-StepW4 {
     $script:Report.steps['W4'] = $w4
 }
 
+# ---- Step W5: Qt QML Preset Invoke vs Open-Drawer Click + Action Button UIA-Rect Clicks -----------------------------
+function Get-OpSettingsTexts {
+    param([object[]]$TreeNodes)
+    if ($null -eq $TreeNodes) { $TreeNodes = @() }
+    return @($TreeNodes | Where-Object { $_.type -eq 'Text' -and $_.ancestry -match 'OperationalSettings' -and $_.name } | ForEach-Object { $_.name })
+}
+
+function Run-StepW5 {
+    param($Win)
+    $w5 = [ordered]@{}
+
+    # W5a: Try InvokePattern.Invoke() (instead of Toggle) on detectorModeButton(Topo) while closed/background
+    if (Ask-Action 'W5a Background Invoke() on detectorModeButton(Topo)' 'Calls InvokePattern.Invoke() (NOT Toggle) on the OFF detector preset (All<->Topo) while PowerShell keeps focus, waits 2 s, checks whether databar Det. actually changes, then restores via Invoke().') {
+        $r5a = [ordered]@{ invoked = $false; error = $null; databar_before = $null; databar_after = $null; states_after = @(); restored = $false; databar_restored = $null }
+        try {
+            $n0 = @(Walk-PhenomTree $Win.element)
+            $r5a.databar_before = (Get-DatabarSnapshot $n0).databar_texts
+            $grp = @($n0 | Where-Object { $_.id -match '^detectorModeButton\((All|Topo)\)' -and $_.enabled })
+            $orig = @($grp | Where-Object { $_.toggle -eq 'On' }) | Select-Object -First 1
+            $tgt = @($grp | Where-Object { $_.toggle -ne 'On' }) | Select-Object -First 1
+            if (-not $tgt) { throw 'No OFF detector preset found' }
+            $r5a.orig_id = if ($orig) { $orig.id } else { $null }
+            $r5a.target_id = $tgt.id
+            $tgt.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $r5a.invoked = $true
+            Start-Sleep -Milliseconds 2000
+            $r5a.fg_after = Get-ForegroundInfo
+            $n1 = @(Walk-PhenomTree $Win.element)
+            $r5a.databar_after = (Get-DatabarSnapshot $n1).databar_texts
+            $r5a.states_after = @($n1 | Where-Object { $_.id -match '^detectorModeButton\((All|Topo)\)' } | ForEach-Object { [ordered]@{ id = $_.id; toggle = $_.toggle; offscreen = $_.offscreen } })
+            Write-Log ("W5a Invoke('{0}') -> fg={1} | states={2}" -f $tgt.id, $r5a.fg_after.process, (($r5a.states_after | ForEach-Object { "$($_.id)=$($_.toggle)" }) -join ', '))
+            Write-Log ('W5a databar after Invoke: ' + ($r5a.databar_after -join ' | ')) 'Cyan'
+            if ($orig) {
+                $origFresh = @(Walk-PhenomTree $Win.element | Where-Object { $_.id -eq $orig.id }) | Select-Object -First 1
+                if ($origFresh) {
+                    $origFresh.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    Start-Sleep -Milliseconds 1500
+                    $r5a.databar_restored = (Get-DatabarSnapshot @(Walk-PhenomTree $Win.element)).databar_texts
+                    $r5a.restored = $true
+                    Write-Log ('W5a databar after restore: ' + ($r5a.databar_restored -join ' | '))
+                }
+            }
+        } catch {
+            $r5a.error = $_.Exception.Message
+            Write-Log "W5a FAILED: $($r5a.error)" 'Red'
+        }
+        $w5['detector_invoke_bg'] = $r5a
+    }
+
+    # W5b: Open Operational Settings drawer ('O' key), click detector + averaging at live UIA rects, verify databar & Time estimate, restore, close drawer
+    if (Ask-Action 'W5b Open drawer (O) + UIA-rect clicks on detector & averaging' 'Focuses Phenom UI, sends Esc + O to open Operational Settings, clicks detectorModeButton(Topo) -> verifies databar -> restores All, clicks averagingButton(Live/Medium) -> checks Time estimate -> restores original, then sends O to close drawer.') {
+        $r5b = [ordered]@{ opened_by_key = $false; closed_by_key = $false; detector = $null; averaging = $null; error = $null }
+        try {
+            $nStart = @(Walk-PhenomTree $Win.element)
+            $probeCtrl = @($nStart | Where-Object { $_.id -eq 'detectorModeButton(Topo)' }) | Select-Object -First 1
+            $wasOffscreen = ($null -ne $probeCtrl -and $probeCtrl.offscreen)
+            if ($wasOffscreen) {
+                [void][PhntWriteProbe.Win32]::SetForegroundWindow($Win.hwnd)
+                Start-Sleep -Milliseconds 200
+                [void][PhntWriteProbe.Win32]::SendKey(0x1B, $false)   # VK_ESCAPE (clear any edit focus)
+                Start-Sleep -Milliseconds 120
+                [void][PhntWriteProbe.Win32]::SendKey(0x4F, $false)   # VK_O (open operational settings)
+                Start-Sleep -Milliseconds 700
+                $nOpen = @(Walk-PhenomTree $Win.element)
+                $probeOpen = @($nOpen | Where-Object { $_.id -eq 'detectorModeButton(Topo)' }) | Select-Object -First 1
+                if ($probeOpen -and (-not $probeOpen.offscreen)) {
+                    $r5b.opened_by_key = $true
+                    Write-Log ("W5b: drawer opened via 'O' (Topo rect={0})" -f ($probeOpen.rect -join ',')) 'Green'
+                } else {
+                    Write-Log "W5b: 'O' key did not bring OperationalSettings onscreen (still offscreen)." 'Yellow'
+                    if (Ask-Action 'W5b Manual open drawer' 'Please open the Operational Settings panel manually in Phenom UI, then click back into PowerShell and press [Enter] (or [s] to skip W5b).') {
+                        $nOpen = @(Walk-PhenomTree $Win.element)
+                    } else {
+                        throw 'USER_SKIP_W5B'
+                    }
+                }
+            } else {
+                $nOpen = $nStart
+                Write-Log 'W5b: OperationalSettings already onscreen.' 'Cyan'
+            }
+
+            # 1) Detector click test
+            $detRes = [ordered]@{ databar_before = (Get-DatabarSnapshot $nOpen).databar_texts }
+            $detGrp = @($nOpen | Where-Object { $_.id -match '^detectorModeButton\((All|Topo)\)' -and $_.enabled -and (-not $_.offscreen) })
+            $detOrig = @($detGrp | Where-Object { $_.toggle -eq 'On' }) | Select-Object -First 1
+            $detTgt = @($detGrp | Where-Object { $_.toggle -ne 'On' }) | Select-Object -First 1
+            if ($detTgt) {
+                $detRes.orig_id = if ($detOrig) { $detOrig.id } else { $null }
+                $detRes.target_id = $detTgt.id
+                $detRes.click_to_target = Click-NodeCenter $Win $detTgt
+                Start-Sleep -Milliseconds 2000
+                $nDet1 = @(Walk-PhenomTree $Win.element)
+                $detRes.databar_after = (Get-DatabarSnapshot $nDet1).databar_texts
+                $detRes.states_after = @($nDet1 | Where-Object { $_.id -match '^detectorModeButton\((All|Topo)\)' } | ForEach-Object { [ordered]@{ id = $_.id; toggle = $_.toggle } })
+                Write-Log ("W5b detector click '{0}' -> hit={1} | states={2}" -f $detTgt.id, $detRes.click_to_target.hit_target, (($detRes.states_after | ForEach-Object { "$($_.id)=$($_.toggle)" }) -join ', ')) 'Green'
+                Write-Log ('W5b databar after click: ' + ($detRes.databar_after -join ' | ')) 'Cyan'
+                if ($detOrig) {
+                    $detBackNode = @($nDet1 | Where-Object { $_.id -eq $detOrig.id -and (-not $_.offscreen) }) | Select-Object -First 1
+                    if (-not $detBackNode) {
+                        [void][PhntWriteProbe.Win32]::SetForegroundWindow($Win.hwnd)
+                        Start-Sleep -Milliseconds 150
+                        [void][PhntWriteProbe.Win32]::SendKey(0x4F, $false)
+                        Start-Sleep -Milliseconds 600
+                        $nDet1 = @(Walk-PhenomTree $Win.element)
+                        $detBackNode = @($nDet1 | Where-Object { $_.id -eq $detOrig.id -and (-not $_.offscreen) }) | Select-Object -First 1
+                    }
+                    if ($detBackNode) {
+                        $detRes.click_restore = Click-NodeCenter $Win $detBackNode
+                        Start-Sleep -Milliseconds 1500
+                        $nDet2 = @(Walk-PhenomTree $Win.element)
+                        $detRes.databar_restored = (Get-DatabarSnapshot $nDet2).databar_texts
+                        $detRes.restored = $true
+                        Write-Log ('W5b databar after restore: ' + ($detRes.databar_restored -join ' | '))
+                    }
+                }
+            }
+            $r5b.detector = $detRes
+
+            # 2) Averaging click test + Time estimate check
+            $nAvg0 = @(Walk-PhenomTree $Win.element)
+            $avgRes = [ordered]@{ op_texts_before = @(Get-OpSettingsTexts $nAvg0) }
+            $avgGrp = @($nAvg0 | Where-Object { $_.id -match '^averagingButton\(' -and $_.enabled -and (-not $_.offscreen) })
+            $avgOrig = @($avgGrp | Where-Object { $_.toggle -eq 'On' }) | Select-Object -First 1
+            $avgOffs = @($avgGrp | Where-Object { $_.toggle -ne 'On' })
+            $avgTgt = @($avgOffs | Where-Object { $_.id -match 'Live|Medium' }) | Select-Object -First 1
+            if (-not $avgTgt) { $avgTgt = $avgOffs | Select-Object -First 1 }
+            if ($avgTgt) {
+                $avgRes.orig_id = if ($avgOrig) { $avgOrig.id } else { $null }
+                $avgRes.target_id = $avgTgt.id
+                $avgRes.click_to_target = Click-NodeCenter $Win $avgTgt
+                Start-Sleep -Milliseconds 1000
+                $nAvg1 = @(Walk-PhenomTree $Win.element)
+                $avgRes.op_texts_after = @(Get-OpSettingsTexts $nAvg1)
+                $avgRes.states_after = @($nAvg1 | Where-Object { $_.id -match '^averagingButton\(' } | ForEach-Object { [ordered]@{ id = $_.id; toggle = $_.toggle } })
+                Write-Log ("W5b averaging click '{0}' -> hit={1} | states={2}" -f $avgTgt.id, $avgRes.click_to_target.hit_target, (($avgRes.states_after | ForEach-Object { "$($_.id)=$($_.toggle)" }) -join ', ')) 'Green'
+                Write-Log ('W5b op-settings texts before: ' + ($avgRes.op_texts_before -join ' | '))
+                Write-Log ('W5b op-settings texts after:  ' + ($avgRes.op_texts_after -join ' | ')) 'Cyan'
+                if ($avgOrig) {
+                    $avgBackNode = @($nAvg1 | Where-Object { $_.id -eq $avgOrig.id -and (-not $_.offscreen) }) | Select-Object -First 1
+                    if ($avgBackNode) {
+                        $avgRes.click_restore = Click-NodeCenter $Win $avgBackNode
+                        Start-Sleep -Milliseconds 800
+                        $nAvg2 = @(Walk-PhenomTree $Win.element)
+                        $avgRes.op_texts_restored = @(Get-OpSettingsTexts $nAvg2)
+                        $avgRes.restored = $true
+                        Write-Log ('W5b op-settings texts restored: ' + ($avgRes.op_texts_restored -join ' | '))
+                    }
+                }
+            }
+            $r5b.averaging = $avgRes
+
+            # Close drawer if we opened it
+            if ($r5b.opened_by_key) {
+                [void][PhntWriteProbe.Win32]::SetForegroundWindow($Win.hwnd)
+                Start-Sleep -Milliseconds 150
+                [void][PhntWriteProbe.Win32]::SendKey(0x4F, $false)
+                Start-Sleep -Milliseconds 600
+                $probeClosed = @(Walk-PhenomTree $Win.element | Where-Object { $_.id -eq 'detectorModeButton(Topo)' }) | Select-Object -First 1
+                $r5b.closed_by_key = ($null -ne $probeClosed -and $probeClosed.offscreen)
+                Write-Log "W5b: sent 'O' to close drawer (offscreen=$($r5b.closed_by_key))"
+            }
+        } catch {
+            if ($_.Exception.Message -ne 'USER_SKIP_W5B') {
+                $r5b.error = $_.Exception.Message
+                Write-Log "W5b FAILED: $($r5b.error)" 'Red'
+            } else {
+                $r5b.skipped = 'user skipped after manual prompt'
+            }
+        }
+        $w5['drawer_click_presets'] = $r5b
+    }
+
+    # W5c / W5d / W5e: Action buttons via UIA-located Win32 mouse clicks
+    $w5['click_auto_cb'] = Watch-ActionButton $Win 'W5c Click AutoContrastBrightness' 'SemContrastBrightnessButton' 15 -UseClick
+    $w5['click_auto_focus'] = Watch-ActionButton $Win 'W5d Click AutoFocus' 'SemFocusButton' 25 -UseClick
+    $w5['click_acquire'] = Watch-ActionButton $Win 'W5e Click Acquire' 'AcquireButton' 90 -WatchTiffs -UseClick
+
+    # W5f: Optional Acquire Abort/STOP via real mouse click
+    if (Ask-Action 'W5f Optional Click-Acquire Abort/STOP test' 'Clicks AcquireButton, waits 2.5 s into acquisition, logs EVERY active mid-acquire button (class, name, rect), clicks any Cancel/Stop/Abort button if present (else sends Escape), and times return to AcquireButton. Tip: best tested at Medium/High averaging; press [s] to skip.') {
+        $ab5 = [ordered]@{ clicked = $false; click_info = $null; active_buttons = @(); cancel_clicked = $null; cancel_click_info = $null; escaped = $false; elapsed_s = 0.0 }
+        $n0 = @(Walk-PhenomTree $Win.element)
+        $acqBtn = @($n0 | Where-Object { $_.type -eq 'Button' -and $_.class_base -eq 'AcquireButton' }) | Select-Object -First 1
+        if ($acqBtn) {
+            $t0 = Get-Date
+            $ab5.click_info = Click-NodeCenter $Win $acqBtn
+            $ab5.clicked = ($ab5.click_info.sent -eq 3)
+            Start-Sleep -Milliseconds 2500
+            $midNodes = @(Walk-PhenomTree $Win.element)
+            $midBtns = @($midNodes | Where-Object { $_.type -eq 'Button' })
+            $ab5.active_buttons = @($midBtns | ForEach-Object { Node-Summary $_ })
+            $midDescs = @($midBtns | ForEach-Object { (Format-NodeShort $_) + " rect=$($_.rect -join ',')" })
+            Write-Log ("W5f mid-acquire buttons ({0}): {1}" -f $midBtns.Count, ($midDescs -join ' | '))
+            $cancelBtn = @($midBtns | Where-Object {
+                (-not $_.offscreen) -and (($_.class_base -match 'Cancel|Stop|Abort') -or ($_.name -match 'Cancel|Stop|Abort'))
+            }) | Select-Object -First 1
+            if ($cancelBtn) {
+                $ab5.cancel_click_info = Click-NodeCenter $Win $cancelBtn
+                $ab5.cancel_clicked = Format-NodeShort $cancelBtn
+                Write-Log "W5f: clicked cancel button: $($ab5.cancel_clicked) (hit=$($ab5.cancel_click_info.hit_target))" 'Green'
+            } else {
+                Write-Log 'W5f: no visible Cancel/Abort button found during acquisition; sending Escape as fallback' 'Yellow'
+                [void][PhntWriteProbe.Win32]::SetForegroundWindow($Win.hwnd)
+                Start-Sleep -Milliseconds 150
+                [void][PhntWriteProbe.Win32]::SendKey(0x1B, $false)   # VK_ESCAPE
+                $ab5.escaped = $true
+            }
+            for ($k = 0; $k -lt 120; $k++) {
+                Start-Sleep -Milliseconds 250
+                $back = @(Walk-PhenomTree $Win.element | Where-Object { $_.type -eq 'Button' -and $_.class_base -eq 'AcquireButton' -and $_.enabled -and (-not $_.offscreen) })
+                if ($back.Count -gt 0) { break }
+            }
+            $ab5.elapsed_s = [math]::Round(((Get-Date) - $t0).TotalSeconds, 2)
+            Write-Log "W5f: AcquireButton returned after $($ab5.elapsed_s)s" 'Cyan'
+        } else {
+            $ab5.error = 'AcquireButton not found'
+        }
+        $w5['click_abort'] = $ab5
+    }
+
+    $script:Report.steps['W5'] = $w5
+}
+
 # ---- Main -----------------------------------------------------------------------------------------------------------
 Write-Log "phnt UI write probe starting on $script:PcName (PS $($PSVersionTable.PSVersion), PID $PID)" 'Cyan'
 Write-Log "Transcript: $script:LogTxt"
@@ -1139,6 +1470,7 @@ try {
     if ($script:StepSet.ContainsKey('W2')) { Run-StepW2 $winInfo }
     if ($script:StepSet.ContainsKey('W3')) { Run-StepW3 $winInfo }
     if ($script:StepSet.ContainsKey('W4')) { Run-StepW4 $winInfo }
+    if ($script:StepSet.ContainsKey('W5')) { Run-StepW5 $winInfo }
 } catch {
     if ($_.Exception.Message -eq 'USER_QUIT') {
         Write-Log 'Stopped cleanly by user.' 'Yellow'
