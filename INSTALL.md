@@ -71,13 +71,26 @@ the line) changes the folder.
 installs (`C:\Program Files\Python312\DLLs` first). If it is elsewhere, set the system environment variable
 `PHNT_PYPHENOM` to its folder.
 
-**A PC without the instrument's license yet** (the Pure's, 2026-12-04): phnt runs there on PyPhenom's simulator,
-which needs no license. As administrator: `[Environment]::SetEnvironmentVariable("PHNT_MODE", "ppisim", "Machine")`,
-then `Restart-Service sshd` (an SSH session takes its variables from the service) and restart *phnt session* if it
-runs. `phnt status` then shows mode `ppisim`. Name it so no question is mistaken for the real instrument's:
-`phnt profile set instrument.name "Phenom Pure (simulator)"`. The simulator's records are kept apart from the
-instrument's. When the license is installed: `[Environment]::SetEnvironmentVariable("PHNT_MODE", $null, "Machine")`,
-the same restarts, and the name set again.
+**Phenom Pure without a PPI license (`PHNT_MODE=ui`, from 2026.12.21.1):** the same `phnt-setup` installer works on
+both the XL and the Pure — it bundles both the PyPhenom backend (default, `PHNT_MODE=phenom`) and the Pure Windows UI
+Automation backend (`comtypes`, `PHNT_MODE=ui`). On the Pure PC, select UI mode once as administrator:
+
+```powershell
+[Environment]::SetEnvironmentVariable("PHNT_MODE", "ui", "Machine")
+Restart-Service sshd
+```
+
+Then open **Start > phnt > phnt session** (or run `phnt ui-bridge` in a desktop PowerShell): `phnt session` starts the
+desktop UI Automation bridge automatically when `PHNT_MODE=ui`, so local terminals, facility sessions, and SSH clients
+(`phnt-mcp`) all drive the Pure through `PhenomUserInterface` (`1.10.6-rel`). Run `phnt instrument discover` once and
+import the proposed Pure profile (`phnt profile import C:\ProgramData\phnt\profile.proposed.json --who <NAME>`). To
+switch to PyPhenom later once a PPI license is installed, remove the variable
+(`[Environment]::SetEnvironmentVariable("PHNT_MODE", $null, "Machine")`), restart `sshd` and *phnt session*, and
+re-run `phnt instrument discover`.
+
+**PyPhenom simulator (`PHNT_MODE=ppisim`):** for simulator testing without a license, set `PHNT_MODE` to `"ppisim"` in
+the same way (`[Environment]::SetEnvironmentVariable("PHNT_MODE", "ppisim", "Machine")`), restart `sshd` and
+*phnt session*, and name the profile `"Phenom Pure (simulator)"` so its records stay apart from the real instrument's.
 
 ## From another computer, over SSH
 

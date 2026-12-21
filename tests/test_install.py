@@ -67,13 +67,16 @@ def test_connect_check_starts_the_server_as_an_app_would(monkeypatch, tmp_path):
     assert r["tools"] == connect.TOOLS
 
 
-def test_winsetup_check_and_connect_txt(tmp_path, capsys):
+def test_winsetup_check_and_connect_txt(tmp_path, capsys, monkeypatch):
     pytest.importorskip("mcp")
     log = winsetup.Log(None)
     assert winsetup.check(log)
     p = winsetup.write_connect(Path(PY), log)
     assert p.name == "connect.txt" and PY in p.read_text(encoding="utf-8")
     assert not winsetup.pyphenom(log) and "PyPhenom was not found" in log.warnings[0]   # not on this computer
+    monkeypatch.setenv("PHNT_MODE", "ui")
+    log_ui = winsetup.Log(None)
+    assert winsetup.pyphenom(log_ui) and not log_ui.warnings
 
 
 def test_build_script_matches_the_package_and_the_nsis_script():

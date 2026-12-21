@@ -57,15 +57,20 @@ def check(log: Log) -> bool:
 
 def pyphenom(log: Log) -> bool:
     """PyPhenom is the instrument's (licensed, never shipped): found and imported here, or a warning that says
-    where it was looked for. Importing it does not connect to the microscope."""
-    from phenom_translator import adapter
+    where it was looked for. Importing it does not connect to the microscope. In PHNT_MODE=ui (Phenom Pure over
+    Windows UI Automation), PyPhenom is not used and its absence is not a warning."""
+    from phenom_translator import adapter, config
+    if config.mode() == "ui":
+        log("PHNT_MODE=ui: Phenom Pure over Windows UI Automation (PyPhenom not required)")
+        return True
     mod, info = adapter.find_pyphenom()
     if mod is not None:
         log(f"PyPhenom {info.get('version')}: {info.get('path')} (found by {info.get('found_by')})")
         return True
     log.warn(f"PyPhenom was not found ({info.get('error')}); looked in: {', '.join(map(str, info.get('searched', [])))}. "
-             "phnt cannot read the instrument until it is: on the XL's PC it is C:\\Program Files\\Python312\\DLLs\\"
-             "PyPhenom.pyd; elsewhere set PHNT_PYPHENOM to its folder (INSTALL.md). PHNT_MODE=fake works without it")
+             "phnt cannot read the XL until it is: on the XL's PC it is C:\\Program Files\\Python312\\DLLs\\"
+             "PyPhenom.pyd; elsewhere set PHNT_PYPHENOM to its folder (INSTALL.md). PHNT_MODE=ui (Pure UI Automation) "
+             "and PHNT_MODE=fake work without it")
     return False
 
 
@@ -145,6 +150,11 @@ def install(python: Path, bindir: Path, add_path: bool, compile_: bool, log: Log
         log("the installed packages do not load: the installation is incomplete")
         return 1
     pyphenom(log)
+    try:
+        import comtypes  # noqa: F401
+        log(f"comtypes {getattr(comtypes, '__version__', '?')}: Pure UI Automation (PHNT_MODE=ui) available")
+    except Exception as exc:  # noqa: BLE001
+        log(f"no comtypes ({exc}): PHNT_MODE=ui unavailable")
     try:
         import tkinter  # noqa: F401
         log(f"tkinter {tkinter.TkVersion}: the operator panel (phnt panel) can run")
