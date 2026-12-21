@@ -812,19 +812,27 @@ class WinPureBackend:
                 return ((float(got) - want_deg + 180.0) % 360.0) - 180.0
 
             click_deg = want_deg
+            click_k = k
+            prev_ang = st0.get("topo_angle_deg")
             st = st0
             for attempt in range(2):
-                tx, ty = ui_map.topo_dial_click_xy(geom, click_deg, k)
+                tx, ty = ui_map.topo_dial_click_xy(geom, click_deg, click_k)
                 self.win.focus_window(w["hwnd"])
                 self.win.click_screen(tx, ty, expected_pid=w["pid"], target_hwnd=w["hwnd"])
                 time.sleep(0.65)
                 st = self.read_state()
-                err = _ang_err(st.get("topo_angle_deg"))
+                got_ang = st.get("topo_angle_deg")
+                err = _ang_err(got_ang)
                 if abs(err) <= 8.0:
                     break
-                if attempt == 0 and st.get("topo_angle_deg") is not None:
-                    # Closed-loop angular correction if vertical layout differed slightly
-                    click_deg = (click_deg - err) % 360.0
+                if attempt == 0:
+                    if got_ang is None or got_ang == prev_ang or abs(err) > 45.0:
+                        # Click fell outside the circular hit target: step slightly inward at the same angle
+                        click_deg = want_deg
+                        click_k = max(0.75, k * 0.82)
+                    else:
+                        # Small angular offset from layout rounding: refine angle closed-loop
+                        click_deg = (click_deg - err) % 360.0
             err = _ang_err(st.get("topo_angle_deg"))
             if abs(err) > 10.0:
                 raise RuntimeError(

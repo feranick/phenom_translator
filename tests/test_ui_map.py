@@ -384,13 +384,13 @@ def test_topo_dial_geometry_and_databar_angles():
     geom = ui_map.topo_dial_geometry(open_nodes)
     assert geom is not None
     assert geom["cx"] == pytest.approx(1242.0, abs=1.0)
-    assert geom["cy"] == pytest.approx(856.1, abs=1.0)
-    assert geom["r_rim"] == pytest.approx(76.0, abs=1.0)
-    # 0 deg -> right rim (NorthSouth), 90 deg -> top rim, 270 deg -> bottom rim (EastWest), center -> strength 0
-    assert ui_map.topo_dial_click_xy(geom, 0.0, 1.0) == (1316, 856)
-    assert ui_map.topo_dial_click_xy(geom, 90.0, 1.0) == (1242, 782)
-    assert ui_map.topo_dial_click_xy(geom, 270.0, 1.0) == (1242, 931)
-    assert ui_map.topo_dial_click_xy(geom, 45.0, 0.0) == (1242, 856)
+    assert geom["cy"] == pytest.approx(855.4, abs=1.0)
+    assert geom["r_rim"] == pytest.approx(75.05, abs=1.0)
+    # 0 deg -> right rim (NorthSouth), 90 deg -> top rim, 270 deg -> bottom rim (EastWest), inset 4 px inside 75 px hit circle
+    assert ui_map.topo_dial_click_xy(geom, 0.0, 1.0) == (1313, 855)
+    assert ui_map.topo_dial_click_xy(geom, 90.0, 1.0) == (1242, 784)
+    assert ui_map.topo_dial_click_xy(geom, 270.0, 1.0) == (1242, 926)
+    assert ui_map.topo_dial_click_xy(geom, 45.0, 0.0) == (1242, 855)
 
 
 def test_win_set_drawer_close_and_topo_remembered_angle(monkeypatch):

@@ -728,21 +728,22 @@ def topo_dial_geometry(nodes: list[dict]) -> dict | None:
     avail_h = side_bot - (hy + 32)
     if avail_h < 120 or sw < 120:
         return None
-    # Calibrated against BRKRSPC-SEM2 screenshot + UIA dump (1512x951: cx=1242.2, cy=856.1, r_rim=76.4 px)
+    # Calibrated directly against BRKRSPC-SEM2 screenshot + UIA dump (1512x951: cx=1241.4, cy=855.4, rings=[18,37,56,75])
     cx = sx + sw / 2.0
-    cy = side_bot - 0.393 * avail_h
-    r_rim = min(sw * 0.35, 0.318 * avail_h)
+    cy = side_bot - 0.396 * avail_h
+    r_rim = min(sw * 0.35, 0.314 * avail_h)
     return {"cx": round(cx, 2), "cy": round(cy, 2), "r_rim": round(r_rim, 2), "avail_h": avail_h}
 
 
 def topo_dial_click_xy(geom: dict, angle_deg: float, strength: float = 1.0) -> tuple[int, int]:
     """Screen pixel `(x, y)` on the Topological imaging dial for `(angle_deg, strength 0..1)`.
 
-    Dial coordinates (verified on Phenom UI 1.10.6-rel): 0 deg = right (+x, EastWest), 90 deg = top (-y, NorthSouth),
-    45 deg = upper-right (default BSD 45 deg), strength 0 = center (BSD Full), strength 1 = outer rim.
+    Dial coordinates (verified on Phenom UI 1.10.6-rel): 0 deg = right (+x, NorthSouth), 90 deg = top (-y),
+    270 deg = bottom (+y, EastWest), 45 deg = upper-right (default BSD 45 deg), strength 0 = center, 1 = outer rim.
+    Insets `r_rim` by 4 px so clicks stay safely inside QML's circular hit target at all four cardinals.
     """
     k = min(1.0, max(0.0, float(strength)))
-    r = k * max(1.0, float(geom["r_rim"]) - 1.5)
+    r = k * max(1.0, float(geom["r_rim"]) - 4.0)
     rad = math.radians(float(angle_deg))
     tx = int(round(float(geom["cx"]) + r * math.cos(rad)))
     ty = int(round(float(geom["cy"]) - r * math.sin(rad)))
