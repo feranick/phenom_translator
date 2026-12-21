@@ -1062,6 +1062,25 @@ the Pure's ~1.5° stage-to-image angle; mosaic `.tiff`, `.png`, and `_sheet.png`
 Pass: `abort.json` halts between arrow presses, `study_status` reports `stopped`, and `restore()` returns the stage back
 to the starting field.
 
+### Stage U3: 3D topographic imaging via the Topological imaging dial (from 2026.12.21.4)
+
+With all four Pure BSD segments active on a sample with raised 3D features (e.g. faceted crystals on carbon tape), under
+`LiveSem` via `phnt-pure` MCP (`phnt session` hosting `ui-bridge`).
+
+**U3a Single-field (`1×1`) 3D topography and `SIGN_NS` sign check.** Run `{"1_topo3d": {"kind": "montage", "montage":
+{"tiles": [1, 1], "relief": "topography"}, "acquire": {"hfw_um": 500, "size_px": [960, 600], "frames": 4}}}`.
+Pass: `ui_win.set_topo_dial()` opens `SidePanel` via `<`, expands `Topological imaging`, clicks `0°` (`BSD 0°` =
+`EastWest`) and `90°` (`BSD 90°` = `NorthSouth`) with closed-loop Databar verification, and restores `SidePanel` and the
+starting detector cleanly; `relief.likeness_to_normal["EastWest"]` and `["NorthSouth"]` are both well below `0.9` (no
+`one_direction` warning); `_eastwest.png`, `_northsouth.png`, `_height.png`, `_relief.png`, `_heights.npy`, and `_3d.html`
+are written; visually verify that raised crystals appear high (bright) in `_height.png` and `_3d.html` (confirming both
+`relief.SIGN_EW` and `relief.SIGN_NS` on real 4-segment hardware).
+
+**U3b `2×2` 3D topographic `montage` and arbitrary `setup.topo`.** Run a `2×2` topographic montage (`tiles: [2, 2]`,
+`overlap: 0.15`, `relief: "topography"`) and an image with `setup: {"topo": [135, 0.9]}`.
+Pass: each tile acquires `All`, `NorthSouth` (`BSD 90°`), and `EastWest` (`BSD 0°`), stitches cleanly into the 3D mosaic
+and `_3d.html`; the `setup.topo` image reads `BSD 135°` on the Databar and restores the starting detector cleanly.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run
