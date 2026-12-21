@@ -134,8 +134,9 @@ def test_classify_acquiring_autofocus_navcam_and_standby():
     assert st_af["busy"] == "autofocus"
     assert st_af["has_cancel"] is True
 
-    # NavCam
+    # NavCam (AcquireButton is visible in both NavCam and SEM — must still classify as LiveNavCam)
     nav_nodes = [
+        {"type": "Button", "class": "AcquireButton_QMLTYPE_200", "offscreen": False},
         {"type": "Button", "class": "MoveToSemButton_QMLTYPE_191", "offscreen": False},
         {"type": "Button", "class": "NavCamFocusButton_QMLTYPE_192", "offscreen": False},
     ]

@@ -461,23 +461,23 @@ def classify_state(nodes: list[dict]) -> dict:
             "has_cancel": cancel_btn is not None,
         }
 
-    # 2. SEM live view
-    if "AcquireButton" in vis_btn_classes or ({"SemFocusButton", "SemEjectButton"} & vis_btn_classes):
+    # 2. NavCam live view (AcquireButton exists in BOTH NavCam and SEM; check NavCam/SEM-specific buttons!)
+    if {"MoveToSemButton", "NavCamFocusButton", "NavCamContrastBrightnessButton"} & vis_btn_classes:
         return {
             "instrument_mode": "Operational",
-            "operational_mode": "LiveSem",
-            "sem_mode": "Imaging",
+            "operational_mode": "LiveNavCam",
+            "sem_mode": "Blank",
             "busy": None,
             "countdown": None,
             "has_cancel": False,
         }
 
-    # 3. NavCam live view
-    if "MoveToSemButton" in vis_btn_classes or "NavCamFocusButton" in vis_btn_classes:
+    # 3. SEM live view
+    if {"SemFocusButton", "SemContrastBrightnessButton", "SemMagnifyButton", "SemEjectButton"} & vis_btn_classes:
         return {
             "instrument_mode": "Operational",
-            "operational_mode": "LiveNavCam",
-            "sem_mode": "Blank",
+            "operational_mode": "LiveSem",
+            "sem_mode": "Imaging",
             "busy": None,
             "countdown": None,
             "has_cancel": False,
