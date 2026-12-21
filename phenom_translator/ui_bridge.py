@@ -62,13 +62,16 @@ class FakeUiBackend:
 
     def __init__(self, gallery_dir: str | Path, *, acquire_delay_s: float = 0.05, focus_delay_s: float = 0.02,
                  step_delay_s: float = 0.005, stage_angle_deg: float = ui_map.DEFAULT_STAGE_ANGLE_DEG,
-                 phys_offset_m: tuple[float, float] = (350e-6, -200e-6)):
+                 phys_offset_m: tuple[float, float] = (350e-6, -200e-6),
+                 acquire_sizes: list[list[int]] | tuple[tuple[int, int], ...] | None = None):
         self.gallery_dir = Path(gallery_dir)
         self.gallery_dir.mkdir(parents=True, exist_ok=True)
         self.acquire_delay_s = float(acquire_delay_s)
         self.focus_delay_s = float(focus_delay_s)
         self.step_delay_s = float(step_delay_s)
         self.stage_angle_deg = float(stage_angle_deg)
+        self._acquire_sizes = [list(x) for x in (acquire_sizes or ui_map.ACQUIRE_SIZES)]
+        default_sz = list(self._acquire_sizes[1] if len(self._acquire_sizes) > 1 else self._acquire_sizes[0])
         # Simulated physical <samplePosition> offset from initial [0, 0] (tests closed-loop anchoring & no mid-run jump)
         self._phys_m: list[float] = [float(phys_offset_m[0]), float(phys_offset_m[1])]
         self._has_fei_anchor: bool = False
@@ -92,7 +95,7 @@ class FakeUiBackend:
             "label": "pure-sample",
             "averaging": "High",
             "averaging_frames": 16,
-            "acquire_size_px": [1920, 1080],
+            "acquire_size_px": default_sz,
             "time_estimate_s": 8,
             "drawer_open": False,
             "stage_m": [0.0, 0.0],
@@ -141,8 +144,9 @@ class FakeUiBackend:
             "spot_choices": ["Image", "Point"],
             "detector_choices": ["All", "Topo"],
             "averaging_choices": ["Live", "Medium", "High", "Best"],
-            "acquire_size_choices": [list(x) for x in ui_map.ACQUIRE_SIZES],
+            "acquire_size_choices": [list(x) for x in self._acquire_sizes],
         }
+        s["y_aspect"] = round(ui_map.viewport_y_aspect(s), 6)
         s["sliders"] = {"contrast": s["contrast"], "brightness": s["brightness"],
                         "values": [0.067, 0.104, s["contrast"], s["brightness"], 0.5]}
         s["gallery_dir"] = str(self.gallery_dir)
@@ -169,7 +173,7 @@ class FakeUiBackend:
             self.state["averaging"] = nm
             self.state["averaging_frames"] = fr
         if size_px is not None:
-            sz, _ = ui_map.resolve_acquire_size(size_px)
+            sz, _ = ui_map.resolve_acquire_size(size_px, choices=self._acquire_sizes)
             self.state["acquire_size_px"] = list(sz)
         return self.read_state()
 
@@ -294,11 +298,14 @@ class FakeUiBackend:
             "fei_stage_m": [fx, fy],
         }
 
-    def move_stage(self, x_m: float, y_m: float, *, y_aspect: float = ui_map.DEFAULT_Y_ASPECT,
+    def move_stage(self, x_m: float, y_m: float, *, y_aspect: float | None = None,
                    y_sign: int = ui_map.DEFAULT_Y_SIGN, settle_s: float = 0.0,
                    hfw_range_um: tuple[float, float] = (3.0, 2500.0), allow_hfw_zoom: bool = True,
                    abort_check=None, publish=None, timeout_s: float = 120.0) -> dict:
-        self.calls.append(("move_stage", {"x_m": x_m, "y_m": y_m, "y_aspect": y_aspect, "y_sign": y_sign}))
+        st0 = self.read_state()
+        true_y_aspect = ui_map.viewport_y_aspect(st0)
+        eff_y_aspect = float(y_aspect) if y_aspect is not None else true_y_aspect
+        self.calls.append(("move_stage", {"x_m": x_m, "y_m": y_m, "y_aspect": eff_y_aspect, "y_sign": y_sign}))
         if self.state["instrument_mode"] != "Operational" or self.state["operational_mode"] != "LiveSem":
             raise RuntimeError(f"cannot move stage in {self.state['instrument_mode']} / {self.state['operational_mode']}")
         t0 = time.monotonic()
@@ -307,10 +314,11 @@ class FakeUiBackend:
         dy_um = (float(y_m) - self.state["stage_m"][1]) * 1e6
         if math.hypot(dx_um, dy_um) < 0.5:
             return {"mode": self.state["stage_mode"], "x_m": self.state["stage_m"][0],
-                    "y_m": self.state["stage_m"][1], "steps_sent": 0, "hfw_changed": False, "seconds": 0.0}
+                    "y_m": self.state["stage_m"][1], "steps_sent": 0, "hfw_changed": False,
+                    "y_aspect": round(eff_y_aspect, 6), "seconds": 0.0}
         passes = ui_map.plan_move_passes(
             dx_um, dy_um, orig_hfw_m * 1e6,
-            y_aspect=y_aspect, y_sign=y_sign,
+            y_aspect=eff_y_aspect, y_sign=y_sign,
             hfw_range_um=hfw_range_um, allow_hfw_zoom=allow_hfw_zoom,
         )
         steps_sent = 0
@@ -326,15 +334,16 @@ class FakeUiBackend:
                     cur_hfw_m = float(self.state["hfw_m"])
                 rem_dx = (float(x_m) - self.state["stage_m"][0]) * 1e6
                 rem_dy = (float(y_m) - self.state["stage_m"][1]) * 1e6
-                steps, _ = ui_map._plan_at_hfw(rem_dx, rem_dy, cur_hfw_m * 1e6, y_aspect=y_aspect, y_sign=y_sign)
+                steps, _ = ui_map._plan_at_hfw(rem_dx, rem_dy, cur_hfw_m * 1e6, y_aspect=eff_y_aspect, y_sign=y_sign)
                 for direction, ctrl in steps:
                     if abort_check and abort_check():
                         raise RuntimeError("stage move cancelled")
-                    sdx, sdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=y_aspect, y_sign=y_sign)
+                    sdx, sdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=eff_y_aspect, y_sign=y_sign)
+                    pdx, pdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=true_y_aspect, y_sign=y_sign)
                     self.state["stage_m"][0] = round(self.state["stage_m"][0] + sdx, 9)
                     self.state["stage_m"][1] = round(self.state["stage_m"][1] + sdy, 9)
-                    self._phys_m[0] = round(self._phys_m[0] + sdx, 9)
-                    self._phys_m[1] = round(self._phys_m[1] + sdy, 9)
+                    self._phys_m[0] = round(self._phys_m[0] + pdx, 9)
+                    self._phys_m[1] = round(self._phys_m[1] + pdy, 9)
                     steps_sent += 1
                     if publish:
                         publish({"instrument_mode": "Operational", "operational_mode": "LiveSem",
@@ -350,6 +359,7 @@ class FakeUiBackend:
             "y_m": self.state["stage_m"][1],
             "steps_sent": steps_sent,
             "hfw_changed": hfw_changed,
+            "y_aspect": round(eff_y_aspect, 6),
             "seconds": round(time.monotonic() - t0, 3),
         }
 
@@ -442,10 +452,12 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         clear_abort(folder)
         ctx.publish({"instrument_mode": "Operational", "operational_mode": "LiveSem",
                      "sem_mode": "Imaging", "busy": "moving"})
+        raw_ya = a.get("y_aspect")
+        ya = None if raw_ya in (None, "", "auto") else float(raw_ya)
         res = backend.move_stage(
             float(a["x_m"]),
             float(a["y_m"]),
-            y_aspect=float(a.get("y_aspect", ui_map.DEFAULT_Y_ASPECT)),
+            y_aspect=ya,
             y_sign=int(a.get("y_sign", ui_map.DEFAULT_Y_SIGN)),
             settle_s=float(a.get("settle_s", ui_map.DEFAULT_STEP_SETTLE_S)),
             hfw_range_um=tuple(a.get("hfw_range_um") or (3.0, 2500.0)),

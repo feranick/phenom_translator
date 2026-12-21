@@ -388,3 +388,90 @@ def test_stage_u2_stop_mid_move_restores_home(pure_env):
     # kV and HFW still restored after STOP
     assert pure_env["backend"].state["kv"] == pytest.approx(10.0)
     assert pure_env["backend"].state["hfw_m"] == pytest.approx(844e-6)
+
+
+def test_stage_u2_tracks_live_16_10_viewport_aspect(tmp_path, monkeypatch):
+    """Live 16:10 viewport (960x600 .. 7680x4800, y_aspect=0.625) works even with a legacy 16:9 profile."""
+    home = tmp_path / "home"
+    out = tmp_path / "runs"
+    gallery = tmp_path / "Pictures"
+    bridge_dir = tmp_path / "ui_bridge"
+    monkeypatch.setenv("PHNT_MODE", "ui")
+    monkeypatch.setenv("PHNT_HOME", str(home))
+    monkeypatch.setenv("PHNT_OUT", str(out))
+    monkeypatch.setenv("PHNT_FACILITY", "")
+    monkeypatch.setenv("PHNT_UI_BRIDGE", str(bridge_dir))
+    monkeypatch.setenv("PHNT_UI_GALLERY", str(gallery))
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    profile.clear_cache()
+
+    # Deliberately keep a legacy 16:9 profile on disk (0.5625 + 960x540) while the live Pure UI is 16:10!
+    prof = profile.pure_ui_default()
+    prof["reviewed"] = True
+    prof["ui"]["gallery_dir"] = str(gallery)
+    prof["ui"]["stage_y_aspect"] = 0.5625
+    prof["ui"]["acquire_sizes"] = [[960, 540], [1920, 1080], [3840, 2160], [7680, 4320]]
+    profile.save(prof)
+
+    sizes_16_10 = [(960, 600), (1920, 1200), (3840, 2400), (7680, 4800)]
+    backend = ui_bridge.FakeUiBackend(gallery, acquire_delay_s=0.02, focus_delay_s=0.01,
+                                      step_delay_s=0.002, acquire_sizes=sizes_16_10)
+    br, thr = ui_bridge.start_background(bridge_dir, backend=backend, kind="test")
+    try:
+        start_phys = list(backend._phys_m)
+        # 1. Exact 16:10 axis step: +250 um X (1x Right), +156.25 um Y (1x Up at 500 um FW * 0.625)
+        req1 = out / "req_1610_axes"
+        req1.mkdir(parents=True)
+        store.write_json(req1 / "request.json", {
+            "request": req1.name, "mode": "ui",
+            "studies": {
+                "axes": {
+                    "kind": "image",
+                    "points": [[0, 0], [250, 0], [250, 156.25]],
+                    "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+                },
+            },
+        })
+        assert runner.Run(req1).run() == 0
+        res1 = store.read_json(req1 / "results.json")
+        assert res1["state"] == "done"
+        p3_meta = store.read_json(req1 / "axes_p03.json")
+        # Physical <FeiImage> displacement matches planned [250, 156.25] um to < 0.5 um!
+        phys_dx = (p3_meta["meta"]["stage_m"][0] - start_phys[0]) * 1e6
+        phys_dy = (p3_meta["meta"]["stage_m"][1] - start_phys[1]) * 1e6
+        assert phys_dx == pytest.approx(250.0, abs=0.5)
+        assert phys_dy == pytest.approx(156.25, abs=0.5)
+        # Image geometry recorded actual 16:10 extent (500 x 312.5 um)
+        assert p3_meta["geometry"]["extent_um"] == pytest.approx([500.0, 312.5], abs=0.5)
+        # Returned cleanly to start_phys with ZERO fine-zoom HFW changes (only set 500 + restore 844)
+        assert len([c for c in backend.calls if c[0] == "set_hfw"]) == 2
+        assert math.hypot(backend._phys_m[0] - start_phys[0], backend._phys_m[1] - start_phys[1]) * 1e6 < 0.5
+
+        # 2. 2x2 montage on live 16:10 viewport: snaps to [400, 250] um, 0 mid-montage FW changes, 4/4 stitched!
+        backend.calls.clear()
+        req2 = out / "req_1610_montage"
+        req2.mkdir(parents=True)
+        store.write_json(req2 / "request.json", {
+            "request": req2.name, "mode": "ui",
+            "studies": {
+                "map": {
+                    "kind": "montage",
+                    "montage": {"tiles": [2, 2], "overlap": 0.15},
+                    "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+                },
+            },
+        })
+        assert runner.Run(req2).run() == 0
+        res2 = store.read_json(req2 / "results.json")
+        assert res2["state"] == "done"
+        m = res2["studies"]["map"]
+        assert m["field_um"] == pytest.approx([500.0, 312.5], abs=0.5)
+        assert m["step_um"] == pytest.approx([400.0, 250.0], abs=0.5)
+        assert m["stitch"]["measured_pairs"] == 4
+        assert m["stitch"]["residual_px"] < 2.0
+        assert len([c for c in backend.calls if c[0] == "set_hfw"]) == 2
+        assert math.hypot(backend._phys_m[0] - start_phys[0], backend._phys_m[1] - start_phys[1]) * 1e6 < 0.5
+    finally:
+        br.stop_and_wait(timeout=3.0)
+        thr.join(timeout=3.0)
+        profile.clear_cache()

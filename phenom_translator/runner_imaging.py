@@ -55,7 +55,8 @@ class _ImagingMixin:
             set_["hfw_um"] = round(got * 1e6, 3)
         if hasattr(self.a, "set_acquire_presets"):
             from . import ui_map
-            ui_sizes = (self.prof.get("ui") or {}).get("acquire_sizes")
+            ui_sizes = (self.a.acquire_size_choices() if hasattr(self.a, "acquire_size_choices") else None) \
+                or (self.prof.get("ui") or {}).get("acquire_sizes")
             acq["size_px"] = list(ui_map.resolve_acquire_size(acq["size_px"], choices=ui_sizes)[0])
             self.changed.add("acquire_presets")
             if acq["detector"] != (self.found or {}).get("detector"):
@@ -223,7 +224,11 @@ class _ImagingMixin:
             if not st:
                 s_ = self.a.stage()
                 st = [s_["x_m"], s_["y_m"]]
-            w, h = acq["size_px"]
+            arr = res.get("array")
+            if arr is not None and getattr(arr, "ndim", 0) >= 2:
+                h, w = int(arr.shape[0]), int(arr.shape[1])
+            else:
+                w, h = acq["size_px"]
             pm = (meta.get("pixel_m") or [None])[0]
             fw = pm * 1e6 * w if pm else self._field_um(acq)[0]
             fh = fw * h / w
@@ -241,7 +246,7 @@ class _ImagingMixin:
         from . import analysis, plan, render
         set_, acq = self._prepare(s)
         m = s.get("montage") or {}
-        nx, ny, _ = plan.montage_grid(s, self.prof)
+        nx, ny, _ = plan.montage_grid(s, self.prof, live_size_px=acq["size_px"])
         fw, fh = self._field_um(acq)
         ov = float(m.get("overlap", 0.15))
         sx, sy = plan.montage_step(fw, fh, ov, self.prof)          # whole multiples of the stage's grid (O7)

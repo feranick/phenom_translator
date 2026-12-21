@@ -181,7 +181,7 @@ PURE_UI_OVERRIDES = {
         "detectors": ["All", "Topo"],
         "acquire_sizes": [[960, 540], [1920, 1080], [3840, 2160], [7680, 4320]],
         "averaging": {"Live": 1, "Medium": 4, "High": 16, "Best": 32},
-        "stage_y_aspect": 0.5625,
+        "stage_y_aspect": "auto",
         "stage_y_sign": 1,
         "stage_step_settle_s": 0.45,
         "stage_angle_deg": 1.5,
@@ -299,9 +299,13 @@ def propose(discovery: dict) -> dict:
         cur_mm = float(p["limits"].get("max_move_mm", 5.0))
         p["limits"]["max_move_mm"] = 5.0 if cur_mm <= 0.0 else min(cur_mm, 10.0)
         p["limits"]["frames_max"] = min(int(p["limits"]["frames_max"]), 32)
-        gdir = (d.get("properties") or {}).get("UI.GalleryDir")
+        props_ui = d.get("properties") or {}
+        gdir = props_ui.get("UI.GalleryDir")
         if gdir:
             p.setdefault("ui", {})["gallery_dir"] = gdir
+        ac_sz = props_ui.get("UI.AcquireSizes")
+        if isinstance(ac_sz, list) and ac_sz and all(isinstance(x, (list, tuple)) and len(x) == 2 for x in ac_sz):
+            p.setdefault("ui", {})["acquire_sizes"] = [[int(x[0]), int(x[1])] for x in ac_sz]
         iid = (d.get("versions") or {}).get("instrument_id")
         if iid:
             p["instrument"]["instrument_id"] = iid

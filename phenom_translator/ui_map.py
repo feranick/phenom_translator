@@ -58,8 +58,10 @@ ACQUIRE_SIZES = (
 )
 
 # Stage U2 keyboard-step move constants (Phenom UI 1.10.6-rel shortcuts: Arrow = 50% field, Ctrl+Arrow = 10% field)
-DEFAULT_Y_ASPECT = 0.5625         # 9/16 viewport height/width ratio for Up/Down arrow steps (calibrated live in U2a)
-DEFAULT_Y_SIGN = 1                # +1: VK_UP moves stage +y (view up, matching XL J1); -1 if inverted
+# Phenom UI scales Up/Down steps with the live viewport height/width ratio (matching acquireSizeButton W×H:
+# 0.5625 for 16:9 e.g. 3840×2160, 0.625 for 16:10 e.g. 3840×2400 — verified live on BRKRSPC-SEM2 2026-12-21).
+DEFAULT_Y_ASPECT = 0.5625         # fallback when viewport acquire_size_px is unavailable
+DEFAULT_Y_SIGN = 1                # +1: VK_UP moves stage +y (verified live on BRKRSPC-SEM2 2026-12-21)
 DEFAULT_STEP_SETTLE_S = 0.45      # mechanical stage settle wait between arrow presses
 DEFAULT_STAGE_ANGLE_DEG = 1.5     # measured stage-to-image x-axis angle on BRKRSPC-SEM2 (2026-12-20)
 
@@ -175,6 +177,22 @@ def resolve_acquire_size(size_px, choices=None) -> tuple[tuple[int, int], str]:
     area = max(1, w * h)
     best = min(pool, key=lambda sz: (abs(sz[0] - w), abs(sz[0] * sz[1] - area)))
     return best, f"acquireSizeButton({best[0]}\u00d7{best[1]})"
+
+
+def viewport_y_aspect(state: dict | None, default: float = DEFAULT_Y_ASPECT) -> float:
+    """Live viewport height/width ratio from Phenom UI's `acquire_size_px` or `acquire_size_choices`.
+
+    Phenom User Interface scales BOTH its `acquireSizeButton(W×H)` presets (e.g. 3840×2160 on 16:9,
+    3840×2400 on 16:10) and its Up/Down arrow stage steps (`0.50 * FW * H / W`) to the live viewport aspect.
+    """
+    st = state or {}
+    sz = st.get("acquire_size_px")
+    if not (isinstance(sz, (list, tuple)) and len(sz) == 2 and sz[0] and sz[1]):
+        choices = (st.get("presets") or {}).get("acquire_size_choices") or []
+        sz = choices[0] if choices and isinstance(choices[0], (list, tuple)) and len(choices[0]) == 2 else None
+    if isinstance(sz, (list, tuple)) and len(sz) == 2 and float(sz[0]) > 0 and float(sz[1]) > 0:
+        return float(sz[1]) / float(sz[0])
+    return float(default)
 
 
 # ---- Stage U2 keyboard-step move planner (Arrow = 50%, Ctrl+Arrow = 10%) --------------------------------------------
@@ -639,6 +657,7 @@ def parse_snapshot(nodes: list[dict]) -> dict:
         "averaging": presets.get("averaging"),
         "averaging_frames": presets.get("averaging_frames"),
         "acquire_size_px": presets.get("acquire_size_px"),
+        "y_aspect": round(viewport_y_aspect({"acquire_size_px": presets.get("acquire_size_px"), "presets": presets}), 6),
         "time_estimate_s": presets.get("time_estimate_s"),
         "drawer_open": presets.get("drawer_open", False),
         "presets": presets,

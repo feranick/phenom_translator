@@ -163,10 +163,14 @@ def test_classify_acquiring_autofocus_navcam_and_standby():
 
 
 def test_resolve_acquire_size_live_choices():
-    # Live UI choices override defaults (e.g. 16:10 3840x2400 seen on Standby screen)
+    # Live UI choices override defaults (e.g. 16:10 3840x2400 seen on Standby/RDP screen)
     sz, aid = ui_map.resolve_acquire_size([3840, 2160], choices=[[960, 600], [1920, 1200], [3840, 2400]])
     assert sz == (3840, 2400)
     assert aid == "acquireSizeButton(3840×2400)"
+    assert ui_map.viewport_y_aspect({"acquire_size_px": [3840, 2400]}) == pytest.approx(0.625)
+    assert ui_map.viewport_y_aspect({"acquire_size_px": [3840, 2160]}) == pytest.approx(0.5625)
+    assert ui_map.viewport_y_aspect({"presets": {"acquire_size_choices": [[960, 600]]}}) == pytest.approx(0.625)
+    assert ui_map.viewport_y_aspect({}) == pytest.approx(ui_map.DEFAULT_Y_ASPECT)
 
 
 def test_stage_u2_key_step_planner():

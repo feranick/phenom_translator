@@ -256,6 +256,14 @@ class UiAdapter(Adapter):
         st = self._call("set_presets", {"detector": str(detector)}, timeout_s=30.0)
         return str(st.get("detector") or detector)
 
+    def acquire_size_choices(self) -> list[list[int]]:
+        """Live `acquireSizeButton(W×H)` presets exposed by Phenom User Interface (tracks 16:9 / 16:10 viewport)."""
+        pre = (self._state().get("presets") or {})
+        choices = pre.get("acquire_size_choices")
+        if isinstance(choices, list) and choices:
+            return [list(x) for x in choices if isinstance(x, (list, tuple)) and len(x) == 2]
+        return [list(x) for x in ui_map.ACQUIRE_SIZES]
+
     def set_acquire_presets(self, *, averaging=None, size_px=None) -> dict:
         st = self._call("set_presets", {"averaging": averaging, "size_px": size_px}, timeout_s=20.0)
         return {"averaging": st.get("averaging"), "size_px": st.get("acquire_size_px")}
@@ -323,13 +331,23 @@ class UiAdapter(Adapter):
         prof = profile.load()
         ui = prof.get("ui") or {}
         hfw_rng = (prof.get("ranges") or {}).get("hfw_um") or [3.0, 2500.0]
+        raw_ya = ui.get("stage_y_aspect")
+        # "auto" (and unpinned legacy default 0.5625) tracks the live viewport's acquire_size_px height/width ratio
+        if raw_ya in (None, "", "auto") or (
+            not ui.get("stage_y_aspect_fixed")
+            and isinstance(raw_ya, (int, float))
+            and abs(float(raw_ya) - ui_map.DEFAULT_Y_ASPECT) < 1e-6
+        ):
+            ya = None
+        else:
+            ya = float(raw_ya)
         res = self._call(
             "move_stage",
             {
                 "x_m": float(x_m),
                 "y_m": float(y_m),
                 "mode": str(mode),
-                "y_aspect": float(ui.get("stage_y_aspect", ui_map.DEFAULT_Y_ASPECT)),
+                "y_aspect": ya,
                 "y_sign": int(ui.get("stage_y_sign", ui_map.DEFAULT_Y_SIGN)),
                 "settle_s": float(ui.get("stage_step_settle_s", ui_map.DEFAULT_STEP_SETTLE_S)),
                 "hfw_range_um": [float(hfw_rng[0]), float(hfw_rng[1])],

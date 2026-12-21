@@ -69,9 +69,12 @@ def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[floa
     sx, sy = fw * (1 - overlap), fh * (1 - overlap)
     ui = (prof or {}).get("ui")
     if ui and not (prof.get("capabilities") or {}).get("direct_wd", True):
-        ya = float(ui.get("stage_y_aspect", 0.5625))
+        raw_ya = ui.get("stage_y_aspect")
+        if ui.get("stage_y_aspect_fixed") and isinstance(raw_ya, (int, float)):
+            qy = 0.10 * fw * float(raw_ya)
+        else:
+            qy = 0.10 * fh
         qx = 0.10 * fw
-        qy = 0.10 * fw * ya
         sx = qx * math.floor(sx / qx + 1e-6) if qx > 0 else sx
         sy = qy * math.floor(sy / qy + 1e-6) if qy > 0 else sy
         return sx, sy
@@ -83,16 +86,19 @@ def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[floa
     return sx, sy
 
 
-def montage_grid(s: dict, prof: dict) -> tuple[int, int, tuple[float, float]]:
+def montage_grid(s: dict, prof: dict, *, live_size_px=None) -> tuple[int, int, tuple[float, float]]:
     """(nx, ny, (width_um, height_um)) of a montage."""
     m, acq = s.get("montage") or {}, s.get("acquire") or {}
-    raw_sz = acq.get("size_px") or [1024, 1024]
-    ui = (prof or {}).get("ui")
-    if ui and ui.get("acquire_sizes"):
-        from . import ui_map
-        w_px, h_px = ui_map.resolve_acquire_size(raw_sz, choices=ui["acquire_sizes"])[0]
+    if live_size_px is not None:
+        w_px, h_px = int(live_size_px[0]), int(live_size_px[1])
     else:
-        w_px, h_px = raw_sz
+        raw_sz = acq.get("size_px") or [1024, 1024]
+        ui = (prof or {}).get("ui")
+        if ui and ui.get("acquire_sizes"):
+            from . import ui_map
+            w_px, h_px = ui_map.resolve_acquire_size(raw_sz, choices=ui["acquire_sizes"])[0]
+        else:
+            w_px, h_px = raw_sz
     fw = hfw_um(acq, prof)
     fh = fw * h_px / w_px
     step_x, step_y = montage_step(fw, fh, m.get("overlap", 0.15), prof)

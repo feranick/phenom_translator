@@ -888,7 +888,7 @@ class WinPureBackend:
             "fei_stage_m": list(self._last_fei_pos_m) if self._last_fei_pos_m else None,
         }
 
-    def move_stage(self, x_m: float, y_m: float, *, y_aspect: float = ui_map.DEFAULT_Y_ASPECT,
+    def move_stage(self, x_m: float, y_m: float, *, y_aspect: float | None = None,
                    y_sign: int = ui_map.DEFAULT_Y_SIGN, settle_s: float = ui_map.DEFAULT_STEP_SETTLE_S,
                    hfw_range_um: tuple[float, float] = (3.0, 2500.0), allow_hfw_zoom: bool = True,
                    abort_check=None, publish=None, timeout_s: float = 120.0) -> dict:
@@ -900,6 +900,7 @@ class WinPureBackend:
         orig_hfw_m = st0.get("hfw_m")
         if not orig_hfw_m or orig_hfw_m <= 0:
             raise RuntimeError("cannot move stage: live field width (FW) could not be read from the databar")
+        eff_y_aspect = float(y_aspect) if y_aspect is not None else ui_map.viewport_y_aspect(st0)
 
         dx_um = (float(x_m) - self._pos_m[0]) * 1e6
         dy_um = (float(y_m) - self._pos_m[1]) * 1e6
@@ -910,12 +911,13 @@ class WinPureBackend:
                 "y_m": self._pos_m[1],
                 "steps_sent": 0,
                 "hfw_changed": False,
+                "y_aspect": round(eff_y_aspect, 6),
                 "seconds": 0.0,
             }
 
         passes = ui_map.plan_move_passes(
             dx_um, dy_um, orig_hfw_m * 1e6,
-            y_aspect=y_aspect, y_sign=y_sign,
+            y_aspect=eff_y_aspect, y_sign=y_sign,
             hfw_range_um=hfw_range_um, allow_hfw_zoom=allow_hfw_zoom,
         )
         steps_sent = 0
@@ -934,7 +936,7 @@ class WinPureBackend:
                 # Re-plan exact steps at the actual live databar FW (immune to WD-clamped HFW limits)
                 rem_dx = (float(x_m) - self._pos_m[0]) * 1e6
                 rem_dy = (float(y_m) - self._pos_m[1]) * 1e6
-                steps, _ = ui_map._plan_at_hfw(rem_dx, rem_dy, cur_hfw_m * 1e6, y_aspect=y_aspect, y_sign=y_sign)
+                steps, _ = ui_map._plan_at_hfw(rem_dx, rem_dy, cur_hfw_m * 1e6, y_aspect=eff_y_aspect, y_sign=y_sign)
                 if not steps:
                     continue
                 w = self._window()
@@ -951,7 +953,7 @@ class WinPureBackend:
                         self.win.send_ctrl_key(vk, extended=True)
                     else:
                         self.win.send_key(vk, extended=True)
-                    sdx, sdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=y_aspect, y_sign=y_sign)
+                    sdx, sdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=eff_y_aspect, y_sign=y_sign)
                     self._pos_m[0] = round(self._pos_m[0] + sdx, 9)
                     self._pos_m[1] = round(self._pos_m[1] + sdy, 9)
                     steps_sent += 1
@@ -977,6 +979,7 @@ class WinPureBackend:
             "y_m": self._pos_m[1],
             "steps_sent": steps_sent,
             "hfw_changed": hfw_changed,
+            "y_aspect": round(eff_y_aspect, 6),
             "seconds": round(time.monotonic() - t0, 2),
         }
 

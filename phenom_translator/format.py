@@ -656,7 +656,13 @@ def _cross_checks(kind, s, prof, errors, warnings):
                 errors.append(f"montage: its corners are {math.hypot(*ext) / 2000:.2f} mm from home, beyond "
                               f"limits.max_move_mm {lim['max_move_mm']} mm")
             acq = s.get("acquire") or {}
-            w_px, h_px = acq.get("size_px") or [1024, 1024]
+            raw_sz = acq.get("size_px") or [1024, 1024]
+            ui = (prof or {}).get("ui")
+            if ui and ui.get("acquire_sizes"):
+                from . import ui_map
+                w_px, h_px = ui_map.resolve_acquire_size(raw_sz, choices=ui["acquire_sizes"])[0]
+            else:
+                w_px, h_px = raw_sz
             fw = plan.hfw_um(acq, prof)
             q = float(prof["ranges"].get("stage_step_um") or 0)
             ovl = m.get("overlap", 0.15)
