@@ -21,6 +21,13 @@ ELEMENTS = ("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe
 DETECTORS = ("All", "A", "B", "C", "D", "NorthSouth", "EastWest", "Sed", "Mix")
 
 
+def _detectors(p):
+    ui_det = ((p or {}).get("ui") or {}).get("detectors")
+    if ui_det:
+        return tuple(ui_det)
+    return DETECTORS
+
+
 class _Lim:
     """A bound that is a profile limit: its message names it (`limits.frames_max`), so a facility user's refusal is
     said in the policy's words (2026-12-09: "above the maximum 4" did not say it was the facility's cap)."""
@@ -142,7 +149,7 @@ BLOCKS = {
         "emission": F("choice", "emission current preset", choices=lambda p: tuple(p["presets"]["emission_ua"])),
         "charge_reduction": F("choice", "vacuum charge reduction (slow)",
                               choices=("Off", "Low", "High")),
-        "detector": F("choice", "BSD (All, a segment, NorthSouth, EastWest), Sed, Mix", choices=DETECTORS),
+        "detector": F("choice", "BSD (All, a segment, NorthSouth, EastWest), Sed, Mix", choices=_detectors),
         "wd_mm": F("number", "working distance (focus)", unit="mm",
                    lo=lambda p: p["ranges"]["wd_mm"][0], hi=lambda p: p["ranges"]["wd_mm"][1]),
         "auto_contrast": F("bool", "auto contrast first (default: on a detector change)"),
@@ -323,8 +330,14 @@ def study_format(prof: dict) -> dict:
 
 
 def available(kind: str, prof: dict) -> tuple[bool, str | None]:
-    if KINDS[kind].get("eds") and not prof["edx"].get("enabled", True):
+    if KINDS[kind].get("eds") and not profile_mod.cap(prof, "eds"):
         return False, "EDS is turned off in the profile (edx.enabled)"
+    if kind in ("move", "montage") and not profile_mod.cap(prof, "stage_moves"):
+        return False, "stage moves are not enabled on this instrument profile (capabilities.stage_moves)"
+    if kind == "navcam" and not (profile_mod.cap(prof, "navcam_capture") or profile_mod.cap(prof, "navcam_overview")):
+        return False, "NavCam capture is not enabled on this instrument profile (capabilities.navcam_capture)"
+    if kind == "wake" and not profile_mod.cap(prof, "wake"):
+        return False, "remote wake is not enabled on this instrument profile (capabilities.wake): wake at the microscope"
     return True, None
 
 
@@ -462,6 +475,42 @@ def _cross_checks(kind, s, prof, errors, warnings):
     if (kind in ("eds_point", "eds_grid") or mgrid) and eds is None:
         warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
         eds = {}
+    if kind == "image" and s.get("points") and not profile_mod.cap(prof, "stage_moves"):
+        errors.append("image.points requires stage moves, which are disabled in this profile (capabilities.stage_moves)")
+    if kind == "particles" and eds is not None and not profile_mod.cap(prof, "eds"):
+        errors.append("particles.eds: EDS is turned off in the profile (edx.enabled)")
+    if "charge_reduction" in setup and not profile_mod.cap(prof, "charge_reduction"):
+        errors.append("setup.charge_reduction is not available on this instrument profile (capabilities.charge_reduction)")
+    if "wd_mm" in setup and not profile_mod.cap(prof, "direct_wd"):
+        errors.append("setup.wd_mm is not available on this instrument profile (use focus.mode auto)")
+    if "kv" in setup and not profile_mod.cap(prof, "continuous_kv"):
+        v_kv = resolve_kv(setup["kv"], prof)
+        kv_vals = sorted(set(prof["presets"]["kv"].values()))
+        if kv_vals and min(abs(v_kv - x) for x in kv_vals) > 0.35:
+            errors.append(f"setup.kv {v_kv} kV is not one of this instrument's presets ({', '.join(f'{x:g} kV' for x in kv_vals)})")
+    if "spot" in setup and not profile_mod.cap(prof, "continuous_spot"):
+        v_sp = resolve_spot(setup["spot"], prof)
+        sp_vals = sorted(set(prof["presets"]["spot"].values()))
+        if sp_vals and min(abs(v_sp - x) for x in sp_vals) > 0.2:
+            errors.append("setup.spot must match one of this instrument's presets ("
+                          + ", ".join(f"{k} {x:g}" for k, x in prof["presets"]["spot"].items()) + ")")
+    fo_mode = (s.get("focus") or {}).get("mode")
+    if fo_mode in ("curve", "fixed_wd", "fine") and not profile_mod.cap(prof, "direct_wd"):
+        errors.append(f"focus.mode {fo_mode!r} is not available on this instrument profile: use 'auto' or 'none'")
+    if acq.get("hdr") and not profile_mod.cap(prof, "direct_cb"):
+        errors.append("acquire.hdr is not available in UI mode")
+    if (acq.get("scan_scale") not in (None, 1.0) or acq.get("scan_center") not in (None, [0.0, 0.0])) and not profile_mod.cap(prof, "direct_wd"):
+        errors.append("acquire.scan_center / scan_scale sub-fields are not available in UI mode")
+    if kind == "select" and (s.get("select") or {}).get("device") == "NavCam" and not profile_mod.cap(prof, "navcam_capture"):
+        errors.append("select.device NavCam is not available on this instrument profile (only Sem from NavCam)")
+    if kind == "calibration":
+        ct = (s.get("calibration") or {}).get("target")
+        if ct == "stage_repeatability" and not profile_mod.cap(prof, "stage_moves"):
+            errors.append("calibration target stage_repeatability requires stage moves (capabilities.stage_moves)")
+        if ct == "navcam_offset" and not profile_mod.cap(prof, "navcam_overview"):
+            errors.append("calibration target navcam_offset requires NavCam overview (capabilities.navcam_overview)")
+        if ct in ("eds_energy", "light_elements") and not profile_mod.cap(prof, "eds"):
+            errors.append(f"calibration target {ct} requires EDS (edx.enabled)")
     # beam settings against the caps a person set
     if "topo" in setup:
         if setup.get("detector") != "Mix" or "sed_fraction" in setup:

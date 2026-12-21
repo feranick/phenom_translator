@@ -63,7 +63,8 @@ class Panel(webpanel.NetPanel):
         """The window's buttons, every second on its thread (never waits): for an admin, Unload sample while the
         sample is under the SEM or the NavCam, Load sample while it is at the loading position, from the reads the
         window already has; none otherwise (labt hides them while a request runs)."""
-        if self._admin is not True:
+        from . import config
+        if self._admin is not True or config.mode() == "ui":
             return []
         r = getattr(self.src, "reader", None)
         if r is None:
@@ -121,19 +122,28 @@ class Panel(webpanel.NetPanel):
 
 def main(port: int | None = None, network_host: str | None = None, console: bool = False) -> int:
     """`phnt session` (the window) or `phnt session --no-window` (the line printed)."""
-    from lab_translator import sessions
-    from . import lifecycle
+    from lab_translator import bridge as B, sessions
+    from . import config, lifecycle
     lifecycle.watch_exit()             # the installer's request to end (it may not see this process)
     try:
         ensure_cert()                  # phnt's own certificate (cert.pem) adopted first: its fingerprint stays
     except Exception:  # noqa: BLE001 - labt makes one if it must; the window says what failed
         pass
     with_instructions()
+    ui_br = None
+    if config.mode() == "ui":
+        from . import ui_bridge
+        cl = ui_bridge.client(config.ui_bridge_dir())
+        if not cl.alive()[0]:
+            ui_br, _ = ui_bridge.start_background(kind="session")
     p = Panel(1.0)
-    if console:
-        try:
+    try:
+        if console:
             return sessions.run_console(FAC, port, network_host, p)
-        finally:
-            p.close()
-    from lab_translator import sessionui
-    return sessionui.main(lambda: sessions.Session(FAC, port=port, network_host=network_host, panel=p), p)
+        from lab_translator import sessionui
+        return sessionui.main(lambda: sessions.Session(FAC, port=port, network_host=network_host, panel=p), p)
+    finally:
+        p.close()
+        if ui_br is not None:
+            from . import runner_lock
+            ui_br.end_when_free(holding=lambda: runner_lock.request_active() is not None)

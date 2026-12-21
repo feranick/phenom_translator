@@ -49,10 +49,14 @@ class _ImagingMixin:
                 hfw_um = near
             got = self.a.set_hfw(hfw_um * 1e-6)
             self.changed.add("hfw_m")
-            if abs(got * 1e6 - hfw_um) > 0.01 * hfw_um:
+            if abs(got * 1e6 - hfw_um) > max(0.01 * hfw_um, 1.5):
                 raise RuntimeError(f"HFW read back {got * 1e6:.2f} µm after setting {hfw_um} µm (the largest field "
                                    "depends on the WD)")
             set_["hfw_um"] = round(got * 1e6, 3)
+        if hasattr(self.a, "set_acquire_presets"):
+            self.changed.add("acquire_presets")
+            if acq["detector"] != (self.found or {}).get("detector"):
+                self.changed.add("view_detector")
         return acq
 
     def _acquire(self, acq: dict):
@@ -703,7 +707,11 @@ class _ImagingMixin:
         px = fw / acq["size_px"][0]
 
         def shot(tag, x, y):
-            pos = self.goto(x, y)
+            if profile.cap(self.prof, "stage_moves") or x != 0.0 or y != 0.0:
+                pos = self.goto(x, y)
+            else:
+                st_ = self.a.stage()
+                pos = {"at_um": [0.0, 0.0], "stage_mm": [round(st_["x_m"] * 1e3, 4), round(st_["y_m"] * 1e3, 4)]}
             res, dt = self._acquire(acq)
             files = self._save(f"{name}_{tag}", res, {"setup": set_, "acquire": acq, "point": pos})
             if res.get("array") is None:
@@ -728,25 +736,27 @@ class _ImagingMixin:
                 raise RuntimeError(f"no {pitch} µm grid found in the image ({why}): check the pitch, the field "
                                    "(several grid periods across) and the focus")
             meas = pitch / gp["period_px"]
-            d = 0.25 * fw
-            gx, px_, fx = shot("x", d, 0.0)
-            gy, py_, fy = shot("y", 0.0, d)
-            ax = analysis.phase_corr(g0, gx)
-            ay = analysis.phase_corr(g0, gy)
-            # what the image saw, in stage axes: the content moved (dx, dy) px, so the stage moved (-dx, +dy) px
-            # (stage +y is up in the image); compared with the move the stage read back (its own error is not the
-            # image's): scale and the angle between them
-            def axis(pc, p):
-                seen = (-pc["dx"] * meas, pc["dy"] * meas)
-                mv = (p["at_um"][0] - p0["at_um"][0], p["at_um"][1] - p0["at_um"][1])
-                ang = math.degrees(math.atan2(mv[0] * seen[1] - mv[1] * seen[0], mv[0] * seen[0] + mv[1] * seen[1]))
-                return {"moved_um": round(math.hypot(*mv), 3), "seen_um": round(math.hypot(*seen), 3),
-                        "scale": round(math.hypot(*seen) / max(math.hypot(*mv), 1e-9), 5), "angle_deg": round(ang, 3),
-                        "match": round(pc["strength"], 1)}
             out.update(grid={"pitch_um": pitch, **gp},
                        pixel_um_measured=round(meas, 6), pixel_scale_error=round(px / meas - 1, 5),
-                       stage_x=axis(ax, px_), stage_y=axis(ay, py_),
-                       files={"png": [f0.get("png"), fx.get("png"), fy.get("png")]})
+                       files={"png": [f0.get("png")]})
+            if profile.cap(self.prof, "stage_moves"):
+                d = 0.25 * fw
+                gx, px_, fx = shot("x", d, 0.0)
+                gy, py_, fy = shot("y", 0.0, d)
+                ax = analysis.phase_corr(g0, gx)
+                ay = analysis.phase_corr(g0, gy)
+                # what the image saw, in stage axes: the content moved (dx, dy) px, so the stage moved (-dx, +dy) px
+                # (stage +y is up in the image); compared with the move the stage read back (its own error is not the
+                # image's): scale and the angle between them
+                def axis(pc, p):
+                    seen = (-pc["dx"] * meas, pc["dy"] * meas)
+                    mv = (p["at_um"][0] - p0["at_um"][0], p["at_um"][1] - p0["at_um"][1])
+                    ang = math.degrees(math.atan2(mv[0] * seen[1] - mv[1] * seen[0], mv[0] * seen[0] + mv[1] * seen[1]))
+                    return {"moved_um": round(math.hypot(*mv), 3), "seen_um": round(math.hypot(*seen), 3),
+                            "scale": round(math.hypot(*seen) / max(math.hypot(*mv), 1e-9), 5), "angle_deg": round(ang, 3),
+                            "match": round(pc["strength"], 1)}
+                out.update(stage_x=axis(ax, px_), stage_y=axis(ay, py_),
+                           files={"png": [f0.get("png"), fx.get("png"), fy.get("png")]})
             note = []
             if abs(out["pixel_scale_error"]) > 0.02:
                 note.append(f"the reported pixel size is {out['pixel_scale_error'] * 100:+.1f} % off the grid's")

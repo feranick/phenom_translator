@@ -1228,6 +1228,68 @@ moves in the stage's frame, or turn the scan by 1.5° (the Rotation slider, unte
 phnt's montages do. The x step lands within 0.5-1 % of 0.5 FW in the image (0.7-6 µm), the stage's own step error
 or a slightly different scale; a montage with registration absorbs both.
 
+**Write probe at the Pure (2026-12-21, Nicola; `tools/probe_phenom_ui_write.ps1`, separate from the strictly read-only
+`probe_phenom_ui.ps1`).** Two interactive, operator-confirmed runs on `BRKRSPC-SEM2` (`PhenomUserInterface 1.10.6-rel`,
+2560×1440): run 1 (`write_BRKRSPC-SEM2_20261221_093927`, W0–W4) and run 2 (`write_BRKRSPC-SEM2_20261221_095452_w5`, W5),
+plus read-only snapshots of Standby (`ui_BRKRSPC-SEM2_20261221_100100_standby`) and Loadpos/ejected
+(`ui_BRKRSPC-SEM2_20261221_100232_loadpos`). Every control path needed for a UI adapter is now proven:
+
+- **Databar FW & Magnification (W1):** `ValuePattern.SetValue` alone updates only the text box (`844 → 928`, `830 → 747`)
+  without committing; focusing `PhenomUserInterface` + `SetFocus` on the `Edit` + Win32 `SendInput(Enter)` commits it
+  to the microscope (`FW 844 → 928 µm` updated `Mag 830 → 750 ×`; `Mag 830 → 747` snapped to `750 ×` and `FW 936 µm`),
+  and restores cleanly (`830 ×`, `844/842 µm`).
+- **Qt 5 QML quirk on UIA `Toggle()` / `Invoke()` (W2, W3, W5a):** UIA `InvokePattern.Invoke()` on toolbar buttons
+  (`SemContrastBrightnessButton`, `SemFocusButton`, `AcquireButton`) returns OK but does nothing (Qt Quick `MouseArea`
+  buttons). Similarly, background UIA `Toggle()` or `Invoke()` on offscreen `OperationalSettings` `CheckBox` presets
+  flips the QML checkbox state without calling the microscope backend (`Det.` stayed `BSD Full`). **Rule:** UIA is for
+  reading state and finding live bounding rectangles; every write uses real Win32 input (`SendInput` keys/clicks or
+  `SetValue` + `Enter`), with zero hardcoded pixel coordinates.
+- **Settings presets by open-drawer `'O'` + UIA-rect mouse click (W5b):** `SetForegroundWindow` + `Esc` (clears edit
+  focus) + `'O'` opens `OperationalSettings` cleanly (`offscreen=False`); clicking `detectorModeButton(Topo)` at its live
+  UIA `rect` center `(1259, 229)` switched the databar `BSD Full → BSD 45°` and clicking `detectorModeButton(All)`
+  restored `BSD Full`. Clicking `averagingButton(Live)` updated `Time estimate: 0:26 → 0:01` and clicking
+  `averagingButton(High)` restored `0:26`. Pressing `'O'` closes the drawer (`offscreen=True`). Every click verified
+  `WindowFromPoint` PID == `PhenomUserInterface` and saved/restored the user's cursor.
+- **Action buttons, completion signals, gallery TIFF and STOP/Abort (W5c–W5f):**
+  - `SemContrastBrightnessButton` click: transient slider text (`0.401`, ~1 s), contrast & brightness sliders update
+    (`0.60251 → 0.60244`, `0.40150 → 0.40134`).
+  - `SemFocusButton` click: `"Performing Auto Focus"`, `PhenomBusyIndicator`, and a visible `Cancel` button appear (~3.6 s);
+    WD updated `7.129 → 7.122 mm`.
+  - `AcquireButton` click: `AcquireButton` disappears, `TimedProgressIndicator` (`"Acquiring image"`, countdown `0:25 → 0:00`)
+    and a visible `Button 'Cancel'` (`Pane.TimedProgressIndicator`, `rect=[1306, 839, 74, 48]`) appear; after `27.9 s`
+    `AcquireButton` returns and `C:\Users\ferralis\Pictures\Ni-post-flash27.tiff` (`6.05 MB`, `stable=True`,
+    `FeiImage=True`) is found in <1 s.
+  - **Abort (W5f):** clicking the visible `Cancel` button mid-acquisition aborts cleanly with no partial/extra TIFF written
+    (`27` stayed the last file).
+  - **Polling cost during acquire:** a full ~93-node UIA tree walk slows to ~5–7 s while `PhenomUserInterface` is acquiring;
+    the real UI bridge must poll with targeted `FindFirst` lookups (`TimedProgressIndicator` / `AcquireButton` / `Cancel`)
+    and cache live state in `heartbeat.json` so polling and STOP stay sub-second.
+- **Local Win32 `SendInput` `Ctrl+Arrow` (W4):** `SetForegroundWindow` + 40-byte x64 `INPUT` `SendCtrlKey` (`VK_RIGHT` /
+  `VK_LEFT`, `win32_err=0`) moved ~10 % FW and returned (bypassing macOS RDP's `Ctrl+Arrow` capture). Note: W4/W5 ran in
+  an elevated PowerShell window; non-elevated `SendInput` vs `PhenomUserInterface` (normal user process) to be confirmed
+  in Stage U1 testing.
+- **Standby vs Loadpos vs Start (read-only snapshots, 2026-12-21):** all three produce the exact same 52-element UIA tree
+  (`LiveToolbar` has only `EjectButton` and `SettingsButton`, both `enabled=True, offscreen=False`; no `Databar`, no
+  `AcquireButton`, no `MoveToSemButton`). The UI adapter therefore has four unambiguous states: `LiveSem` (ready),
+  `Busy/Transitioning`, `LiveNavCam`, and `StandbyOrUnloaded` (`can_image=False`, never clicking `EjectButton`). Also
+  confirmed: `detectorModeButton(Sed)` and `(Mix)` are plain non-toggle `Button`s (this Pure is BSD-only: `All` and
+  `Topo`).
+
+**Architecture decision (2026-12-21, Nicola):** keep **one single `phnt` repository** supporting both instruments without
+forking or duplicating analysis/MCP/facility code:
+
+- **XL** keeps `PHNT_MODE=phenom` (`PhenomAdapter` over PyPhenom, completely untouched).
+- **Pure** adds `PHNT_MODE=ui` (`UiAdapter` talking to a desktop-session `lab_translator.bridge` process that drives
+  `PhenomUserInterface` via `comtypes` UIA reads + Win32 `SendInput` writes, plus `tifffile` / `FeiImage` XML ingestion).
+  If a PPI license is later purchased for the Pure, switching it to PyPhenom is just `PHNT_MODE=phenom`.
+- **Profile capabilities (`profile.json`):** `format.py` and `study_format()` gate unsupported capabilities per instrument
+  (`eds`, `stage_moves`, `navcam_overview`, `charge_reduction`, `sed`, `continuous_kv_spot`) so the Pure advertises only
+  the presets and study kinds it actually supports, with clear refusals otherwise.
+- **Two stages:** **Stage U1** (no stage movement: status/reads, presets, FW/Mag, autofocus, auto C/B, `image` at current
+  position, `focus`, `series`, `particles`, `calibration: grid`, `select` NavCam↔SEM, `Cancel`/STOP, `FeiImage` TIFF
+  reading, full mock UI tests) first; **Stage U2** (arrow / `Ctrl+Arrow` dead-reckoning + `FeiImage` `samplePosition`
+  readback + 1.5° stage-rotation compensation for `move`, `image.points`, and `montage`) after U1 is verified at the Pure.
+
 ## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2; started 2026-12-09)
 
 Nicola, 2026-12-09: follow the white paper's steps in order from step 0; leave labt alone and send what labt needs

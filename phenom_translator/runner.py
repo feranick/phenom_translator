@@ -627,9 +627,12 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         if ((need and "Sem" in need) or seds) and auto:
             tail.append("contrast and brightness are set automatically there"
                         + ("" if other else " and put back at the end"))
+        if not profile.cap(self.prof, "exclusive_lock"):
+            tail.append("Phenom UI is not locked during the run (avoid touching it at the PC)")
         end = ("kV and spot are put back at the end; the field width and WD stay as set under the "
                + ("SEM" if lefts[-1] == "Sem" else "NavCam")) if other else \
-            "kV, spot, field width and WD are put back at the end"
+            ("kV, spot and field width are put back at the end" if not profile.cap(self.prof, "direct_wd") else
+             "kV, spot, field width and WD are put back at the end")
         return (f"phnt request {self.id} on the {profile.instrument_name(self.prof)}: " + "; ".join(parts) + ". "
                 + "; ".join(tail) + f"; {end}. Go ahead?")
 
@@ -976,7 +979,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             # other device, so the ones set under this one stay
             self.changed -= {"wd_m", "hfw_m", "cb"}
             self.results["kept_under"] = self.leave_device
-        if "stage" in self.changed and self.home:
+        if "stage" in self.changed and self.home and profile.cap(self.prof, "stage_moves"):
             try:
                 st = self.a.move_to(*self.home)
                 # home with its image shift (the Phenom UI's last few µm): before 2026.12.05.10 the stage went back
@@ -989,17 +992,17 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
         back = self.leave_device or f.get("device")      # a select study's device, else the one found
-        if "device" in self.changed and back:
+        if "device" in self.changed and back and (back == "Sem" or profile.cap(self.prof, "navcam_capture")):
             try:
                 done["device"] = self.switch(back) if not self.stop.is_set() else self._switch_stopped(back)
             except Exception as e:  # noqa: BLE001
                 errors["device"] = f"{type(e).__name__}: {e}"
-        if "sed" in self.changed and f.get("sed") in ("Disabled", "Disabling"):
+        if "sed" in self.changed and f.get("sed") in ("Disabled", "Disabling") and profile.cap(self.prof, "sed"):
             try:
                 done["sed"] = self.a.sed_disable()
             except Exception as e:  # noqa: BLE001
                 errors["sed"] = f"{type(e).__name__}: {e}"
-        if "mix" in self.changed and f.get("mix"):
+        if "mix" in self.changed and f.get("mix") and profile.cap(self.prof, "sed"):
             try:
                 done["mix"] = self.a.set_mix_factors(f["mix"])
             except Exception as e:  # noqa: BLE001
@@ -1009,24 +1012,35 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 done["view_detector"] = self.a.set_view_detector(f["detector"])
             except Exception as e:  # noqa: BLE001
                 errors["view_detector"] = f"{type(e).__name__}: {e}"
-        if "charge_reduction" in self.changed and f.get("charge_reduction"):
+        if "charge_reduction" in self.changed and f.get("charge_reduction") and profile.cap(self.prof, "charge_reduction"):
             try:
                 done["charge_reduction"] = self.a.set_charge_reduction(f["charge_reduction"]).get("target")
             except Exception as e:  # noqa: BLE001
                 errors["charge_reduction"] = f"{type(e).__name__}: {e}"
-        if "cb" in self.changed and f.get("cb"):
+        if "cb" in self.changed and f.get("cb") and profile.cap(self.prof, "direct_cb"):
             try:
                 done["contrast_brightness"] = self.a.set_contrast_brightness(f["cb"]["contrast"],
                                                                              f["cb"]["brightness"])
             except Exception as e:  # noqa: BLE001
                 errors["contrast_brightness"] = f"{type(e).__name__}: {e}"
+        if "acquire_presets" in self.changed and hasattr(self.a, "set_acquire_presets"):
+            if f.get("averaging") is not None or f.get("acquire_size_px") is not None:
+                try:
+                    done["acquire_presets"] = self.a.set_acquire_presets(
+                        averaging=f.get("averaging"), size_px=f.get("acquire_size_px")
+                    )
+                except Exception as e:  # noqa: BLE001
+                    errors["acquire_presets"] = f"{type(e).__name__}: {e}"
         # the WD before the field: the widest field allowed depends on the WD (2026-12-03: the field 1.18 mm refused
         # with the WD still at 3.3 mm, where 0.73 mm was the most)
         # the field through hfw_safe: inside a survey the WD stays the stub's, where the field found may be too wide
         # (2026-12-04, M10a: "SetSEMHFW: (0.000835893) is out of range ... Max: 0.000770138" at WD 4.2 mm)
-        for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("wd_m", self.a.set_wd),
-                        ("hfw_m", self.hfw_safe)):
-            if key in self.changed:
+        restore_items = [("kv", self.a.set_kv), ("spot", self.a.set_spot)]
+        if profile.cap(self.prof, "direct_wd"):
+            restore_items.append(("wd_m", self.a.set_wd))
+        restore_items.append(("hfw_m", self.hfw_safe))
+        for key, fn in restore_items:
+            if key in self.changed and self.found.get(key) is not None:
                 try:
                     done[key] = fn(self.found[key])
                 except Exception as e:  # noqa: BLE001
@@ -1276,6 +1290,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                             "only; the operator, in the Phenom UI")
         elif self._waking:
             pass
+        elif st.get("instrument_mode") == "StandbyOrUnloaded":
+            problems.append("Phenom UI shows no live NavCam or SEM view (Standby or sample unloaded): load the sample "
+                            "or wake the microscope at the PC first")
         elif st.get("instrument_mode") != "Operational":
             problems.append(f"the instrument is in {st.get('instrument_mode')}: a wake study first wakes it (asked, a "
                             "few minutes), or the operator in the Phenom UI"

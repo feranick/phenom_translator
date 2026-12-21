@@ -103,6 +103,110 @@ LIMIT_BOUNDS = {"kv_max": (4.8, 20.5), "kv_max_sensitive": (4.8, 20.5), "spot_ma
                 "study_minutes_max": (1.0, 1440.0), "request_minutes_max": (1.0, 1440.0)}
 
 
+CAPABILITIES_DEFAULT = {
+    "eds": True,
+    "stage_moves": True,
+    "navcam_capture": True,
+    "navcam_overview": True,
+    "charge_reduction": True,
+    "sed": True,
+    "direct_wd": True,
+    "direct_cb": True,
+    "continuous_kv": True,
+    "continuous_spot": True,
+    "wake": True,
+    "exclusive_lock": True,
+    "survey": True,
+}
+
+# Stage U1 template for the Phenom Pure driven through Phenom User Interface 1.10.6-rel (`PHNT_MODE=ui`).
+PURE_UI_OVERRIDES = {
+    "source": "default (Phenom Pure UI)",
+    "instrument": {
+        "model": "Phenom Pure",
+        "name": "Phenom Pure",
+        "instrument_id": "MVE093710-60515-S",
+        "holder_type": 1,
+        "holder": "Pure Single Mount",
+        "features": ["Phenom Pure UI Automation"],
+        "door": "manual",
+    },
+    "capabilities": {
+        "eds": False,
+        "stage_moves": False,
+        "navcam_capture": False,
+        "navcam_overview": False,
+        "charge_reduction": False,
+        "sed": False,
+        "direct_wd": False,
+        "direct_cb": False,
+        "continuous_kv": False,
+        "continuous_spot": False,
+        "wake": False,
+        "exclusive_lock": False,
+        "survey": False,
+    },
+    "ranges": {
+        "kv": [5.3, 10.0],
+        "spot": [3.3, 4.3],
+        "wd_mm": [1.0, 30.0],
+        "hfw_um": [3.0, 2500.0],
+        "stage_x_mm": [-12.0, 12.0],
+        "stage_y_mm": [-12.0, 12.0],
+        "image_px_max": 7680,
+        "live_view_px": [960, 540],
+        "hfw_max_um_at_wd_mm": {},
+        "autofocus_false_end_mm": None,
+        "stage_step_um": 5.0,
+        "fine_by_image_shift": False,
+    },
+    "limits": {
+        "kv_max": 10.0,
+        "kv_max_sensitive": 5.3,
+        "spot_max": 4.3,
+        "spot_max_sensitive": 3.3,
+        "max_move_mm": 0.0,
+        "frames_max": 32,
+        "image_s_max": 180.0,
+    },
+    "presets": {
+        "kv": {"AllMaterials": 5.3, "HighResolution": 10.0},
+        "spot": {"Image": 3.3, "Point": 4.3},
+        "emission_ua": {"Nominal": 40.3},
+        "pressure_pa": {},
+    },
+    "edx": {"enabled": False, "detector": "none", "energy_correction_ev": {}},
+    "ui": {
+        "gallery_dir": None,
+        "detectors": ["All", "Topo"],
+        "acquire_sizes": [[960, 540], [1920, 1080], [3840, 2160], [7680, 4320]],
+        "averaging": {"Live": 1, "Medium": 4, "High": 16, "Best": 32},
+    },
+    "timing": {
+        "image_overhead_s": 2.5,
+        "dwell_default_us": 0.2,
+        "autofocus_s": 4.0,
+        "navcam_s": 30.0,
+    },
+}
+
+
+def cap(prof: dict | None, name: str) -> bool:
+    """Whether this instrument profile supports capability `name` (all True by default for XL profiles)."""
+    p = prof or {}
+    if name == "eds" and not (p.get("edx") or {}).get("enabled", True):
+        return False
+    caps = p.get("capabilities") or {}
+    if name in caps:
+        return bool(caps[name])
+    return bool(CAPABILITIES_DEFAULT.get(name, True))
+
+
+def pure_ui_default() -> dict:
+    """Fresh unreviewed default profile for the Phenom Pure under PHNT_MODE=ui."""
+    return _merge(DEFAULT, PURE_UI_OVERRIDES)
+
+
 def _merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
@@ -179,10 +283,27 @@ def proposed_path() -> Path:
 def propose(discovery: dict) -> dict:
     """A profile from a discovery (adapter.discover()) on top of the current profile; written next to the
     profile as profile.proposed.json. Limits are kept, except where the instrument's range is narrower."""
-    p = load()
+    d = discovery or {}
+    cur = load()
+    if d.get("backend") == "ui":
+        p = _merge(pure_ui_default(), {"limits": cur.get("limits") or {}})
+        # Keep Pure UI bounds intact when merging XL limits
+        p["limits"]["kv_max"] = min(float(p["limits"]["kv_max"]), 10.0)
+        p["limits"]["kv_max_sensitive"] = min(float(p["limits"]["kv_max_sensitive"]), p["limits"]["kv_max"])
+        p["limits"]["spot_max"] = min(float(p["limits"]["spot_max"]), 4.3)
+        p["limits"]["spot_max_sensitive"] = min(float(p["limits"]["spot_max_sensitive"]), p["limits"]["spot_max"])
+        p["limits"]["max_move_mm"] = 0.0
+        p["limits"]["frames_max"] = min(int(p["limits"]["frames_max"]), 32)
+        gdir = (d.get("properties") or {}).get("UI.GalleryDir")
+        if gdir:
+            p.setdefault("ui", {})["gallery_dir"] = gdir
+        iid = (d.get("versions") or {}).get("instrument_id")
+        if iid:
+            p["instrument"]["instrument_id"] = iid
+    else:
+        p = cur
     p["reviewed"], p["reviewed_at"], p["source"] = False, None, "proposed from discovery"
     p["proposed_at"] = _now()
-    d = discovery or {}
     h = d.get("holder") or {}
     p["instrument"].update({k: v for k, v in {"holder_type": h.get("type"), "holder": h.get("type_name"),
                                               "features": d.get("features")}.items() if v is not None})
@@ -200,13 +321,13 @@ def propose(discovery: dict) -> dict:
         lo, hi = (round(x * 1e6, 3) for x in hf["range_m"])
         r["hfw_um"] = [min(r["hfw_um"][0], lo), max(r["hfw_um"][1], hi)]
         wd_m = (d.get("wd") or {}).get("wd_m")
-        if wd_m:
+        if wd_m and d.get("backend") != "ui":
             seen = r.setdefault("hfw_max_um_at_wd_mm", {})
             seen[f"{wd_m * 1e3:.2f}"] = hi
     if (st := d.get("stroke")) and st.get("x_m"):
         r["stage_x_mm"] = [round(x * 1e3, 3) for x in st["x_m"]]
         r["stage_y_mm"] = [round(x * 1e3, 3) for x in st["y_m"]]
-    if (vm := d.get("viewing_mode")) and vm.get("size_px") and vm.get("scan_mode") == "Imaging":
+    if (vm := d.get("viewing_mode")) and vm.get("size_px") and vm.get("scan_mode") == "Imaging" and d.get("backend") != "ui":
         # not a spot's 128 x 128 (the UI's or phnt's)
         r["live_view_px"] = list(vm["size_px"])
     if d.get("licenses"):
@@ -496,10 +617,14 @@ def summary(p: dict) -> dict:
     """What study_format shows: the choices and limits, not the bookkeeping."""
     # the stage's grid and how its last µm are made: phnt's own business, not a study's choice
     rng = {k: v for k, v in p["ranges"].items() if k not in ("stage_step_um", "fine_by_image_shift")}
+    caps = p.get("capabilities")
+    ui = p.get("ui")
     return {"reviewed": p.get("reviewed", False), "instrument": p["instrument"], "ranges": rng,
             "limits": p["limits"], "presets": p["presets"], "edx": {k: v for k, v in p["edx"].items()
                                                                      if k != "energy_correction_ev"},
-            "licenses": p["licenses"]}
+            "licenses": p["licenses"],
+            **({"capabilities": caps} if caps and not all(caps.values()) else {}),
+            **({"ui": {k: v for k, v in ui.items() if k != "gallery_dir"}} if ui else {})}
 
 
 def _now() -> str:

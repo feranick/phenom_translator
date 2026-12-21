@@ -171,6 +171,10 @@ def main(argv=None) -> int:
     f = sub.add_parser("fake")
     f.add_argument("action", choices=["state", "set", "reset"])
     f.add_argument("pairs", nargs="*")
+    ub = sub.add_parser("ui-bridge", help="desktop-session UI Automation bridge for the Phenom Pure (PHNT_MODE=ui)")
+    ub.add_argument("--bridge", default=None, metavar="DIR", help="bridge folder (default: PHNT_UI_BRIDGE or live/ui_bridge)")
+    ub.add_argument("--gallery", default=None, metavar="DIR", help="Phenom gallery folder (default: PHNT_UI_GALLERY or ~/Pictures)")
+    ub.add_argument("--fake", action="store_true", help="serve the simulated Pure UI backend (tests / practice)")
     a = ap.parse_args(argv)
 
     if a.cmd == "panel":
@@ -192,6 +196,9 @@ def main(argv=None) -> int:
     if a.cmd == "session":
         from . import facility_session
         return facility_session.main(a.port, a.network_host, console=a.no_window)
+    if a.cmd == "ui-bridge":
+        from . import ui_bridge
+        return ui_bridge.main_serve(a.bridge, gallery_dir=a.gallery, fake=a.fake)
     if a.cmd == "admin-feed":
         from lab_translator import adminpanel
         from . import facility

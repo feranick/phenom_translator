@@ -1,0 +1,784 @@
+"""ui_win.py — Windows UI Automation + Win32 SendInput driver for Phenom User Interface 1.10.6-rel.
+
+Only imported on Windows inside the desktop-session bridge (`ui_bridge.py`). Uses:
+  - `comtypes` + `UIAutomationCore.dll` for cached subtree snapshots (reading state and live bounding rects) and fast
+    targeted `FindFirst` polls during acquisition/autofocus (full tree walks slow to 5-7 s while acquiring; targeted
+    lookups stay sub-second).
+  - 64-bit safe `ctypes` Win32 `SendInput` for keyboard shortcuts (`Esc`, `O`, `Enter`, `Arrow`, `Ctrl+Arrow`) and
+    UIA-rect-centered mouse clicks (with `WindowFromPoint` PID verification and cursor save/restore).
+
+Zero hardcoded pixel coordinates: every click target comes from the live UIA `BoundingRectangle` of a stable Qt
+AutomationId or QML class prefix, verified on BRKRSPC-SEM2 (2026-12-21, W0-W5).
+"""
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes as wt
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from . import ui_map
+
+# ---- Win32 constants & 64-bit safe SendInput structs ---------------------------------------------------------------
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+
+VK_RETURN = 0x0D
+VK_CONTROL = 0x11
+VK_ESCAPE = 0x1B
+VK_LEFT = 0x25
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+VK_O = 0x4F
+SW_RESTORE = 9
+
+ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_long),
+        ("dy", ctypes.c_long),
+        ("mouseData", ctypes.c_uint32),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_uint16),
+        ("wScan", ctypes.c_uint16),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", ctypes.c_uint32),
+        ("wParamL", ctypes.c_uint16),
+        ("wParamH", ctypes.c_uint16),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("u", _INPUT_UNION)]
+
+
+class AbortError(RuntimeError):
+    """Raised when an operation was stopped via the bridge abort flag."""
+
+
+class Win32Input:
+    """Thin ctypes wrapper for window discovery, focus, keyboard SendInput, and UIA-rect mouse clicks."""
+
+    def __init__(self):
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel32.GetCurrentThreadId.argtypes = []
+        self.kernel32.GetCurrentThreadId.restype = wt.DWORD
+        self.user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
+        self.user32.SendInput.restype = ctypes.c_uint
+        self.user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+        self.user32.MapVirtualKeyW.restype = ctypes.c_uint
+        self.user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.user32.SetCursorPos.restype = wt.BOOL
+        self.user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+        self.user32.GetCursorPos.restype = wt.BOOL
+        self.user32.WindowFromPoint.argtypes = [wt.POINT]
+        self.user32.WindowFromPoint.restype = wt.HWND
+        self.user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        self.user32.GetWindowThreadProcessId.restype = wt.DWORD
+        self.user32.GetForegroundWindow.argtypes = []
+        self.user32.GetForegroundWindow.restype = wt.HWND
+        self.user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+        self.user32.AttachThreadInput.restype = wt.BOOL
+        self.user32.BringWindowToTop.argtypes = [wt.HWND]
+        self.user32.BringWindowToTop.restype = wt.BOOL
+        self.user32.SetForegroundWindow.argtypes = [wt.HWND]
+        self.user32.SetForegroundWindow.restype = wt.BOOL
+        self.user32.IsIconic.argtypes = [wt.HWND]
+        self.user32.IsIconic.restype = wt.BOOL
+        self.user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+        self.user32.ShowWindow.restype = wt.BOOL
+
+    def find_window(self, process_name: str = "PhenomUserInterface", title_match: str = "Phenom") -> dict | None:
+        import psutil
+
+        procs: dict[int, dict] = {}
+        for p in psutil.process_iter(["pid", "name", "exe"]):
+            try:
+                nm = p.info.get("name") or ""
+                if process_name.lower() in nm.lower():
+                    procs[p.info["pid"]] = {"pid": p.info["pid"], "name": nm, "exe": p.info.get("exe")}
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        if not procs:
+            return None
+
+        found: list[dict] = []
+        enum_cb = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        def cb(hwnd, _lp):
+            if not self.user32.IsWindowVisible(hwnd):
+                return True
+            pid = wt.DWORD(0)
+            self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in procs:
+                return True
+            n = self.user32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(n + 1)
+            self.user32.GetWindowTextW(hwnd, buf, n + 1)
+            title = buf.value
+            if title_match and title_match.lower() not in title.lower() and not title:
+                return True
+            found.append({
+                "hwnd": int(hwnd),
+                "pid": int(pid.value),
+                "title": title,
+                "process": procs[pid.value]["name"],
+                "exe": procs[pid.value].get("exe"),
+                "minimized": bool(self.user32.IsIconic(hwnd)),
+            })
+            return True
+
+        self.user32.EnumWindows(enum_cb(cb), 0)
+        if not found:
+            return None
+        for w in found:
+            if title_match.lower() in w["title"].lower():
+                return w
+        return found[0]
+
+    def focus_window(self, hwnd: int) -> bool:
+        if self.user32.IsIconic(hwnd):
+            self.user32.ShowWindow(hwnd, SW_RESTORE)
+            time.sleep(0.15)
+        if self.user32.GetForegroundWindow() == hwnd:
+            return True
+        ok = bool(self.user32.SetForegroundWindow(hwnd))
+        if not ok or self.user32.GetForegroundWindow() != hwnd:
+            fg = self.user32.GetForegroundWindow()
+            cur_tid = self.kernel32.GetCurrentThreadId()
+            fg_tid = self.user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            attached = False
+            try:
+                if fg_tid and fg_tid != cur_tid:
+                    attached = bool(self.user32.AttachThreadInput(fg_tid, cur_tid, True))
+                self.user32.BringWindowToTop(hwnd)
+                ok = bool(self.user32.SetForegroundWindow(hwnd))
+            finally:
+                if attached:
+                    self.user32.AttachThreadInput(fg_tid, cur_tid, False)
+        time.sleep(0.2)
+        return ok or (self.user32.GetForegroundWindow() == hwnd)
+
+    def _key_input(self, vk: int, key_up: bool = False, extended: bool = False) -> _INPUT:
+        inp = _INPUT()
+        inp.type = INPUT_KEYBOARD
+        inp.u.ki.wVk = vk
+        inp.u.ki.wScan = self.user32.MapVirtualKeyW(vk, 0) & 0xFFFF
+        flags = 0
+        if extended:
+            flags |= KEYEVENTF_EXTENDEDKEY
+        if key_up:
+            flags |= KEYEVENTF_KEYUP
+        inp.u.ki.dwFlags = flags
+        return inp
+
+    def send_key(self, vk: int, extended: bool = False) -> int:
+        arr = (_INPUT * 2)(self._key_input(vk, False, extended), self._key_input(vk, True, extended))
+        sent = int(self.user32.SendInput(2, arr, ctypes.sizeof(_INPUT)))
+        if sent != 2:
+            err = ctypes.get_last_error()
+            raise RuntimeError(f"SendInput key 0x{vk:x} returned {sent}/2 (win32 error {err})")
+        return sent
+
+    def send_ctrl_key(self, vk: int, extended: bool = False) -> int:
+        arr = (_INPUT * 4)(
+            self._key_input(VK_CONTROL, False, False),
+            self._key_input(vk, False, extended),
+            self._key_input(vk, True, extended),
+            self._key_input(VK_CONTROL, True, False),
+        )
+        sent = int(self.user32.SendInput(4, arr, ctypes.sizeof(_INPUT)))
+        if sent != 4:
+            err = ctypes.get_last_error()
+            raise RuntimeError(f"SendInput Ctrl+0x{vk:x} returned {sent}/4 (win32 error {err})")
+        return sent
+
+    def click_screen(self, x: int, y: int, *, expected_pid: int | None = None) -> dict:
+        prev = wt.POINT()
+        had_prev = bool(self.user32.GetCursorPos(ctypes.byref(prev)))
+        self.user32.SetCursorPos(int(x), int(y))
+        time.sleep(0.04)
+        cur = wt.POINT()
+        self.user32.GetCursorPos(ctypes.byref(cur))
+        hpt = self.user32.WindowFromPoint(cur)
+        pt_pid = wt.DWORD(0)
+        if hpt:
+            self.user32.GetWindowThreadProcessId(hpt, ctypes.byref(pt_pid))
+
+        def _mouse(flags: int) -> int:
+            inp = _INPUT()
+            inp.type = INPUT_MOUSE
+            inp.u.mi.dwFlags = flags
+            return int(self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
+
+        s1 = _mouse(MOUSEEVENTF_MOVE)
+        time.sleep(0.04)
+        s2 = _mouse(MOUSEEVENTF_LEFTDOWN)
+        time.sleep(0.06)
+        s3 = _mouse(MOUSEEVENTF_LEFTUP)
+        total = s1 + s2 + s3
+        err = ctypes.get_last_error() if total != 3 else 0
+        if had_prev:
+            time.sleep(0.03)
+            self.user32.SetCursorPos(prev.x, prev.y)
+        info = {
+            "x": int(x), "y": int(y), "actual_x": int(cur.x), "actual_y": int(cur.y),
+            "point_pid": int(pt_pid.value), "sent": total, "win32_err": err,
+        }
+        if expected_pid is not None:
+            info["target_pid"] = int(expected_pid)
+            info["hit_target"] = int(pt_pid.value) == int(expected_pid)
+        if total != 3:
+            raise RuntimeError(f"SendInput mouse click at ({x},{y}) returned {total}/3 (win32 error {err})")
+        return info
+
+
+# ---- COM UI Automation reader ---------------------------------------------------------------------------------------
+_TOGGLE_STR = {0: "Off", 1: "On", 2: "Indeterminate"}
+_UIA_MOD_LOCK = threading.Lock()
+
+
+def _safe(fn, default=None):
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001
+        return default
+
+
+class UIAReader:
+    """Cached UIA subtree reader + fast targeted lookups for PhenomUserInterface (comtypes)."""
+
+    def __init__(self):
+        import comtypes
+        import comtypes.client
+
+        try:
+            comtypes.CoInitializeEx()
+        except OSError:
+            pass  # thread already initialized COM in another apartment mode; works as is
+        with _UIA_MOD_LOCK:
+            comtypes.client.GetModule("UIAutomationCore.dll")
+            from comtypes.gen import UIAutomationClient as U
+
+        self.U = U
+        self.auto = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+        self.ctypes = {
+            getattr(U, n): n[4:-13]
+            for n in dir(U)
+            if n.startswith("UIA_") and n.endswith("ControlTypeId")
+        }
+        self.P = {
+            n[4:-10]: getattr(U, n)
+            for n in dir(U)
+            if n.startswith("UIA_") and n.endswith("PropertyId")
+        }
+        self.cr = self.auto.CreateCacheRequest()
+        props = [
+            "Name", "AutomationId", "ControlType", "ClassName", "IsEnabled", "IsOffscreen",
+            "BoundingRectangle", "ValueValue", "ValueIsReadOnly", "ToggleToggleState",
+            "RangeValueValue", "RangeValueMinimum", "RangeValueMaximum",
+            "IsValuePatternAvailable", "IsTogglePatternAvailable", "IsInvokePatternAvailable",
+            "IsRangeValuePatternAvailable",
+        ]
+        for p in props:
+            if p in self.P:
+                _safe(lambda pid=self.P[p]: self.cr.AddProperty(pid))
+        self.cr.TreeScope = U.TreeScope_Subtree
+        self.cr.TreeFilter = self.auto.ControlViewCondition
+        self.shallow_cr = self.auto.CreateCacheRequest()
+        for p in ("Name", "AutomationId", "ControlType", "ClassName", "IsEnabled", "IsOffscreen", "BoundingRectangle"):
+            if p in self.P:
+                _safe(lambda pid=self.P[p]: self.shallow_cr.AddProperty(pid))
+        self.shallow_cr.TreeScope = U.TreeScope_Element | U.TreeScope_Children
+        self.shallow_cr.TreeFilter = self.auto.ControlViewCondition
+
+    def _node_dict(self, el, ancestry: str, full: bool = True) -> dict:
+        g = lambda n: _safe(lambda: el.GetCachedPropertyValue(self.P[n]))
+        ct = self.ctypes.get(g("ControlType"), str(g("ControlType") or ""))
+        cls = str(g("ClassName") or "")
+        cls_base = ui_map.strip_qml(cls)
+        aid = str(g("AutomationId") or "")
+        name = str(g("Name") or "")
+        rect_arr = None
+        r = _safe(lambda: el.CachedBoundingRectangle)
+        if r is not None and r.right > r.left and r.bottom > r.top:
+            rect_arr = [int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)]
+        nd: dict = {
+            "type": ct,
+            "name": name,
+            "id": aid,
+            "class": cls,
+            "class_base": cls_base,
+            "enabled": bool(g("IsEnabled")),
+            "offscreen": bool(g("IsOffscreen")),
+            "rect": rect_arr,
+            "ancestry": ancestry,
+        }
+        if full:
+            pats = []
+            for p in ("Invoke", "Value", "Toggle", "RangeValue"):
+                if g(f"Is{p}PatternAvailable"):
+                    pats.append(p)
+            nd["patterns"] = pats
+            if "Value" in pats:
+                v = g("ValueValue")
+                nd["value"] = "" if v is None else str(v)
+                nd["value_readonly"] = bool(g("ValueIsReadOnly"))
+            if "Toggle" in pats:
+                tv = g("ToggleToggleState")
+                nd["toggle"] = _TOGGLE_STR.get(tv, str(tv)) if tv is not None else None
+            if "RangeValue" in pats:
+                nd["range"] = {
+                    "value": g("RangeValueValue"),
+                    "min": g("RangeValueMinimum"),
+                    "max": g("RangeValueMaximum"),
+                }
+        return nd
+
+    def snapshot(self, hwnd: int, max_nodes: int = 2000) -> tuple[list[dict], list]:
+        """Single cross-process cached read of the Phenom UI tree. Returns `(nodes, elements)`."""
+        root = self.auto.ElementFromHandleBuildCache(hwnd, self.cr)
+        nodes: list[dict] = []
+        elems: list = []
+        stack = [(root, "")]
+        while stack and len(nodes) < max_nodes:
+            el, anc = stack.pop()
+            nd = self._node_dict(el, anc, full=True)
+            nodes.append(nd)
+            elems.append(el)
+            seg = f"{nd['type']}.{nd['class_base']}" + (f"#{nd['id']}" if nd["id"] else "")
+            next_anc = f"{anc}/{seg}" if anc else seg
+            kids = _safe(lambda e=el: e.GetCachedChildren())
+            if kids is not None:
+                for i in range(kids.Length - 1, -1, -1):
+                    stack.append((kids.GetElement(i), next_anc))
+        return nodes, elems
+
+    def set_value_and_focus(self, el, text: str) -> None:
+        vp = el.GetCurrentPattern(self.U.UIA_ValuePatternId).QueryInterface(self.U.IUIAutomationValuePattern)
+        vp.SetValue(str(text))
+
+    def focus_element(self, el) -> None:
+        el.SetFocus()
+
+    def find_cancel_rect(self, hwnd: int) -> list[int] | None:
+        """Fallback targeted FindFirst for a visible Cancel button (called only on STOP if not in shallow panes)."""
+        root = self.auto.ElementFromHandle(hwnd)
+        cond_cancel = self.auto.CreatePropertyCondition(self.P["Name"], "Cancel")
+        el_cancel = _safe(lambda: root.FindFirst(self.U.TreeScope_Descendants, cond_cancel))
+        if el_cancel is not None:
+            off = bool(_safe(lambda: el_cancel.CurrentIsOffscreen, True))
+            r = _safe(lambda: el_cancel.CurrentBoundingRectangle)
+            if not off and r is not None and r.right > r.left and r.bottom > r.top:
+                return [int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)]
+        return None
+
+    def fast_busy_poll(self, hwnd: int) -> dict:
+        """Fast shallow poll while Phenom UI is busy (acquiring / autofocus).
+
+        Avoids walking the full 93-node tree (which slows to 5-7 s mid-acquire on Qt5) by inspecting ONLY the
+        direct children of appWindow and the direct children of TimedProgressIndicator, PhenomBusyIndicator, and
+        LiveToolbar (verified on BRKRSPC-SEM2 W5: Cancel sits directly under the busy/progress indicator pane).
+        """
+        top = self.auto.ElementFromHandleBuildCache(hwnd, self.shallow_cr)
+        panes = _safe(lambda: top.GetCachedChildren())
+        acquire_visible = False
+        busy_kind = None
+        countdown = None
+        cancel_rect = None
+        if panes is not None:
+            for i in range(panes.Length):
+                pane = panes.GetElement(i)
+                cls = ui_map.strip_qml(_safe(lambda p=pane: p.GetCachedPropertyValue(self.P["ClassName"]), ""))
+                off = bool(_safe(lambda p=pane: p.GetCachedPropertyValue(self.P["IsOffscreen"]), False))
+                if off:
+                    continue
+                if cls in ("TimedProgressIndicator", "PhenomBusyIndicator"):
+                    busy_kind = "acquiring" if cls == "TimedProgressIndicator" else (busy_kind or "autofocus")
+                    sub = _safe(lambda p=pane: p.BuildUpdatedCache(self.shallow_cr))
+                    ch = _safe(lambda s=sub: s.GetCachedChildren()) if sub else None
+                    if ch is not None:
+                        for j in range(ch.Length):
+                            el = ch.GetElement(j)
+                            t = ui_map.norm_space(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["Name"]), ""))
+                            if cls == "TimedProgressIndicator" and re.fullmatch(r"\d+:\d{2}", t):
+                                countdown = t
+                            elif t.lower() in ("cancel", "stop", "abort"):
+                                coff = bool(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsOffscreen"]), True))
+                                r = _safe(lambda c=el: c.CachedBoundingRectangle)
+                                if not coff and r is not None and r.right > r.left and r.bottom > r.top:
+                                    cancel_rect = [int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)]
+                elif cls == "LiveToolbar":
+                    sub = _safe(lambda p=pane: p.BuildUpdatedCache(self.shallow_cr))
+                    ch = _safe(lambda s=sub: s.GetCachedChildren()) if sub else None
+                    if ch is not None:
+                        for j in range(ch.Length):
+                            bc = ui_map.strip_qml(_safe(lambda c=ch.GetElement(j): c.GetCachedPropertyValue(self.P["ClassName"]), ""))
+                            boff = bool(_safe(lambda c=ch.GetElement(j): c.GetCachedPropertyValue(self.P["IsOffscreen"]), True))
+                            ben = bool(_safe(lambda c=ch.GetElement(j): c.GetCachedPropertyValue(self.P["IsEnabled"]), False))
+                            if bc == "AcquireButton" and not boff and ben:
+                                acquire_visible = True
+
+        return {
+            "busy": busy_kind,
+            "acquire_visible": acquire_visible,
+            "cancel_rect": cancel_rect,
+            "countdown": countdown,
+        }
+
+
+# ---- High-level Pure UI backend -------------------------------------------------------------------------------------
+def _list_tiffs(folder: Path) -> dict[str, tuple[int, int]]:
+    out: dict[str, tuple[int, int]] = {}
+    if not folder.exists():
+        return out
+    for p in folder.rglob("*.tif*"):
+        if p.suffix.lower() not in (".tif", ".tiff") or not p.is_file():
+            continue
+        try:
+            st = p.stat()
+            out[str(p)] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue
+    return out
+
+
+class WinPureBackend:
+    """Drives PhenomUserInterface 1.10.6-rel on Windows from the interactive desktop session."""
+
+    mode = "ui"
+
+    def __init__(self, gallery_dir: str | Path, *, process_name: str = "PhenomUserInterface"):
+        self.gallery_dir = Path(gallery_dir)
+        self.process_name = process_name
+        self.win = Win32Input()
+        # IUIAutomation COM pointers belong to the thread apartment that created them:
+        # keep one UIAReader per thread (Bridge runs watch and verb handlers on separate threads).
+        self._uia_local = threading.local()
+
+    def _get_uia(self) -> UIAReader:
+        r = getattr(self._uia_local, "reader", None)
+        if r is None:
+            r = UIAReader()
+            self._uia_local.reader = r
+        return r
+
+    def _window(self) -> dict:
+        w = self.win.find_window(self.process_name)
+        if not w:
+            raise RuntimeError(f"{self.process_name} window not found in this desktop session")
+        return w
+
+    def info(self) -> dict:
+        w = self.win.find_window(self.process_name)
+        if not w:
+            return {"running": False, "reachable": False, "why": f"{self.process_name} is not open in this desktop session",
+                    "gallery_dir": str(self.gallery_dir)}
+        return {"running": True, "reachable": True, "pid": w["pid"], "title": w["title"],
+                "minimized": w["minimized"], "gallery_dir": str(self.gallery_dir)}
+
+    def _snapshot(self) -> tuple[dict, list[dict], list]:
+        w = self._window()
+        nodes, elems = self._get_uia().snapshot(w["hwnd"])
+        return w, nodes, elems
+
+    def read_state(self) -> dict:
+        w, nodes, _ = self._snapshot()
+        st = ui_map.parse_snapshot(nodes)
+        st["window_title"] = w["title"]
+        st["pid"] = w["pid"]
+        st["gallery_dir"] = str(self.gallery_dir)
+        return st
+
+    def _click_node(self, w: dict, node: dict) -> dict:
+        rect = node.get("rect")
+        if not rect or len(rect) < 4:
+            raise RuntimeError(f"UI control {node.get('id') or node.get('class_base')} has no bounding rect")
+        if node.get("offscreen"):
+            raise RuntimeError(f"UI control {node.get('id') or node.get('class_base')} is offscreen")
+        cx = int(rect[0] + rect[2] // 2)
+        cy = int(rect[1] + rect[3] // 2)
+        self.win.focus_window(w["hwnd"])
+        return self.win.click_screen(cx, cy, expected_pid=w["pid"])
+
+    def _set_drawer(self, want_open: bool) -> dict:
+        w, nodes, _ = self._snapshot()
+        st = ui_map.parse_snapshot(nodes)
+        if bool(st.get("drawer_open")) == want_open:
+            return st
+        for _ in range(2):
+            self.win.focus_window(w["hwnd"])
+            self.win.send_key(VK_ESCAPE)
+            time.sleep(0.1)
+            self.win.send_key(VK_O)
+            time.sleep(0.65)
+            _, nodes, _ = self._snapshot()
+            st = ui_map.parse_snapshot(nodes)
+            if bool(st.get("drawer_open")) == want_open:
+                return st
+        raise RuntimeError(f"could not {'open' if want_open else 'close'} OperationalSettings drawer with 'O'")
+
+    def set_presets(self, *, kv: float | None = None, spot: float | str | None = None,
+                    detector: str | None = None, averaging: int | str | None = None,
+                    size_px=None) -> dict:
+        st0 = self.read_state()
+        if st0["instrument_mode"] != "Operational" or st0["operational_mode"] != "LiveSem":
+            raise RuntimeError(f"cannot change presets in {st0['instrument_mode']} / {st0['operational_mode']}")
+
+        targets: list[tuple[str, str, float]] = []  # (kind, automation_id, settle_s)
+        want_kv = None
+        if kv is not None:
+            want_kv, aid = ui_map.resolve_kv_preset(kv)
+            if st0.get("kv") is None or abs(float(st0["kv"]) - want_kv) > 0.25:
+                targets.append(("kv", aid, 2.0))
+        if spot is not None:
+            sp_name, _, aid = ui_map.resolve_spot_preset(spot)
+            if (st0.get("spot_preset") or "").lower() != sp_name.lower():
+                targets.append(("spot", aid, 1.0))
+        if detector is not None:
+            det_name, aid = ui_map.resolve_detector_preset(detector)
+            if (st0.get("detector") or "").lower() != det_name.lower():
+                targets.append(("detector", aid, 1.8))
+        if averaging is not None:
+            avg_name, _, aid = ui_map.resolve_averaging_preset(averaging)
+            if (st0.get("averaging") or "").lower() != avg_name.lower():
+                targets.append(("averaging", aid, 0.5))
+        if size_px is not None:
+            sz, aid = ui_map.resolve_acquire_size(size_px)
+            if list(st0.get("acquire_size_px") or []) != list(sz):
+                targets.append(("size_px", aid, 0.5))
+
+        if not targets:
+            return st0
+
+        was_open = bool(st0.get("drawer_open"))
+        self._set_drawer(True)
+        try:
+            for kind, aid, settle in targets:
+                w, nodes, _ = self._snapshot()
+                nd = ui_map.find_preset(nodes, aid)
+                if nd is None:
+                    raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
+                self._click_node(w, nd)
+                time.sleep(settle)
+        finally:
+            if not was_open:
+                try:
+                    self._set_drawer(False)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        # Wait for kV ramp if high tension was changed (5.3 <-> 10 kV takes up to ~25 s)
+        if want_kv is not None and any(k == "kv" for k, _, _ in targets):
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 35.0:
+                st = self.read_state()
+                if st.get("kv") is not None and abs(float(st["kv"]) - want_kv) <= 0.35 and not st.get("busy"):
+                    return st
+                time.sleep(0.8)
+        return self.read_state()
+
+    def set_hfw(self, hfw_m: float) -> dict:
+        w, nodes, elems = self._snapshot()
+        ed = ui_map.find_databar_edits(nodes)
+        fw = ed.get("fw")
+        if fw is None:
+            raise RuntimeError("Databar FW Edit control not found (is Phenom in SEM live view?)")
+        idx = nodes.index(fw["node"])
+        el = elems[idx]
+        unit = (fw.get("unit") or "µm").strip().lower()
+        if "mm" in unit:
+            val_str = f"{hfw_m * 1e3:.3f}"
+        elif "nm" in unit:
+            val_str = f"{round(hfw_m * 1e9):d}"
+        else:
+            val_um = hfw_m * 1e6
+            val_str = f"{val_um:.1f}" if val_um < 100 else f"{round(val_um):d}"
+        uia = self._get_uia()
+        uia.set_value_and_focus(el, val_str)
+        time.sleep(0.15)
+        self.win.focus_window(w["hwnd"])
+        uia.focus_element(el)
+        time.sleep(0.15)
+        self.win.send_key(VK_RETURN)
+        time.sleep(1.2)
+        return self.read_state()
+
+    def auto_contrast(self) -> dict:
+        w, nodes, _ = self._snapshot()
+        btn = ui_map.find_button(nodes, "SemContrastBrightnessButton", visible_only=True)
+        if btn is None:
+            raise RuntimeError("SemContrastBrightnessButton not visible")
+        self._click_node(w, btn)
+        time.sleep(1.8)
+        return self.read_state()
+
+    def autofocus(self, *, abort_check=None, publish=None, timeout_s: float = 35.0) -> dict:
+        w, nodes, _ = self._snapshot()
+        btn = ui_map.find_button(nodes, "SemFocusButton", visible_only=True)
+        if btn is None:
+            raise RuntimeError("SemFocusButton not visible")
+        self._click_node(w, btn)
+        uia = self._get_uia()
+        t0 = time.monotonic()
+        seen_busy = False
+        quiet = 0
+        while time.monotonic() - t0 < timeout_s:
+            time.sleep(0.25)
+            p = uia.fast_busy_poll(w["hwnd"])
+            if abort_check and abort_check():
+                r = p.get("cancel_rect") or uia.find_cancel_rect(w["hwnd"])
+                if r:
+                    self.win.focus_window(w["hwnd"])
+                    self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2, expected_pid=w["pid"])
+                else:
+                    self.win.focus_window(w["hwnd"])
+                    self.win.send_key(VK_ESCAPE)
+                raise AbortError("autofocus cancelled")
+            if p.get("busy") == "autofocus":
+                seen_busy = True
+                quiet = 0
+                if publish:
+                    publish({"instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": "autofocus"})
+            else:
+                quiet += 1
+                if seen_busy and quiet >= 3:
+                    break
+                if not seen_busy and time.monotonic() - t0 >= 5.0:
+                    break
+        return self.read_state()
+
+    def acquire_sem(self, acq: dict, *, abort_check=None, publish=None, timeout_s: float = 150.0) -> dict:
+        # Apply requested detector / size / averaging presets via OperationalSettings
+        self.set_presets(
+            detector=acq.get("detector"),
+            size_px=acq.get("size_px"),
+            averaging=acq.get("frames"),
+        )
+        w, nodes, _ = self._snapshot()
+        btn = ui_map.find_button(nodes, "AcquireButton", visible_only=True)
+        if btn is None:
+            raise RuntimeError("AcquireButton not visible (is Phenom in SEM live view?)")
+
+        before_tiffs = _list_tiffs(self.gallery_dir)
+        t_wall = time.time()
+        t0 = time.monotonic()
+        self._click_node(w, btn)
+
+        uia = self._get_uia()
+        seen_busy = False
+        quiet = 0
+        last_pub = 0.0
+        while time.monotonic() - t0 < timeout_s:
+            time.sleep(0.25)
+            p = uia.fast_busy_poll(w["hwnd"])
+            if abort_check and abort_check():
+                r = p.get("cancel_rect") or uia.find_cancel_rect(w["hwnd"])
+                if r:
+                    self.win.focus_window(w["hwnd"])
+                    self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2, expected_pid=w["pid"])
+                else:
+                    self.win.focus_window(w["hwnd"])
+                    self.win.send_key(VK_ESCAPE)
+                # Wait briefly for AcquireButton to come back
+                t_c = time.monotonic()
+                while time.monotonic() - t_c < 15.0:
+                    time.sleep(0.25)
+                    if uia.fast_busy_poll(w["hwnd"]).get("acquire_visible"):
+                        break
+                raise AbortError("acquisition cancelled")
+            busy_now = (p.get("busy") == "acquiring") or (not p.get("acquire_visible"))
+            if busy_now:
+                seen_busy = True
+                quiet = 0
+                now = time.monotonic()
+                if publish and now - last_pub >= 1.0:
+                    publish({
+                        "instrument_mode": "Operational",
+                        "operational_mode": "AcquireSemImage",
+                        "busy": "acquiring",
+                        "countdown": p.get("countdown"),
+                    })
+                    last_pub = now
+            else:
+                quiet += 1
+                if seen_busy and quiet >= 3:
+                    break
+                if not seen_busy and time.monotonic() - t0 >= 6.0:
+                    break
+
+        # Locate the newly written TIFF and wait for stable size (500 ms)
+        found: Path | None = None
+        scan_t0 = time.monotonic()
+        while time.monotonic() - scan_t0 < 12.0:
+            after = _list_tiffs(self.gallery_dir)
+            new_paths = [
+                (Path(k), mtime_ns)
+                for k, (mtime_ns, sz) in after.items()
+                if (k not in before_tiffs or before_tiffs[k] != (mtime_ns, sz)) and mtime_ns >= int((t_wall - 2.0) * 1e9)
+            ]
+            if new_paths:
+                new_paths.sort(key=lambda pair: pair[1], reverse=True)
+                cand = new_paths[0][0]
+                sz1 = cand.stat().st_size
+                time.sleep(0.5)
+                sz2 = cand.stat().st_size
+                if sz1 > 0 and sz1 == sz2:
+                    found = cand
+                    break
+            time.sleep(0.5)
+        if found is None:
+            raise RuntimeError(f"Acquire finished but no new .tiff appeared in {self.gallery_dir}")
+        return {"tiff_path": str(found), "seconds": round(time.monotonic() - t0, 2)}
+
+    def select_sem(self, *, abort_check=None, publish=None, timeout_s: float = 100.0) -> dict:
+        w, nodes, _ = self._snapshot()
+        st = ui_map.parse_snapshot(nodes)
+        if st["operational_mode"] == "LiveSem":
+            return st
+        btn = ui_map.find_button(nodes, "MoveToSemButton", visible_only=True)
+        if btn is None:
+            raise RuntimeError(f"MoveToSemButton not visible (current state: {st['instrument_mode']}/{st['operational_mode']})")
+        self._click_node(w, btn)
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout_s:
+            if abort_check and abort_check():
+                raise AbortError("select SEM cancelled")
+            time.sleep(1.0)
+            st = self.read_state()
+            if publish:
+                publish({"instrument_mode": st["instrument_mode"], "operational_mode": st["operational_mode"],
+                         "busy": st.get("busy")})
+            if st["operational_mode"] == "LiveSem" and not st.get("busy"):
+                return st
+        raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for MoveToSem to reach LiveSem")

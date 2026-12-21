@@ -52,6 +52,19 @@ def tool_status() -> dict:
         return out
     if config.mode() == "fake":
         out["pyphenom"] = {"version": None, "note": "PHNT_MODE=fake: phnt's own XL, PyPhenom not used"}
+    elif config.mode() == "ui":
+        from . import ui_bridge
+        out["pyphenom"] = {"version": None, "note": "PHNT_MODE=ui: Phenom Pure over UI Automation, PyPhenom not used"}
+        cl = ui_bridge.client(config.ui_bridge_dir())
+        hb = cl.heartbeat()
+        ok, why = cl.alive(hb)
+        out["ui_bridge"] = {
+            "dir": str(config.ui_bridge_dir()),
+            "gallery_dir": str(config.ui_gallery_dir()),
+            "alive": ok,
+            "why": why,
+            **({k: hb.get(k) for k in ("state", "pid", "mode", "version", "verb")} if hb.get("present") else {}),
+        }
     else:
         out["pyphenom"] = adapter.find_pyphenom()[1]
     try:
@@ -460,7 +473,7 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     if gate:
         return {"ok": False, "error": "not runnable in this phase", "errors": gate}
     prof = profile.load()
-    if config.mode() == "phenom" and not prof.get("reviewed"):
+    if config.mode() in ("phenom", "ui") and not prof.get("reviewed"):
         return {"ok": False, "error": "the machine profile is not reviewed: a person imports it first "
                                       "(phnt profile import FILE --who NAME)"}
     holder = _runner().lock_holder()
@@ -939,7 +952,8 @@ def profile_show() -> dict:
 def profile_default() -> dict:
     if config.profile_path().exists():
         return {"ok": False, "error": f"{config.profile_path()} exists: edit it, or remove it first"}
-    profile.save(profile.load())
+    p = profile.pure_ui_default() if config.mode() == "ui" else profile.load()
+    profile.save(p)
     return {"ok": True, "profile": str(config.profile_path()), "reviewed": False}
 
 

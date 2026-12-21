@@ -136,6 +136,7 @@ class _FocusMixin:
             got = self.select_when_online(device)
             self.check()
             if device == "Sem":
+                from . import profile as _prof_mod
                 # J5 (.23, 2026-12-01): still no signal: a switch through PyPhenom leaves the SEM Blank (no scan);
                 # the UI's SetSEMViewingMode turns the scan on. phnt does that itself
                 self.results.setdefault("live_scan", []).append(self.a.start_live_scan())
@@ -143,14 +144,15 @@ class _FocusMixin:
                 # J5 (.24): the image taken at 22.7 Pa, the chamber pumping down after the switch (0.1 Pa later)
                 self.state(message="under the SEM: waiting for the vacuum to settle (up to 2 min)")
                 self.results.setdefault("vacuum_wait", []).append(self.wait_vacuum())
-                # J5 (.21): the WD was still the NavCam view's 3 mm (the sample in focus at ~10 mm): a switch through
-                # PyPhenom does not set the WD as the UI does. So: the WD last seen in focus for this holder, or a
-                # focus search; then the signal check
-                self.state(message="under the SEM: setting the WD (the one last in focus, or a focus search)")
-                self.results.setdefault("sem_focus", []).append(self.sem_focus_after_switch())
-                self._wd_coarse = True      # good to ~0.1 mm: enough over 200 µm, not for a narrower field
-                self.state(message="under the SEM: waiting for the image signal (up to 1 min)")
-                self.results.setdefault("signal_wait", []).append(self.wait_signal())
+                if _prof_mod.cap(self.prof, "direct_wd"):
+                    # J5 (.21): the WD was still the NavCam view's 3 mm (the sample in focus at ~10 mm): a switch through
+                    # PyPhenom does not set the WD as the UI does. So: the WD last seen in focus for this holder, or a
+                    # focus search; then the signal check
+                    self.state(message="under the SEM: setting the WD (the one last in focus, or a focus search)")
+                    self.results.setdefault("sem_focus", []).append(self.sem_focus_after_switch())
+                    self._wd_coarse = True      # good to ~0.1 mm: enough over 200 µm, not for a narrower field
+                    self.state(message="under the SEM: waiting for the image signal (up to 1 min)")
+                    self.results.setdefault("signal_wait", []).append(self.wait_signal())
         finally:
             if held:
                 self.a.exclusive_get(f"phnt: {self.id}")
@@ -585,9 +587,11 @@ class _FocusMixin:
         elif mode == "curve":
             got, out = self.focus_curve(f, s)
         else:
+            from . import profile as _prof_mod
             det = (s.get("setup") or {}).get("detector", "All")
             wd0 = self.a.wd()["wd_m"]
-            before = self._focus_check(det, "before")
+            direct_wd = _prof_mod.cap(self.prof, "direct_wd")
+            before = self._focus_check(det, "before") if direct_wd else None
             check_cb = None
             # a check image mostly white or black (the contrast set for something else) is judged after the
             # automatic contrast too (2026-12-04, the holder's trench: 89 % white, "still blurred" for a sharp focus)
@@ -613,7 +617,7 @@ class _FocusMixin:
             out = {"mode": mode, **({"check_auto_contrast": check_cb} if check_cb else {})}
             # the Phenom's result checked against the WD it started from (2026-12-03: from 11.97 mm on a sample it
             # stopped at 3.3 mm, its usual false end, and the images were blurred)
-            after = self._focus_check(det, "after")
+            after = self._focus_check(det, "after") if direct_wd else None
             false_end = self.prof["ranges"].get("autofocus_false_end_mm")
             at_false_end = bool(false_end) and abs(got * 1e3 - float(false_end)) < 0.05 and \
                 abs(got - wd0) * 1e3 > self.FOCUS_JUMP_MM

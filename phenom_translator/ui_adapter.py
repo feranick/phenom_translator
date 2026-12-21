@@ -1,0 +1,390 @@
+"""ui_adapter.py — Adapter implementation for the Phenom Pure over Windows UI Automation (`PHNT_MODE=ui`).
+
+Talks to the desktop-session bridge (`ui_bridge.py`, on `lab_translator.bridge`) so the CLI, MCP server, runner,
+and panels work identically from any session (including SSH), reusing all of phnt's existing analysis, schemas,
+preview rendering, panel, and facility layers while keeping the XL's PyPhenom adapter completely untouched.
+"""
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+
+from lab_translator import bridge as B
+
+from . import config, fei_tiff, ui_bridge, ui_map
+from .adapter import Adapter, AdapterError
+
+# Pure G6 approximate HFW range (m) when not exposed directly by UIA
+_PURE_HFW_RANGE_M = [3.0e-6, 2500.0e-6]
+_PURE_WD_RANGE_M = [1.0e-3, 30.0e-3]
+_PURE_KV_RANGE = [5.3, 10.0]
+_PURE_SPOT_RANGE = [3.3, 4.3]
+
+
+_LONG_VERBS = ("acquire_sem", "autofocus", "select_sem", "set_presets")
+
+
+class UiAdapter(Adapter):
+    """Phenom Pure driven through PhenomUserInterface via `ui_bridge` (Stage U1: no stage movement)."""
+
+    name = "ui"
+
+    def __init__(self, bridge_dir: str | Path | None = None):
+        self.bridge_dir = Path(bridge_dir) if bridge_dir else config.ui_bridge_dir()
+        self.client = ui_bridge.client(self.bridge_dir)
+        self._cache: dict | None = None
+        self._cache_at: float = 0.0
+        self._cache_ttl: float = 0.5
+        self._last_tiff_meta: dict = {}
+
+    # ---- Bridge communication & caching -----------------------------------------------------------------------------
+    def _invalidate(self) -> None:
+        self._cache = None
+        self._cache_at = 0.0
+
+    def _call(self, verb: str, args: dict | None = None, *, timeout_s: float = 30.0) -> dict:
+        try:
+            res = self.client.call(verb, args or {}, timeout_s=timeout_s)
+        except B.BridgeError as e:
+            raise AdapterError(str(e)) from e
+        except Exception as e:  # noqa: BLE001
+            raise AdapterError(f"Pure UI bridge ({verb}): {type(e).__name__}: {e}") from e
+        if verb == "status" or "instrument_mode" in res:
+            self._cache = dict(res)
+            self._cache_at = time.monotonic()
+        else:
+            self._invalidate()
+        return res
+
+    def _busy_heartbeat_state(self) -> dict | None:
+        hb = self.client.heartbeat()
+        if hb.get("present") and self.client.alive(hb)[0] and hb.get("state") == "busy" and hb.get("verb") in _LONG_VERBS:
+            inst = hb.get("instrument")
+            if isinstance(inst, dict) and inst.get("instrument_mode"):
+                return dict(inst)
+        return None
+
+    def _state(self, *, fresh: bool = False) -> dict:
+        now = time.monotonic()
+        if not fresh and self._cache is not None and (now - self._cache_at) < self._cache_ttl:
+            return self._cache
+        # If a long-running UI verb (acquire_sem / autofocus / select_sem) holds the bridge, read heartbeat.json
+        # instead of queueing behind it or contending with Qt UIA.
+        busy_inst = self._busy_heartbeat_state()
+        if busy_inst is not None:
+            self._cache = busy_inst
+            self._cache_at = now
+            return self._cache
+        return self._call("status", timeout_s=15.0)
+
+    def status(self, skip: dict | None = None) -> dict:
+        self._state(fresh=True)
+        return super().status(skip)
+
+    def quick(self, skip: dict | None = None) -> dict:
+        busy_inst = self._busy_heartbeat_state()
+        if busy_inst is not None:
+            self._cache = busy_inst
+            self._cache_at = time.monotonic()
+            return super().quick(skip)
+        self._state(fresh=True)
+        return super().quick(skip)
+
+    def as_found(self) -> dict:
+        self._state(fresh=True)
+        base = super().as_found()
+        st = self._state()
+        base["averaging"] = st.get("averaging")
+        base["acquire_size_px"] = list(st["acquire_size_px"]) if st.get("acquire_size_px") else None
+        return base
+
+    # ---- Tier 0 reads -----------------------------------------------------------------------------------------------
+    def versions(self) -> dict:
+        hb = self.client.heartbeat()
+        return {
+            "backend": "ui",
+            "bridge_version": hb.get("version"),
+            "bridge_mode": hb.get("mode"),
+            "application": self._last_tiff_meta.get("application_id") or "Phenom User Interface 1.10.6-rel",
+            "instrument_id": self._last_tiff_meta.get("instrument_id") or "MVE093710-60515-S",
+        }
+
+    def instrument_mode(self) -> str:
+        return str(self._state().get("instrument_mode") or "Unknown")
+
+    def operational_mode(self) -> str:
+        return str(self._state().get("operational_mode") or "Unavailable")
+
+    def sem_mode(self) -> str:
+        return str(self._state().get("sem_mode") or "Unknown")
+
+    def door(self) -> str:
+        # Phenom Pure door is manual and not exposed to UIA: only known closed when NavCam or SEM live view is active
+        st = self._state()
+        if st.get("instrument_mode") == "Operational" and st.get("operational_mode") in (
+            "LiveSem", "AcquireSemImage", "LiveNavCam", "SelectingSem", "SelectingNavCam"
+        ):
+            return "Closed"
+        return "Unknown"
+
+    def holder(self) -> dict:
+        st = self._state()
+        present = st.get("instrument_mode") == "Operational"
+        return {
+            "type": 1,
+            "type_name": "Pure Single Mount",
+            "id": self._last_tiff_meta.get("holder_id") or "pure-single",
+            "status": "Present" if present else "Unknown",
+        }
+
+    def stage(self) -> dict:
+        # Live stage coordinates are not exposed in UIA; report last FeiImage samplePosition when available
+        pos = self._last_tiff_meta.get("stage_m") or self._state().get("stage_m")
+        if pos and len(pos) == 2:
+            return {"mode": "FeiImage", "x_m": float(pos[0]), "y_m": float(pos[1])}
+        return {"mode": "Unknown", "x_m": 0.0, "y_m": 0.0}
+
+    def stroke(self) -> dict:
+        return {"x_m": [-0.012, 0.012], "y_m": [-0.012, 0.012]}
+
+    def hfw(self) -> dict:
+        st = self._state()
+        return {"hfw_m": st.get("hfw_m"), "range_m": list(_PURE_HFW_RANGE_M)}
+
+    def image_shift(self) -> dict:
+        sh = self._last_tiff_meta.get("beam_shift_m") or self._state().get("beam_shift_m") or [0.0, 0.0]
+        return {"xy_m": [float(sh[0]), float(sh[1])], "range_m": None}
+
+    def high_tension(self) -> dict:
+        return {"kv": self._state().get("kv"), "range_kv": list(_PURE_KV_RANGE)}
+
+    def spot(self) -> dict:
+        st = self._state()
+        return {"value": st.get("spot"), "preset": st.get("spot_preset"), "range": list(_PURE_SPOT_RANGE)}
+
+    def emission(self) -> dict:
+        return {"current_ua": 40.3}
+
+    def wd(self) -> dict:
+        return {"wd_m": self._state().get("wd_m"), "range_m": list(_PURE_WD_RANGE_M)}
+
+    def sed(self) -> dict:
+        return {"present": False, "state": "Absent"}
+
+    def charge_reduction(self) -> dict:
+        p = self._state().get("pressure_pa")
+        # Pure UI exposes pressure only, not charge-reduction stability target
+        return {"target": "Unknown", "pressure_pa": p, "stable": True if p is not None else None}
+
+    def exclusive(self) -> dict:
+        return {"held": False, "message": None, "supported": False}
+
+    def viewing_mode(self) -> dict:
+        st = self._state()
+        return {
+            "detector": st.get("detector") or "All",
+            "scan_mode": "Imaging" if st.get("operational_mode") == "LiveSem" else None,
+            "size_px": st.get("acquire_size_px"),
+            "averaging": st.get("averaging"),
+        }
+
+    def beam_blank(self) -> str:
+        return "Unblanked" if self.operational_mode() in ("LiveSem", "AcquireSemImage") else "Blanked"
+
+    def spectrometer(self) -> dict:
+        return {"present": False, "acquiring": False, "temperature_k": None}
+
+    def health(self) -> dict:
+        return {"SystemOK": self.instrument_mode() == "Operational"}
+
+    def licenses(self) -> dict:
+        return {}
+
+    def features(self) -> list:
+        return ["Phenom Pure UI Automation"]
+
+    def mix_factors(self) -> dict:
+        return {}
+
+    def contrast_brightness(self) -> dict:
+        sl = (self._state().get("sliders") or {})
+        out = {}
+        if sl.get("contrast") is not None:
+            out["contrast"] = float(sl["contrast"])
+        if sl.get("brightness") is not None:
+            out["brightness"] = float(sl["brightness"])
+        return out
+
+    def properties(self) -> dict:
+        st = self._state(fresh=True)
+        pre = st.get("presets") or {}
+        return {
+            "UI.Application": self.versions().get("application"),
+            "UI.GalleryDir": st.get("gallery_dir"),
+            "UI.KvPresets": pre.get("kv_choices") or [5.3, 10.0],
+            "UI.SpotPresets": pre.get("spot_choices") or ["Image", "Point"],
+            "UI.DetectorPresets": pre.get("detector_choices") or ["All", "Topo"],
+            "UI.AcquireSizes": pre.get("acquire_size_choices") or [list(x) for x in ui_map.ACQUIRE_SIZES],
+            "UI.AveragingPresets": pre.get("averaging_choices") or ["Live", "Medium", "High", "Best"],
+        }
+
+    # ---- Tier 1 imaging verbs ---------------------------------------------------------------------------------------
+    def exclusive_get(self, message: str):
+        # Phenom UI has no exclusive-access lock; runner's confirmation warns the operator not to touch the UI.
+        return None
+
+    def exclusive_release(self):
+        return None
+
+    def keep_awake(self):
+        return None
+
+    def set_kv(self, kv_: float) -> float:
+        st = self._call("set_presets", {"kv": float(kv_)}, timeout_s=45.0)
+        return float(st["kv"])
+
+    def set_spot(self, value: float) -> float:
+        st = self._call("set_presets", {"spot": float(value)}, timeout_s=20.0)
+        return float(st["spot"])
+
+    def set_view_detector(self, detector: str) -> str:
+        st = self._call("set_presets", {"detector": str(detector)}, timeout_s=20.0)
+        return str(st.get("detector") or detector)
+
+    def set_acquire_presets(self, *, averaging=None, size_px=None) -> dict:
+        st = self._call("set_presets", {"averaging": averaging, "size_px": size_px}, timeout_s=20.0)
+        return {"averaging": st.get("averaging"), "size_px": st.get("acquire_size_px")}
+
+    def set_hfw(self, hfw_m: float) -> float:
+        st = self._call("set_hfw", {"hfw_m": float(hfw_m)}, timeout_s=15.0)
+        if st.get("hfw_m") is None:
+            raise AdapterError("HFW could not be read back from the Phenom UI databar")
+        return float(st["hfw_m"])
+
+    def auto_contrast(self) -> dict:
+        st = self._call("auto_contrast", timeout_s=20.0)
+        sl = st.get("sliders") or {}
+        out = {}
+        if sl.get("contrast") is not None:
+            out["contrast"] = float(sl["contrast"])
+        if sl.get("brightness") is not None:
+            out["brightness"] = float(sl["brightness"])
+        return out
+
+    def autofocus(self, algorithm: str = "Auto") -> float:
+        st = self._call("autofocus", {"algorithm": algorithm}, timeout_s=45.0)
+        if st.get("wd_m") is None:
+            raise AdapterError("WD could not be read back after autofocus")
+        return float(st["wd_m"])
+
+    def abort(self):
+        ui_bridge.request_abort(self.bridge_dir, reason="STOP")
+
+    def autofocus_abort(self):
+        ui_bridge.request_abort(self.bridge_dir, reason="STOP autofocus")
+
+    def acquire_sem(self, acq: dict) -> dict:
+        res = self._call("acquire_sem", {"acq": dict(acq)}, timeout_s=180.0)
+        tiff_path = res.get("tiff_path")
+        if not tiff_path:
+            raise AdapterError("Pure UI bridge returned no TIFF path after acquisition")
+        out = fei_tiff.read_fei_tiff(tiff_path, crop=True)
+        if out.get("meta"):
+            self._last_tiff_meta = dict(out["meta"])
+        return out
+
+    def save(self, acq: dict, path) -> str:
+        dst = Path(path)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src = acq.get("tiff_path")
+        if src and Path(src).exists():
+            shutil.copy2(src, dst)
+            return str(dst)
+        if acq.get("array") is not None:
+            import tifffile
+
+            tifffile.imwrite(str(dst), acq["array"])
+            return str(dst)
+        raise AdapterError("no TIFF or image array to save")
+
+    # ---- Tier 2 (NavCam -> SEM only in Stage U1) --------------------------------------------------------------------
+    def select_device(self, device: str) -> str:
+        if device == "Sem":
+            st = self._call("select_sem", timeout_s=120.0)
+            return str(st.get("operational_mode") or "LiveSem")
+        raise AdapterError("Phenom Pure UI mode (Stage U1) only supports switching NavCam -> SEM")
+
+    def start_live_scan(self) -> dict:
+        st = self._state(fresh=True)
+        return {"sem_mode_before": st.get("sem_mode"), "scan_mode_before": "Imaging", "sem_mode": st.get("sem_mode")}
+
+    # ---- Unsupported operations in Stage U1 (clean, explicit refusals) ----------------------------------------------
+    def _unsupported(self, what: str) -> None:
+        raise AdapterError(f"{what} is not available in Phenom Pure UI mode (PHNT_MODE=ui, Stage U1)")
+
+    def set_wd(self, wd_m: float) -> float:
+        self._unsupported("direct WD setting (use focus.mode auto)")
+
+    def set_contrast_brightness(self, contrast: float, brightness: float) -> dict:
+        self._unsupported("direct contrast/brightness setting (use auto_contrast)")
+
+    def set_mix_factors(self, f: dict) -> dict:
+        self._unsupported("detector mix factors (use detector All or Topo)")
+
+    def set_charge_reduction(self, target: str) -> dict:
+        self._unsupported("charge reduction control")
+
+    def sed_enable(self) -> str:
+        self._unsupported("SED detector")
+
+    def sed_disable(self) -> str:
+        return "Absent"
+
+    def set_image_shift(self, x_m: float, y_m: float) -> None:
+        self._unsupported("beam image shift")
+
+    def move_to(self, x_m: float, y_m: float, mode: str = "backlash") -> dict:
+        self._unsupported("stage moves (planned for Stage U2)")
+
+    def stage_stop(self):
+        return None
+
+    def acquire_navcam(self, size_px, frames: int = 1) -> dict:
+        self._unsupported("NavCam image capture")
+
+    def navcam_overview(self) -> dict:
+        self._unsupported("NavCam overview")
+
+    def activate(self, timeout_s: float = 900.0) -> str:
+        self._unsupported("remote wake from Standby (wake at the Pure PC)")
+
+    def unload_sample(self, timeout_s: float = 180.0) -> str:
+        self._unsupported("remote sample unload (manual door: unload at the Pure PC)")
+
+    def open_door(self, timeout_s: float = 30.0) -> str:
+        self._unsupported("motorised door open (the Pure's door is manual)")
+
+    def close_door(self, timeout_s: float = 30.0) -> str:
+        self._unsupported("motorised door close (the Pure's door is manual)")
+
+    def load_sample(self):
+        self._unsupported("remote sample load (manual door: load at the Pure PC)")
+
+    def eds_spot(self, center, size_px=None) -> dict:
+        self._unsupported("EDS spectroscopy (the Pure has no EDS)")
+
+    def eds_scan(self, center=(0.0, 0.0), size_px=None) -> dict:
+        self._unsupported("EDS spectroscopy")
+
+    def eds_raster(self, center, scale: float) -> dict:
+        self._unsupported("EDS spectroscopy")
+
+    def eds_start(self, live_s: float, method: str = "phenom"):
+        self._unsupported("EDS spectroscopy")
+
+    def eds_acquiring(self) -> bool:
+        return False
+
+    def eds_get(self) -> dict:
+        self._unsupported("EDS spectroscopy")

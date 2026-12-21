@@ -438,10 +438,14 @@ def summarise(s: dict) -> tuple[dict, list]:
     imode, omode = s.get("instrument_mode"), s.get("operational_mode")
     live_sem = omode in ("LiveSem", "AcquireSemImage")
     if imode and imode != "Operational":
-        warnings.append(f"the instrument is in {imode}: it must be Operational to image"
-                        + (" (a wake study wakes it, asked first, a few minutes; or the operator, in the Phenom UI or "
-                           "with the button on the microscope)" if imode == "Standby" else
-                           " (the operator, in the Phenom UI)"))
+        warnings.append(
+            "the instrument is in StandbyOrUnloaded (no live NavCam or SEM view in the Phenom UI): load the sample "
+            "or wake the microscope at the PC" if imode == "StandbyOrUnloaded" else
+            f"the instrument is in {imode}: it must be Operational to image"
+            + (" (a wake study wakes it, asked first, a few minutes; or the operator, in the Phenom UI or "
+               "with the button on the microscope)" if imode == "Standby" else
+               " (the operator, in the Phenom UI)")
+        )
     elif omode in ("LiveNavCam", "AcquireNavCamImage"):
         # 2026-12-07: "select the SEM in the Phenom UI" sent a new chat to the UI, though any SEM study moves the
         # sample under the SEM itself (named in the question)
@@ -1034,4 +1038,7 @@ def get(mode: str | None = None) -> Adapter:
     if m == "fake":
         from .fake import FakeAdapter
         return FakeAdapter()
+    if m == "ui":
+        from .ui_adapter import UiAdapter
+        return UiAdapter()
     return PhenomAdapter(simulator=(m == "ppisim"))

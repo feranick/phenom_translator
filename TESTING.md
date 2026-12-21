@@ -987,6 +987,51 @@ verbose` shows two rules, Profiles `Domain,Private,Public`, Program `C:\Program 
 `...\python.exe`, LocalPort 8773. Then a facility user's chat connects through *phnt session* (U4), and starting
 `phnt session` from phnt PowerShell brings no Windows firewall question.
 
+## Phenom Pure UI Automation (Stage U1: `PHNT_MODE=ui`, 2026-12-21)
+
+Single-repo UI Automation backend for the Phenom Pure (without a PyPhenom license), driven through the desktop-session
+bridge (`phnt ui-bridge` or `phnt session` with `PHNT_MODE=ui`). Pre-requisite: `PhenomUserInterface` (1.10.6-rel) open
+and visible in the same Windows desktop session, `comtypes` installed (`pip install comtypes`), and `PHNT_MODE=ui` set.
+During a run, **do not touch the Phenom UI** (there is no exclusive-access lock in UI mode; the confirmation warns so).
+
+**U1a Non-elevated `SendInput` check.** Open a **normal** (non-Administrator) PowerShell on the Pure PC (`BRKRSPC-SEM2`)
+with `PhenomUserInterface` in Live SEM, and start `phnt ui-bridge --gallery "C:\Users\ferralis\Pictures"`. Pass:
+`SetValue` + `SendInput(Enter)` on databar FW, `Esc` + `'O'` drawer toggle, and UIA-rect mouse clicks succeed with zero
+`win32 error 5` (Access Denied / UIPI). If `PhenomUserInterface` runs elevated, note that `phnt ui-bridge` / `phnt session`
+must match its elevation.
+
+**U1b Bridge, `instrument status`/`discover`, and state classification.** With `phnt ui-bridge` running on the Pure PC,
+run `phnt status`, `phnt instrument status`, and `phnt instrument discover` (locally or from the Mac over SSH with
+`PHNT_MODE=ui`). Review and import the proposed Pure profile (`phnt profile import <proposal.json>`). Pass: `phnt status`
+shows the live `ui_bridge` heartbeat; `instrument status` reads kV, spot preset, BSD detector, HFW, WD, pressure, and
+`can_image: true` in Live SEM; in Live NavCam it reports `LiveNavCam` (`can_image: false`); in **Standby** and **Loadpos**
+it reports `StandbyOrUnloaded` (`can_image: false`) and never clicks `EjectButton`.
+
+**U1c Single `image`, detector/kV change, `FeiImage` TIFF, and full restore.** From Live SEM (e.g. 10 kV, Point, BSD Full,
+844 µm FW), run an `image` study at `5.3 kV`, `spot: "Image"`, `detector: "Topo"`, `hfw_um: 500`, `size_px: [1920, 1080]`,
+`frames: 4`. Pass: the confirmation warns that the Phenom UI is not locked; the drawer opens with `'O'`, selects 5 kV,
+Image, BSD Topo, Medium, 1920×1080, closes with `'O'`, sets FW to 500 µm, clicks `AcquireButton`, and picks up the new
+LZW-compressed TIFF from `C:\Users\ferralis\Pictures`. `preview.png` has the burned-in databar cropped cleanly via
+`cropHint`; `results.json` metadata (`pixel_m`, `wd_m`, `kv`, `spot`, `detector`, `stage_m`) matches tag `34683`
+(`<FeiImage>` XML); at the end every changed setting (`kV`, `spot`, `detector`, `HFW`, `averaging`, `acquire_size`) is
+restored as found.
+
+**U1d `focus` (auto) and NavCam -> SEM switch.** Defocus slightly in the Phenom UI and run a `focus` study (`mode: "auto"`).
+Pass: `SemFocusButton` runs, `PhenomBusyIndicator` completes, sharp WD is read back (no XL-only before/after 512 px check
+frames). Next, put the sample under the NavCam in the UI and run an `image` study with `select: "Sem"`. Pass: `MoveToSemButton`
+switches to `LiveSem` and the image completes cleanly.
+
+**U1e `series` and `particles` (and `calibration: grid`).** Run a 3-frame `series` (15 s interval) and a `particles` study
+on a textured or powder sample. Pass: `series` reports drift and brightness cleanly across frames; `particles` segments the
+cropped Pure TIFF and writes the annotated PNG and CSV.
+
+**U1f Mid-acquire `STOP` and Stage U1 capability refusals.** Start a `3840×2160`, `frames: 16` (`High`) image and send
+STOP (`cancel` in chat, panel STOP, or `phnt stop`) ~3 s into acquisition. Pass: `abort.json` causes the bridge to click
+the visible `Cancel` button inside `TimedProgressIndicator` within ~1 s, acquisition aborts with no extra TIFF saved,
+`study_status` reports `stopped`, and changed presets are restored. Separately, run `validate_studies` on XL-only studies
+(`eds_point`, `montage`, `points`, `navcam`, `wake`, `charge_reduction`, `detector: "SED"`, `kv: 15`, `focus.mode: "curve"`):
+every one is refused before any confirmation with a clear Pure UI capability message.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

@@ -2,12 +2,14 @@
 
 | Variable | Meaning | Default |
 |---|---|---|
-| PHNT_MODE | phenom (the XL through PyPhenom), ppisim (PyPhenom's own simulator, Windows only) or fake (phnt's pure-Python XL, any OS) | phenom |
+| PHNT_MODE | phenom (the XL through PyPhenom), ui (the Pure through Windows UI Automation), ppisim (PyPhenom's own simulator, Windows only) or fake (phnt's pure-Python XL, any OS) | phenom |
 | PHNT_HOME | profile, discovery, remembered state, the instrument lock | ~/phnt |
 | PHNT_OUT | request folders | ~/phnt_runs |
 | PHNT_PROFILE | the machine profile (a person edits its limits) | $PHNT_HOME/profile.json |
 | PHNT_MAX_MINUTES | ceiling for one study's estimated time (overrides the profile when lower) | unset |
 | PHNT_PYPHENOM | the folder holding PyPhenom.pyd, when this Python does not import it by itself (a venv, a bundled Python) | unset |
+| PHNT_UI_BRIDGE | folder for the Pure UI desktop bridge files (cmd/res/heartbeat) when PHNT_MODE=ui | $live_dir/ui_bridge |
+| PHNT_UI_GALLERY | folder where Phenom User Interface saves AcquireButton TIFFs when PHNT_MODE=ui | ~/Pictures |
 | PHNT_FACILITY | the facility folder (a shared PC with user mode: profile, lock, panel, learned data, policy, usage); active when it holds facility.json; empty turns it off | %ProgramData%\\phnt on Windows, else unset |
 | PHNT_ACCESS | `user`: this process acts as a facility user whatever its account (an admin trying user mode; only lowers rights) | unset |
 
@@ -22,7 +24,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-MODES = ("phenom", "ppisim", "fake")
+MODES = ("phenom", "ui", "ppisim", "fake")
 
 
 def _path(var: str, default: Path) -> Path:
@@ -85,8 +87,29 @@ def mode() -> str:
 
 
 def simulated() -> bool:
-    """True for both simulators: their records are kept apart from the instrument's (store.path)."""
-    return mode() != "phenom"
+    """True for both simulators (ppisim, fake): their records are kept apart from real instruments (phenom, ui)."""
+    return mode() in ("ppisim", "fake")
+
+
+def ui_bridge_dir() -> Path:
+    """Folder for the Pure UI desktop bridge (cmd/res/heartbeat/abort) when PHNT_MODE=ui."""
+    return _path("PHNT_UI_BRIDGE", live_dir() / "ui_bridge")
+
+
+def ui_gallery_dir() -> Path:
+    """Folder where Phenom User Interface saves acquired TIFFs when PHNT_MODE=ui."""
+    v = os.environ.get("PHNT_UI_GALLERY", "").strip()
+    if v:
+        return Path(v).expanduser()
+    try:
+        from . import store
+        saved = store.read_json(profile_path())
+        g = ((saved or {}).get("ui") or {}).get("gallery_dir")
+        if g:
+            return Path(str(g)).expanduser()
+    except Exception:  # noqa: BLE001
+        pass
+    return Path.home() / "Pictures"
 
 
 def max_minutes_env() -> float | None:
@@ -103,9 +126,11 @@ def pyphenom_dir() -> Path | None:
 
 
 def settings() -> dict:
-    return {"PHNT_MODE": mode(), "PHNT_HOME": str(home()), "PHNT_OUT": str(out_dir()),
+    m = mode()
+    return {"PHNT_MODE": m, "PHNT_HOME": str(home()), "PHNT_OUT": str(out_dir()),
             "PHNT_PROFILE": str(profile_path()), "PHNT_MAX_MINUTES": max_minutes_env(),
             "PHNT_PYPHENOM": str(pyphenom_dir()) if pyphenom_dir() else None,
             "PHNT_FACILITY": str(facility_dir()) if facility_dir() else None, "facility_active": facility_active(),
+            **({"PHNT_UI_BRIDGE": str(ui_bridge_dir()), "PHNT_UI_GALLERY": str(ui_gallery_dir())} if m == "ui" else {}),
             **({"ignored_on_this_facility_pc": [v for v in IGNORED_ON_FACILITY if os.environ.get(v, "").strip()]}
                if facility_active() else {})}
