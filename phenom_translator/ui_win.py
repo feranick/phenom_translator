@@ -596,26 +596,31 @@ class WinPureBackend:
 
         targets: list[tuple[str, str, float]] = []  # (kind, automation_id, settle_s)
         want_kv = None
+        want_spot = None
+        want_det = None
+        want_avg = None
+        want_size = None
         if kv is not None:
             want_kv, aid = ui_map.resolve_kv_preset(kv)
             if st0.get("kv") is None or abs(float(st0["kv"]) - want_kv) > 0.25:
-                targets.append(("kv", aid, 2.0))
+                targets.append(("kv", aid, 1.5))
         if spot is not None:
-            sp_name, _, aid = ui_map.resolve_spot_preset(spot)
-            if (st0.get("spot_preset") or "").lower() != sp_name.lower():
-                targets.append(("spot", aid, 1.0))
+            want_spot, _, aid = ui_map.resolve_spot_preset(spot)
+            if (st0.get("spot_preset") or "").lower() != want_spot.lower():
+                targets.append(("spot", aid, 0.8))
         if detector is not None:
-            det_name, aid = ui_map.resolve_detector_preset(detector)
-            if (st0.get("detector") or "").lower() != det_name.lower():
-                targets.append(("detector", aid, 1.8))
+            want_det, aid = ui_map.resolve_detector_preset(detector)
+            if (st0.get("detector") or "").lower() != want_det.lower():
+                targets.append(("detector", aid, 0.8))
         if averaging is not None:
-            avg_name, _, aid = ui_map.resolve_averaging_preset(averaging)
-            if (st0.get("averaging") or "").lower() != avg_name.lower():
-                targets.append(("averaging", aid, 0.5))
+            want_avg, _, aid = ui_map.resolve_averaging_preset(averaging)
+            if (st0.get("averaging") or "").lower() != want_avg.lower():
+                targets.append(("averaging", aid, 0.4))
         if size_px is not None:
             sz, aid = ui_map.resolve_acquire_size(size_px)
-            if list(st0.get("acquire_size_px") or []) != list(sz):
-                targets.append(("size_px", aid, 0.5))
+            want_size = list(sz)
+            if list(st0.get("acquire_size_px") or []) != want_size:
+                targets.append(("size_px", aid, 0.4))
 
         if not targets:
             return st0
@@ -637,15 +642,29 @@ class WinPureBackend:
                 except Exception:  # noqa: BLE001
                     pass
 
-        # Wait for kV ramp if high tension was changed (5.3 <-> 10 kV takes up to ~25 s)
-        if want_kv is not None and any(k == "kv" for k, _, _ in targets):
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < 35.0:
-                st = self.read_state()
-                if st.get("kv") is not None and abs(float(st["kv"]) - want_kv) <= 0.35 and not st.get("busy"):
-                    return st
-                time.sleep(0.8)
-        return self.read_state()
+        def _matched(st: dict) -> bool:
+            if st.get("busy"):
+                return False
+            if want_kv is not None and (st.get("kv") is None or abs(float(st["kv"]) - want_kv) > 0.35):
+                return False
+            if want_spot is not None and (st.get("spot_preset") or "").lower() != want_spot.lower():
+                return False
+            if want_det is not None and (st.get("detector") or "").lower() != want_det.lower():
+                return False
+            if want_avg is not None and (st.get("averaging") or "").lower() != want_avg.lower():
+                return False
+            if want_size is not None and list(st.get("acquire_size_px") or []) != want_size:
+                return False
+            return True
+
+        # Poll until every changed preset reads back on the databar/settings (kV/spot changes can take several seconds)
+        wait_s = 35.0 if want_kv is not None else (15.0 if (want_spot is not None or want_det is not None) else 6.0)
+        t0 = time.monotonic()
+        st = self.read_state()
+        while not _matched(st) and time.monotonic() - t0 < wait_s:
+            time.sleep(0.5)
+            st = self.read_state()
+        return st
 
     def set_hfw(self, hfw_m: float) -> dict:
         w, nodes, elems = self._snapshot()

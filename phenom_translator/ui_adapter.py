@@ -247,11 +247,11 @@ class UiAdapter(Adapter):
         return float(st["kv"])
 
     def set_spot(self, value: float) -> float:
-        st = self._call("set_presets", {"spot": float(value)}, timeout_s=20.0)
+        st = self._call("set_presets", {"spot": float(value)}, timeout_s=30.0)
         return float(st["spot"])
 
     def set_view_detector(self, detector: str) -> str:
-        st = self._call("set_presets", {"detector": str(detector)}, timeout_s=20.0)
+        st = self._call("set_presets", {"detector": str(detector)}, timeout_s=30.0)
         return str(st.get("detector") or detector)
 
     def set_acquire_presets(self, *, averaging=None, size_px=None) -> dict:
