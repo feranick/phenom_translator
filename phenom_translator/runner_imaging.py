@@ -31,7 +31,10 @@ class _ImagingMixin:
         acq = dict(s.get("acquire") or {})
         acq.setdefault("size_px", [1024, 1024])
         acq.setdefault("frames", 2)
-        acq["detector"] = (s.get("setup") or {}).get("detector", "All")
+        if (s.get("setup") or {}).get("topo") and hasattr(self.a, "set_topo_dial"):
+            acq["detector"] = None  # applied directly via Pure UI's Topological imaging dial
+        else:
+            acq["detector"] = (s.get("setup") or {}).get("detector", "All")
         hfw_um = acq.get("hfw_um") or (acq["pixel_um"] * acq["size_px"][0] if "pixel_um" in acq else None)
         if hfw_um:
             # beyond the range the Phenom gives now: the nearest it allows, said in the results (2026-12-07: 836 µm
@@ -199,6 +202,11 @@ class _ImagingMixin:
         acq = self._field(s, set_)
         if acq["detector"] == "Mix":
             set_["mix"] = self.mix_for(s)
+        elif (s.get("setup") or {}).get("topo") and hasattr(self.a, "set_topo_dial"):
+            ang, str_ = (s["setup"]["topo"][0], s["setup"]["topo"][1])
+            set_["topo"] = self.a.set_topo_dial(float(ang), float(str_))
+            self.changed.add("view_detector")
+            self._view_changed = True
         self.sed_for(acq["detector"])
         cb = self.cb_for(acq["detector"], s)
         if cb:

@@ -562,7 +562,7 @@ class _FocusMixin:
         self.changed.add("cb")
         # the automatic contrast works on the live view's detector: the view is put on the study's detector first
         # (J6, 2026-12-01: the SED image black, its contrast set for the BSD the view was on); put back at the end
-        if detector != (self.found or {}).get("detector") or "view_detector" in self.changed:
+        if detector and (detector != (self.found or {}).get("detector") or "view_detector" in self.changed):
             self.changed.add("view_detector")
             self.a.set_view_detector(detector)
         got = self.a.auto_contrast()

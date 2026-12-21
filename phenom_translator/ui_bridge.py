@@ -88,6 +88,9 @@ class FakeUiBackend:
             "spot_preset": "Point",
             "detector": "All",
             "detector_text": "BSD Full",
+            "topo_angle_deg": None,
+            "topo_strength": 0.0,
+            "side_panel_open": False,
             "hfw_m": 844e-6,
             "mag": 830.0,
             "wd_m": 7.122e-3,
@@ -142,7 +145,7 @@ class FakeUiBackend:
             "time_estimate_s": s["time_estimate_s"],
             "kv_choices": [5.3, 10.0],
             "spot_choices": ["Image", "Point"],
-            "detector_choices": ["All", "Topo"],
+            "detector_choices": ["All", "Topo", "EastWest", "NorthSouth"],
             "averaging_choices": ["Live", "Medium", "High", "Best"],
             "acquire_size_choices": [list(x) for x in self._acquire_sizes],
         }
@@ -151,6 +154,25 @@ class FakeUiBackend:
                         "values": [0.067, 0.104, s["contrast"], s["brightness"], 0.5]}
         s["gallery_dir"] = str(self.gallery_dir)
         return s
+
+    def set_topo_dial(self, angle_deg: float, strength: float = 1.0) -> dict:
+        self.calls.append(("set_topo_dial", {"angle_deg": float(angle_deg), "strength": float(strength)}))
+        if self.state["instrument_mode"] != "Operational" or self.state["operational_mode"] != "LiveSem":
+            raise RuntimeError(f"cannot set topo dial in {self.state['instrument_mode']} / {self.state['operational_mode']}")
+        k = min(1.0, max(0.0, float(strength)))
+        if k <= 0.02:
+            return self.set_presets(detector="All")
+        ang = round(float(angle_deg) % 360.0, 1)
+        self.state["topo_angle_deg"] = ang
+        self.state["topo_strength"] = k
+        self.state["detector_text"] = f"BSD {int(round(ang))}°"
+        if min(ang, 360.0 - ang) <= 5.0:
+            self.state["detector"] = "EastWest"
+        elif abs(ang - 90.0) <= 5.0:
+            self.state["detector"] = "NorthSouth"
+        else:
+            self.state["detector"] = "Topo"
+        return self.read_state()
 
     def set_presets(self, *, kv=None, spot=None, detector=None, averaging=None, size_px=None) -> dict:
         self.calls.append(("set_presets", {"kv": kv, "spot": spot, "detector": detector,
@@ -167,7 +189,22 @@ class FakeUiBackend:
         if detector is not None:
             det, _ = ui_map.resolve_detector_preset(detector)
             self.state["detector"] = det
-            self.state["detector_text"] = "BSD 45°" if det == "Topo" else "BSD Full"
+            if det == "All":
+                self.state["detector_text"] = "BSD Full"
+                self.state["topo_angle_deg"] = None
+                self.state["topo_strength"] = 0.0
+            elif det == "EastWest":
+                self.state["detector_text"] = "BSD 0°"
+                self.state["topo_angle_deg"] = 0.0
+                self.state["topo_strength"] = 1.0
+            elif det == "NorthSouth":
+                self.state["detector_text"] = "BSD 90°"
+                self.state["topo_angle_deg"] = 90.0
+                self.state["topo_strength"] = 1.0
+            else:
+                self.state["detector_text"] = "BSD 45°"
+                self.state["topo_angle_deg"] = 45.0
+                self.state["topo_strength"] = 0.65
         if averaging is not None:
             nm, fr, _ = ui_map.resolve_averaging_preset(averaging)
             self.state["averaging"] = nm
@@ -246,16 +283,32 @@ class FakeUiBackend:
             + 16.0 * np.sin(2 * np.pi * (wx * 0.71 + wy * 0.70) / 89.0)
             + 14.0 * np.cos(2 * np.pi * (wx * 0.43 - wy * 0.90) / 53.0)
         )
-        # Deterministic scatter of bright particles in sample coordinates
+        # Deterministic scatter of smooth raised dome particles in sample coordinates
+        # (separate smooth height surface `height` so EastWest/NorthSouth render true physical slopes!)
+        height = (
+            10.0 * np.sin(2 * np.pi * wx / 240.0) * np.cos(2 * np.pi * wy / 190.0)
+        )
         for px0, py0, rad in (
             (180.0, -110.0, 26.0), (490.0, -240.0, 32.0), (260.0, -290.0, 22.0),
             (600.0, -140.0, 28.0), (110.0, -260.0, 24.0), (410.0, -70.0, 25.0),
             (720.0, -320.0, 30.0), (50.0, -40.0, 27.0), (350.0, -195.0, 29.0),
         ):
-            mask = (wx - px0) ** 2 + (wy - py0) ** 2 <= rad ** 2
+            r2 = (wx - px0) ** 2 + (wy - py0) ** 2
+            mask = r2 <= rad ** 2
             base[mask] = 215.0
-        if self.state["detector"] == "Topo":
-            base = np.clip(128.0 + np.gradient(base, axis=1) * 4.0, 0, 255)
+            height[mask] += 40.0 * np.sqrt(np.maximum(0.0, 1.0 - r2[mask] / (rad ** 2)))
+        det_now = self.state["detector"]
+        if det_now in ("Topo", "EastWest", "NorthSouth"):
+            # Physical BSD slope signal: EastWest (0 deg) = -dz/du, NorthSouth (90 deg) = +dz/dv (matching relief.py)
+            gy, gx = np.gradient(height)
+            ang = self.state.get("topo_angle_deg")
+            if ang is None:
+                ang = 0.0 if det_now == "EastWest" else (90.0 if det_now == "NorthSouth" else 45.0)
+            rad_a = math.radians(float(ang))
+            slope = (-gx) * math.cos(rad_a) + gy * math.sin(rad_a)
+            k = float(self.state.get("topo_strength") or 1.0)
+            topo_img = np.clip(128.0 + slope * 18.0, 0, 255)
+            base = (1.0 - k) * base + k * topo_img
         img = np.clip(base + rng.normal(0, 2.5, (h, w)), 0, 255).astype(np.uint8)
         dh = 32
         databar = np.full((dh, w), 20, dtype=np.uint8)
@@ -398,6 +451,14 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         ctx.publish(st)
         return st
 
+    def v_set_topo_dial(ctx):
+        a = ctx.args
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "LiveSem",
+                     "sem_mode": "Imaging", "busy": "setting_topo_dial"})
+        st = backend.set_topo_dial(float(a["angle_deg"]), float(a.get("strength", 1.0)))
+        ctx.publish(st)
+        return st
+
     def v_set_hfw(ctx):
         st = backend.set_hfw(float(ctx.args["hfw_m"]))
         ctx.publish(st)
@@ -477,6 +538,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
     return {
         "status": B.Verb(v_status, allowance_s=15.0, tier=0, doc="read Phenom UI state"),
         "set_presets": B.Verb(v_set_presets, allowance_s=45.0, tier=1, doc="set kV, spot, detector, averaging, size"),
+        "set_topo_dial": B.Verb(v_set_topo_dial, allowance_s=30.0, tier=1, doc="set BSD Topological imaging dial (angle, strength)"),
         "set_hfw": B.Verb(v_set_hfw, allowance_s=15.0, tier=1, doc="set databar FW via SetValue + Enter"),
         "auto_contrast": B.Verb(v_auto_contrast, allowance_s=20.0, tier=1, doc="click SemContrastBrightnessButton"),
         "autofocus": B.Verb(v_autofocus, allowance_s=45.0, tier=1, doc="click SemFocusButton and wait"),

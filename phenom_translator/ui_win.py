@@ -732,6 +732,98 @@ class WinPureBackend:
                 return st
         raise RuntimeError(f"could not {'open' if want_open else 'close'} OperationalSettings drawer with 'O'")
 
+    def _set_side_panel(self, want_open: bool) -> dict:
+        w, nodes, _ = self._snapshot()
+        sp = ui_map.find_side_panel(nodes)
+        if bool(sp["side_open"]) == want_open:
+            return sp
+        if not sp["toggle_xy"]:
+            raise RuntimeError("SidePanel / ProbarPanel not found (is Phenom in SEM live view?)")
+        for _ in range(2):
+            tx, ty = sp["toggle_xy"]
+            self.win.focus_window(w["hwnd"])
+            self.win.click_screen(tx, ty, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+            time.sleep(0.65)
+            w, nodes, _ = self._snapshot()
+            sp = ui_map.find_side_panel(nodes)
+            if bool(sp["side_open"]) == want_open:
+                return sp
+        raise RuntimeError(f"could not {'open' if want_open else 'close'} right-hand SidePanel")
+
+    def set_topo_dial(self, angle_deg: float, strength: float = 1.0) -> dict:
+        """Set the Phenom Pure's BSD Topological imaging dial to `(angle_deg, strength 0..1)`.
+
+        Uses 0 deg = EastWest, 90 deg = NorthSouth, 45 deg = default BSD Topo, verifying the resulting angle
+        closed-loop against the live Databar `Det.` text (`BSD <angle>°`).
+        """
+        k = min(1.0, max(0.0, float(strength)))
+        if k <= 0.02:
+            return self.set_presets(detector="All")
+        want_deg = float(angle_deg) % 360.0
+        st0 = self.read_state()
+        if st0["instrument_mode"] != "Operational" or st0["operational_mode"] != "LiveSem":
+            raise RuntimeError(f"cannot set topo dial in {st0['instrument_mode']} / {st0['operational_mode']}")
+        # Close OperationalSettings first so it never overlaps SidePanel or the '<'/'>' chevron
+        if st0.get("drawer_open"):
+            self._set_drawer(False)
+
+        was_side_open = bool(st0.get("side_panel_open"))
+        sp = self._set_side_panel(True)
+        try:
+            # If 'Topological imaging' header isn't visible yet (e.g. while in BSD Full), enable BSD Topo first
+            if sp["topo_header"] is None:
+                self.set_presets(detector="Topo")
+                _, nodes, _ = self._snapshot()
+                sp = ui_map.find_side_panel(nodes)
+                if not sp["side_open"]:
+                    sp = self._set_side_panel(True)
+            if sp["topo_header"] is None:
+                raise RuntimeError("Topological imaging section not found in SidePanel")
+            if not sp["dial_expanded"]:
+                if sp["topo_expand_btn"] is None:
+                    raise RuntimeError("Topological imaging expand button not found in SidePanel")
+                w, _, _ = self._snapshot()
+                self._click_node(w, sp["topo_expand_btn"], allow_offscreen_rect=True)
+                time.sleep(0.55)
+
+            w, nodes, _ = self._snapshot()
+            geom = ui_map.topo_dial_geometry(nodes)
+            if geom is None:
+                raise RuntimeError("Topological imaging dial geometry unavailable after expanding section")
+
+            def _ang_err(got: float | None) -> float:
+                if got is None:
+                    return 999.0
+                return ((float(got) - want_deg + 180.0) % 360.0) - 180.0
+
+            click_deg = want_deg
+            st = st0
+            for attempt in range(2):
+                tx, ty = ui_map.topo_dial_click_xy(geom, click_deg, k)
+                self.win.focus_window(w["hwnd"])
+                self.win.click_screen(tx, ty, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+                time.sleep(0.65)
+                st = self.read_state()
+                err = _ang_err(st.get("topo_angle_deg"))
+                if abs(err) <= 8.0:
+                    break
+                if attempt == 0 and st.get("topo_angle_deg") is not None:
+                    # Closed-loop angular correction if vertical layout differed slightly
+                    click_deg = (click_deg - err) % 360.0
+            err = _ang_err(st.get("topo_angle_deg"))
+            if abs(err) > 10.0:
+                raise RuntimeError(
+                    f"Pure UI topo dial did not reach {want_deg:.0f}° (read Det.={st.get('detector_text')!r}, "
+                    f"angle={st.get('topo_angle_deg')})"
+                )
+            return st
+        finally:
+            if not was_side_open:
+                try:
+                    self._set_side_panel(False)
+                except Exception:  # noqa: BLE001
+                    pass
+
     def set_presets(self, *, kv: float | None = None, spot: float | str | None = None,
                     detector: str | None = None, averaging: int | str | None = None,
                     size_px=None) -> dict:
@@ -743,6 +835,7 @@ class WinPureBackend:
         want_kv = None
         want_spot = None
         want_det = None
+        want_dial_deg: tuple[float, float] | None = None
         want_avg = None
         want_size = None
         if kv is not None:
@@ -755,7 +848,16 @@ class WinPureBackend:
                 targets.append(("spot", aid, 0.8))
         if detector is not None:
             want_det, aid = ui_map.resolve_detector_preset(detector)
-            if (st0.get("detector") or "").lower() != want_det.lower():
+            if want_det in ui_map.TOPO_DETECTOR_ANGLES:
+                deg = ui_map.TOPO_DETECTOR_ANGLES[want_det]
+                if (st0.get("detector") or "").lower() != want_det.lower():
+                    want_dial_deg = (deg, 1.0)
+                want_det = None  # applied via SidePanel Topo dial after closing OperationalSettings
+            elif want_det == "Topo" and (st0.get("detector") or "") in ("EastWest", "NorthSouth"):
+                # detectorModeButton(Topo) is already On at 0°/90°: restore 45° cleanly via the dial
+                want_dial_deg = (45.0, 0.65)
+                want_det = None
+            elif (st0.get("detector") or "").lower() != want_det.lower():
                 targets.append(("detector", aid, 0.8))
         if averaging is not None:
             want_avg, _, aid = ui_map.resolve_averaging_preset(averaging)
@@ -767,64 +869,68 @@ class WinPureBackend:
             if list(st0.get("acquire_size_px") or []) != want_size:
                 targets.append(("size_px", aid, 0.4))
 
-        if not targets:
+        if not targets and want_dial_deg is None:
             return st0
 
-        was_open = bool(st0.get("drawer_open"))
-        self._set_drawer(True)
-        try:
-            for kind, aid, settle in targets:
-                for attempt in range(2):
-                    w, nodes, _ = self._snapshot()
-                    nd = ui_map.find_preset(nodes, aid)
-                    if nd is None:
-                        raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
-                    if nd.get("toggle") == "On":
-                        break
-                    self._click_node(w, nd, allow_offscreen_rect=True)
-                    time.sleep(settle)
-                    _, nodes2, _ = self._snapshot()
-                    nd2 = ui_map.find_preset(nodes2, aid)
-                    if nd2 is not None and nd2.get("toggle") == "On":
-                        break
-                    if attempt == 0:
-                        time.sleep(0.4)
-        finally:
-            if not was_open:
-                try:
-                    self._set_drawer(False)
-                except Exception:  # noqa: BLE001
-                    pass
+        st = st0
+        if targets:
+            was_open = bool(st0.get("drawer_open"))
+            self._set_drawer(True)
+            try:
+                for kind, aid, settle in targets:
+                    for attempt in range(2):
+                        w, nodes, _ = self._snapshot()
+                        nd = ui_map.find_preset(nodes, aid)
+                        if nd is None:
+                            raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
+                        if nd.get("toggle") == "On":
+                            break
+                        self._click_node(w, nd, allow_offscreen_rect=True)
+                        time.sleep(settle)
+                        _, nodes2, _ = self._snapshot()
+                        nd2 = ui_map.find_preset(nodes2, aid)
+                        if nd2 is not None and nd2.get("toggle") == "On":
+                            break
+                        if attempt == 0:
+                            time.sleep(0.4)
+            finally:
+                if not was_open:
+                    try:
+                        self._set_drawer(False)
+                    except Exception:  # noqa: BLE001
+                        pass
 
-        def _matched(st: dict) -> bool:
-            if st.get("busy"):
-                return False
-            if want_kv is not None and (st.get("kv") is None or abs(float(st["kv"]) - want_kv) > 0.35):
-                return False
-            if want_spot is not None and (st.get("spot_preset") or "").lower() != want_spot.lower():
-                return False
-            if want_det is not None and (st.get("detector") or "").lower() != want_det.lower():
-                return False
-            if want_avg is not None and (st.get("averaging") or "").lower() != want_avg.lower():
-                return False
-            if want_size is not None and list(st.get("acquire_size_px") or []) != want_size:
-                return False
-            return True
+            def _matched(s_: dict) -> bool:
+                if s_.get("busy"):
+                    return False
+                if want_kv is not None and (s_.get("kv") is None or abs(float(s_["kv"]) - want_kv) > 0.35):
+                    return False
+                if want_spot is not None and (s_.get("spot_preset") or "").lower() != want_spot.lower():
+                    return False
+                if want_det is not None and (s_.get("detector") or "").lower() != want_det.lower():
+                    return False
+                if want_avg is not None and (s_.get("averaging") or "").lower() != want_avg.lower():
+                    return False
+                if want_size is not None and list(s_.get("acquire_size_px") or []) != want_size:
+                    return False
+                return True
 
-        # Poll until every changed preset reads back on the databar/settings (kV/spot changes can take several seconds)
-        wait_s = 35.0 if want_kv is not None else (15.0 if (want_spot is not None or want_det is not None) else 6.0)
-        t0 = time.monotonic()
-        st = self.read_state()
-        while not _matched(st) and time.monotonic() - t0 < wait_s:
-            time.sleep(0.5)
+            # Poll until every changed preset reads back on the databar/settings (kV/spot changes can take several seconds)
+            wait_s = 35.0 if want_kv is not None else (15.0 if (want_spot is not None or want_det is not None) else 6.0)
+            t0 = time.monotonic()
             st = self.read_state()
-        if not _matched(st):
-            raise RuntimeError(
-                f"Pure UI preset did not take effect within {wait_s:.0f} s "
-                f"(wanted kv={want_kv}, spot={want_spot}, det={want_det}, avg={want_avg}, size={want_size}; "
-                f"read kv={st.get('kv')}, spot={st.get('spot_preset')}, det={st.get('detector')}, "
-                f"avg={st.get('averaging')}, size={st.get('acquire_size_px')})"
-            )
+            while not _matched(st) and time.monotonic() - t0 < wait_s:
+                time.sleep(0.5)
+                st = self.read_state()
+            if not _matched(st):
+                raise RuntimeError(
+                    f"Pure UI preset did not take effect within {wait_s:.0f} s "
+                    f"(wanted kv={want_kv}, spot={want_spot}, det={want_det}, avg={want_avg}, size={want_size}; "
+                    f"read kv={st.get('kv')}, spot={st.get('spot_preset')}, det={st.get('detector')}, "
+                    f"avg={st.get('averaging')}, size={st.get('acquire_size_px')})"
+                )
+        if want_dial_deg is not None:
+            st = self.set_topo_dial(want_dial_deg[0], want_dial_deg[1])
         return st
 
     def _commit_databar_edit(self, field: str, val_str: str) -> dict:

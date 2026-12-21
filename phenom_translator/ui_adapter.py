@@ -22,7 +22,7 @@ _PURE_KV_RANGE = [5.3, 10.0]
 _PURE_SPOT_RANGE = [3.3, 4.3]
 
 
-_LONG_VERBS = ("acquire_sem", "autofocus", "select_sem", "set_presets", "move_stage")
+_LONG_VERBS = ("acquire_sem", "autofocus", "select_sem", "set_presets", "set_topo_dial", "move_stage")
 
 
 class UiAdapter(Adapter):
@@ -228,7 +228,7 @@ class UiAdapter(Adapter):
             "UI.GalleryDir": st.get("gallery_dir"),
             "UI.KvPresets": pre.get("kv_choices") or [5.3, 10.0],
             "UI.SpotPresets": pre.get("spot_choices") or ["Image", "Point"],
-            "UI.DetectorPresets": pre.get("detector_choices") or ["All", "Topo"],
+            "UI.DetectorPresets": pre.get("detector_choices") or ["All", "Topo", "EastWest", "NorthSouth"],
             "UI.AcquireSizes": pre.get("acquire_size_choices") or [list(x) for x in ui_map.ACQUIRE_SIZES],
             "UI.AveragingPresets": pre.get("averaging_choices") or ["Live", "Medium", "High", "Best"],
         }
@@ -255,6 +255,14 @@ class UiAdapter(Adapter):
     def set_view_detector(self, detector: str) -> str:
         st = self._call("set_presets", {"detector": str(detector)}, timeout_s=30.0)
         return str(st.get("detector") or detector)
+
+    def set_topo_dial(self, angle_deg: float, strength: float = 1.0) -> dict:
+        st = self._call("set_topo_dial", {"angle_deg": float(angle_deg), "strength": float(strength)}, timeout_s=30.0)
+        return {
+            "detector": st.get("detector"),
+            "angle_deg": st.get("topo_angle_deg"),
+            "strength": round(min(1.0, max(0.0, float(strength))), 3),
+        }
 
     def acquire_size_choices(self) -> list[list[int]]:
         """Live `acquireSizeButton(W×H)` presets exposed by Phenom User Interface (tracks 16:9 / 16:10 viewport)."""

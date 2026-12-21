@@ -24,7 +24,13 @@ DETECTORS = ("All", "A", "B", "C", "D", "NorthSouth", "EastWest", "Sed", "Mix")
 def _detectors(p):
     ui_det = ((p or {}).get("ui") or {}).get("detectors")
     if ui_det:
-        return tuple(ui_det)
+        out = list(ui_det)
+        # Pure's Topological imaging dial (SidePanel) gives 0 deg (EastWest) and 90 deg (NorthSouth)
+        if "Topo" in out and profile_mod.cap(p, "bsd_topography"):
+            for d in ("EastWest", "NorthSouth"):
+                if d not in out:
+                    out.append(d)
+        return tuple(out)
     return DETECTORS
 
 
@@ -515,9 +521,13 @@ def _cross_checks(kind, s, prof, errors, warnings):
             errors.append(f"calibration target {ct} requires EDS (edx.enabled)")
     # beam settings against the caps a person set
     if "topo" in setup:
-        if setup.get("detector") != "Mix" or "sed_fraction" in setup:
+        pure_ui = not profile_mod.cap(prof, "sed") and "Topo" in _detectors(prof)
+        if pure_ui:
+            if setup.get("detector") not in (None, "Topo") or "sed_fraction" in setup:
+                errors.append("setup.topo on Pure UI goes with detector Topo (or omitted), without sed_fraction")
+        elif setup.get("detector") != "Mix" or "sed_fraction" in setup:
             errors.append("setup.topo goes with detector Mix, without sed_fraction (the four BSD segments only)")
-        elif isinstance(setup["topo"], (list, tuple)) and len(setup["topo"]) == 2 and not 0 <= setup["topo"][1] <= 1:
+        if isinstance(setup["topo"], (list, tuple)) and len(setup["topo"]) == 2 and not 0 <= setup["topo"][1] <= 1:
             errors.append("setup.topo: the strength (second) is 0 (plain BSD) to 1 (the dial's rim)")
     if "sed_fraction" in setup and setup.get("detector") != "Mix":
         errors.append("setup.sed_fraction goes with detector Mix (the SED's share of the mix)")

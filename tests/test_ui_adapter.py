@@ -43,6 +43,48 @@ def pure_env(tmp_path, monkeypatch):
         profile.clear_cache()
 
 
+def test_stage_u3_pure_topography_3d_and_dial(pure_env):
+    """End-to-end Pure 3D topographic reconstruction (All + EastWest 0° + NorthSouth 90°) and setup.topo dial."""
+    bk = pure_env["backend"]
+    req = pure_env["out"] / "req_u3_topo"
+    req.mkdir(parents=True)
+    store.write_json(req / "request.json", {
+        "request": req.name, "mode": "ui",
+        "studies": {
+            "1_topo3d": {
+                "kind": "montage",
+                "montage": {"tiles": [1, 1], "relief": "topography"},
+                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+            },
+            "2_dial": {
+                "kind": "image",
+                "setup": {"topo": [135, 0.9]},
+                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+            },
+        },
+    })
+    assert runner.Run(req).run() == 0
+    res = store.read_json(req / "results.json")
+    assert res["state"] == "done"
+    assert not res.get("restore_errors")
+    t3d = res["studies"]["1_topo3d"]
+    assert t3d["ok"] is True
+    assert t3d["relief"]["source"] == "topography"
+    assert not t3d["relief"].get("one_direction")
+    lk = t3d["relief"]["likeness_to_normal"]
+    assert abs(lk["EastWest"]) < 0.7
+    assert abs(lk["NorthSouth"]) < 0.7
+    for key in ("eastwest_png", "northsouth_png", "height_png", "relief_png", "heights_npy", "html"):
+        assert key in t3d["files"] and (req / t3d["files"][key]).exists()
+    # setup.topo study drove set_topo_dial(135, 0.9) and recorded it
+    d2 = res["studies"]["2_dial"]
+    assert d2["ok"] is True
+    assert d2["setup"]["topo"]["angle_deg"] == pytest.approx(135.0)
+    assert any(c[0] == "set_topo_dial" and c[1]["angle_deg"] == pytest.approx(135.0) for c in bk.calls)
+    # Detector restored cleanly back to All
+    assert bk.state["detector"] == "All"
+
+
 def test_config_and_tool_status_for_ui_mode(pure_env):
     assert config.mode() == "ui"
     assert config.simulated() is False
@@ -73,7 +115,7 @@ def test_pure_profile_capability_gating():
     assert sf["kinds"]["eds_point"]["available"] is False
     assert sf["kinds"]["navcam"]["available"] is False
     assert sf["kinds"]["wake"]["available"] is False
-    assert sf["blocks"]["setup"]["detector"]["choices"] == ["All", "Topo"]
+    assert sf["blocks"]["setup"]["detector"]["choices"] == ["All", "Topo", "EastWest", "NorthSouth"]
 
     # Valid Pure studies pass validation (Stages U1 + U2)
     ok_studies = {
@@ -87,6 +129,12 @@ def test_pure_profile_capability_gating():
         "7_pts": {"kind": "image", "points": [[0, 0], [200, 0]], "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
         "8_mont": {"kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15},
                    "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "8b_topo_mont": {"kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15, "relief": "topography"},
+                         "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "8c_ew": {"kind": "image", "setup": {"detector": "EastWest"},
+                  "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "8d_dial": {"kind": "image", "setup": {"topo": [135, 0.8]},
+                    "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
         "9_rep": {"kind": "calibration", "calibration": {"target": "stage_repeatability", "distance_um": 500, "repeats": 2},
                   "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
     }
@@ -97,8 +145,6 @@ def test_pure_profile_capability_gating():
     # Unsupported studies & fields are cleanly refused
     bad_cases = {
         "eds": {"kind": "eds_point", "eds": {"live_s": 2}},
-        "mont_topo": {"kind": "montage", "montage": {"tiles": [2, 2], "relief": "topography"},
-                      "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
         "move_far": {"kind": "move", "move": {"x_um": 9000}},
         "nav": {"kind": "navcam"},
         "wake": {"kind": "wake"},
@@ -475,3 +521,45 @@ def test_stage_u2_tracks_live_16_10_viewport_aspect(tmp_path, monkeypatch):
         br.stop_and_wait(timeout=3.0)
         thr.join(timeout=3.0)
         profile.clear_cache()
+
+
+def test_stage_u3_pure_topography_3d_and_dial(pure_env):
+    """End-to-end Pure 3D topographic reconstruction (All + EastWest 0° + NorthSouth 90°) and setup.topo dial."""
+    bk = pure_env["backend"]
+    req = pure_env["out"] / "req_u3_topo"
+    req.mkdir(parents=True)
+    store.write_json(req / "request.json", {
+        "request": req.name, "mode": "ui",
+        "studies": {
+            "1_topo3d": {
+                "kind": "montage",
+                "montage": {"tiles": [1, 1], "relief": "topography"},
+                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+            },
+            "2_dial": {
+                "kind": "image",
+                "setup": {"topo": [135, 0.9]},
+                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+            },
+        },
+    })
+    assert runner.Run(req).run() == 0
+    res = store.read_json(req / "results.json")
+    assert res["state"] == "done"
+    assert not res.get("restore_errors")
+    t3d = res["studies"]["1_topo3d"]
+    assert t3d["ok"] is True
+    assert t3d["relief"]["source"] == "topography"
+    assert not t3d["relief"].get("one_direction")
+    lk = t3d["relief"]["likeness_to_normal"]
+    assert abs(lk["EastWest"]) < 0.7
+    assert abs(lk["NorthSouth"]) < 0.7
+    for key in ("eastwest_png", "northsouth_png", "height_png", "relief_png", "heights_npy", "html"):
+        assert key in t3d["files"] and (req / t3d["files"][key]).exists()
+    # setup.topo study drove set_topo_dial(135, 0.9) and recorded it
+    d2 = res["studies"]["2_dial"]
+    assert d2["ok"] is True
+    assert d2["setup"]["topo"]["angle_deg"] == pytest.approx(135.0)
+    assert any(c[0] == "set_topo_dial" and c[1]["angle_deg"] == pytest.approx(135.0) for c in bk.calls)
+    # Detector restored cleanly back to All
+    assert bk.state["detector"] == "All"

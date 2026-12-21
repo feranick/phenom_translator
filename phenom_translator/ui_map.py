@@ -25,6 +25,7 @@ Empirical findings encoded here (BRKRSPC-SEM2, PhenomUserInterface 1.10.6-rel):
 """
 from __future__ import annotations
 
+import math
 import re
 
 # ---- Pure 1.10.6-rel preset tables ----------------------------------------------------------------------------------
@@ -41,6 +42,13 @@ SPOT_PRESETS = (
 DETECTOR_PRESETS = {
     "All": "detectorModeButton(All)",
     "Topo": "detectorModeButton(Topo)",
+    "EastWest": "topo_dial:0",
+    "NorthSouth": "topo_dial:90",
+}
+
+TOPO_DETECTOR_ANGLES = {
+    "EastWest": 0.0,
+    "NorthSouth": 90.0,
 }
 
 ACQUIRE_AVERAGING = (
@@ -70,6 +78,7 @@ _NUM_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
 _SIZE_ID_RE = re.compile(r"^acquireSizeButton\((\d+)[xX\u00d7](\d+)\)$")
 _HT_ID_RE = re.compile(r"^highTensionButton\((-?\d+(?:\.\d+)?)\)$")
 _TIME_EST_RE = re.compile(r"Time\s+estimate\s*:\s*(\d+):(\d{2})", re.I)
+_BSD_ANGLE_RE = re.compile(r"bsd\s*(-?\d+(?:\.\d+)?)\s*(?:\u00b0|deg)?\b", re.I)
 
 
 def strip_qml(class_name: str | None) -> str:
@@ -146,13 +155,17 @@ def resolve_spot_preset(spot_val: float | str) -> tuple[str, float, str]:
 
 
 def resolve_detector_preset(detector: str) -> tuple[str, str]:
-    """Pure BSD detector preset `(canonical_name, automation_id)`."""
+    """Pure BSD detector preset `(canonical_name, automation_id_or_dial_spec)`."""
     low = str(detector or "All").strip().lower()
     if low in ("all", "bsd", "bsd full", "bsd-all"):
         return "All", DETECTOR_PRESETS["All"]
     if low in ("topo", "bsd topo", "bsd-topo", "bsd 45°", "bsd 45"):
         return "Topo", DETECTOR_PRESETS["Topo"]
-    raise ValueError(f"unsupported Pure detector {detector!r}: use All or Topo")
+    if low in ("eastwest", "east-west", "ew", "bsd 0°", "bsd 0"):
+        return "EastWest", DETECTOR_PRESETS["EastWest"]
+    if low in ("northsouth", "north-south", "ns", "bsd 90°", "bsd 90"):
+        return "NorthSouth", DETECTOR_PRESETS["NorthSouth"]
+    raise ValueError(f"unsupported Pure detector {detector!r}: use All, Topo, EastWest, or NorthSouth")
 
 
 def resolve_averaging_preset(frames: int | str) -> tuple[str, int, str]:
@@ -434,8 +447,18 @@ def parse_databar(nodes: list[dict]) -> dict:
         elif t == "Det.":
             out["detector_text"] = nxt
             low = nxt.lower()
+            m_ang = _BSD_ANGLE_RE.search(nxt)
             if "full" in low or "all" in low:
                 out["detector"] = "All"
+            elif m_ang and ("\u00b0" in nxt or "deg" in low):
+                ang = float(m_ang.group(1)) % 360.0
+                out["topo_angle_deg"] = round(ang, 1)
+                if min(ang, 360.0 - ang) <= 5.0:
+                    out["detector"] = "EastWest"
+                elif abs(ang - 90.0) <= 5.0:
+                    out["detector"] = "NorthSouth"
+                else:
+                    out["detector"] = "Topo"
             elif "topo" in low or "45" in low:
                 out["detector"] = "Topo"
             elif "sed" in low:
@@ -640,12 +663,94 @@ def classify_state(nodes: list[dict]) -> dict:
     }
 
 
+def find_side_panel(nodes: list[dict]) -> dict:
+    """Locate Phenom UI's right-hand SidePanel, ProbarPanel, toggle chevron, and Topological imaging header.
+
+    Measured on BRKRSPC-SEM2 (1512x951, 2026-12-21):
+      - Closed: SidePanel rect=[1442, 0, 400, 950], ProbarPanel rect=[1442, 0, 70, 950], chevron '<' at (1425, 475)
+      - Open:   SidePanel rect=[1042, 0, 400, 950], ProbarPanel rect=[1442, 0, 70, 950], chevron '>' at (1025, 475)
+      - Topo expanded: Text 'Topological imaging' at y=679 (271 px above SidePanel bottom); collapsed: near bottom (<120 px)
+    """
+    side = next((n for n in nodes if _node_class_base(n) == "SidePanel" and n.get("rect")), None)
+    probar = next((n for n in nodes if _node_class_base(n) == "ProbarPanel" and n.get("rect")), None)
+    side_rect = list(side["rect"]) if side else None
+    pro_rect = list(probar["rect"]) if probar else None
+    side_open = False
+    toggle_xy = None
+    if side_rect and pro_rect:
+        sx, sy, sw, sh = side_rect
+        px, _, pw, _ = pro_rect
+        side_open = sx < px - 50
+        chev_off = max(14, int(round(pw * 0.24)))
+        toggle_xy = (int(sx - chev_off), int(sy + sh // 2))
+    topo_hdr = next(
+        (n for n in nodes if _node_type(n) == "Text" and norm_space(n.get("name")).lower() == "topological imaging" and n.get("rect")),
+        None,
+    )
+    topo_btn = None
+    dial_expanded = False
+    if topo_hdr and side_rect:
+        hx, hy, hw, hh = topo_hdr["rect"]
+        sx, sy, sw, sh = side_rect
+        dial_expanded = ((sy + sh) - hy) >= 160
+        # Expand/collapse chevron button sits on the same header row to the right of 'Topological imaging' inside SidePanel
+        for n in nodes:
+            if _node_type(n) != "Button" or not n.get("rect"):
+                continue
+            bx, by, bw, bh = n["rect"]
+            if bx >= hx + hw and bx + bw <= sx + sw + 4 and abs(by - hy) <= 20 and bw <= 60 and bh <= 60:
+                topo_btn = n
+                break
+    return {
+        "side_rect": side_rect,
+        "probar_rect": pro_rect,
+        "side_open": side_open,
+        "toggle_xy": toggle_xy,
+        "topo_header": topo_hdr,
+        "topo_expand_btn": topo_btn,
+        "dial_expanded": dial_expanded,
+    }
+
+
+def topo_dial_geometry(nodes: list[dict]) -> dict | None:
+    """Compute circular Topological imaging dial `(cx, cy, r_rim)` from live SidePanel + header UIA rects."""
+    sp = find_side_panel(nodes)
+    if not (sp["side_open"] and sp["dial_expanded"] and sp["side_rect"] and sp["topo_header"]):
+        return None
+    sx, sy, sw, sh = sp["side_rect"]
+    _, hy, _, _ = sp["topo_header"]["rect"]
+    side_bot = sy + sh
+    avail_h = side_bot - (hy + 32)
+    if avail_h < 120 or sw < 120:
+        return None
+    # Calibrated against BRKRSPC-SEM2 screenshot + UIA dump (1512x951: cx=1242.2, cy=856.1, r_rim=76.4 px)
+    cx = sx + sw / 2.0
+    cy = side_bot - 0.393 * avail_h
+    r_rim = min(sw * 0.35, 0.318 * avail_h)
+    return {"cx": round(cx, 2), "cy": round(cy, 2), "r_rim": round(r_rim, 2), "avail_h": avail_h}
+
+
+def topo_dial_click_xy(geom: dict, angle_deg: float, strength: float = 1.0) -> tuple[int, int]:
+    """Screen pixel `(x, y)` on the Topological imaging dial for `(angle_deg, strength 0..1)`.
+
+    Dial coordinates (verified on Phenom UI 1.10.6-rel): 0 deg = right (+x, EastWest), 90 deg = top (-y, NorthSouth),
+    45 deg = upper-right (default BSD 45 deg), strength 0 = center (BSD Full), strength 1 = outer rim.
+    """
+    k = min(1.0, max(0.0, float(strength)))
+    r = k * max(1.0, float(geom["r_rim"]) - 1.5)
+    rad = math.radians(float(angle_deg))
+    tx = int(round(float(geom["cx"]) + r * math.cos(rad)))
+    ty = int(round(float(geom["cy"]) - r * math.sin(rad)))
+    return tx, ty
+
+
 def parse_snapshot(nodes: list[dict]) -> dict:
     """Turn a full UIA node snapshot of PhenomUserInterface into a structured status dict."""
     state = classify_state(nodes)
     databar = parse_databar(nodes)
     presets = parse_presets(nodes)
     sliders = parse_sliders(nodes)
+    sp = find_side_panel(nodes)
     # Prefer live databar values when under SEM, falling back to OperationalSettings presets
     kv = databar.get("kv") if databar.get("kv") is not None else presets.get("kv")
     spot = databar.get("spot") if databar.get("spot") is not None else presets.get("spot")
@@ -658,6 +763,8 @@ def parse_snapshot(nodes: list[dict]) -> dict:
         "spot_preset": spot_preset,
         "detector": detector,
         "detector_text": databar.get("detector_text"),
+        "topo_angle_deg": databar.get("topo_angle_deg"),
+        "side_panel_open": sp["side_open"],
         "hfw_m": databar.get("hfw_m"),
         "fw_unit": databar.get("fw_unit"),
         "mag": databar.get("mag"),

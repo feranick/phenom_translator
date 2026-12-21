@@ -178,7 +178,7 @@ PURE_UI_OVERRIDES = {
     "edx": {"enabled": False, "detector": "none", "energy_correction_ev": {}},
     "ui": {
         "gallery_dir": None,
-        "detectors": ["All", "Topo"],
+        "detectors": ["All", "Topo", "EastWest", "NorthSouth"],
         "acquire_sizes": [[960, 540], [1920, 1080], [3840, 2160], [7680, 4320]],
         "averaging": {"Live": 1, "Medium": 4, "High": 16, "Best": 32},
         "stage_y_aspect": "auto",

@@ -338,3 +338,54 @@ def test_win_click_screen_lowers_own_topmost_and_refuses_foreign_cover(monkeypat
         win2.click_screen(1200, 300, expected_pid=15708, target_hwnd=999)
     assert u32_bad.send_inputs == 0
     assert u32_bad.pos == (10, 20)
+
+
+def test_topo_dial_geometry_and_databar_angles():
+    """Verify SidePanel chevron, Topological imaging dial geometry, and BSD <angle>° parsing."""
+    # Databar angle parsing
+    for det_text, want_det, want_ang in [
+        ("BSD Full", "All", None),
+        ("BSD 0°", "EastWest", 0.0),
+        ("BSD 90°", "NorthSouth", 90.0),
+        ("BSD 45°", "Topo", 45.0),
+        ("BSD 135°", "Topo", 135.0),
+    ]:
+        nodes = [
+            {"type": "Text", "name": "Det.", "ancestry": "Pane.Databar"},
+            {"type": "Text", "name": det_text, "ancestry": "Pane.Databar"},
+        ]
+        db = ui_map.parse_databar(nodes)
+        assert db["detector"] == want_det
+        assert db.get("topo_angle_deg") == want_ang
+
+    # Real BRKRSPC-SEM2 (1512x951) SidePanel closed vs open+expanded rects
+    closed_nodes = [
+        {"type": "Pane", "class": "SidePanel_QMLTYPE_435", "rect": [1442, 0, 400, 950], "offscreen": False},
+        {"type": "Pane", "class": "ProbarPanel_QMLTYPE_446", "rect": [1442, 0, 70, 950], "offscreen": False},
+    ]
+    sp_c = ui_map.find_side_panel(closed_nodes)
+    assert sp_c["side_open"] is False
+    assert sp_c["toggle_xy"] == (1425, 475)
+    assert ui_map.topo_dial_geometry(closed_nodes) is None
+
+    open_nodes = [
+        {"type": "Pane", "class": "SidePanel_QMLTYPE_435", "rect": [1042, 0, 400, 950], "offscreen": False},
+        {"type": "Pane", "class": "ProbarPanel_QMLTYPE_446", "rect": [1442, 0, 70, 950], "offscreen": False},
+        {"type": "Text", "name": "Topological imaging", "rect": [1072, 679, 160, 20], "offscreen": False},
+        {"type": "Button", "class": "Button_QMLTYPE_11", "rect": [1410, 679, 32, 32], "offscreen": False},
+    ]
+    sp_o = ui_map.find_side_panel(open_nodes)
+    assert sp_o["side_open"] is True
+    assert sp_o["dial_expanded"] is True
+    assert sp_o["toggle_xy"] == (1025, 475)
+    assert sp_o["topo_expand_btn"] is not None
+
+    geom = ui_map.topo_dial_geometry(open_nodes)
+    assert geom is not None
+    assert geom["cx"] == pytest.approx(1242.0, abs=1.0)
+    assert geom["cy"] == pytest.approx(856.1, abs=1.0)
+    assert geom["r_rim"] == pytest.approx(76.0, abs=1.0)
+    # 0 deg -> right rim, 90 deg -> top rim, center -> strength 0
+    assert ui_map.topo_dial_click_xy(geom, 0.0, 1.0) == (1316, 856)
+    assert ui_map.topo_dial_click_xy(geom, 90.0, 1.0) == (1242, 782)
+    assert ui_map.topo_dial_click_xy(geom, 45.0, 0.0) == (1242, 856)
