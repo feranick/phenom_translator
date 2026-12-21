@@ -64,11 +64,20 @@ def hfw_um(acq: dict, prof: dict) -> float:
 def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[float, float]:
     """A montage's steps (µm): the field less the overlap, down to a whole multiple of ranges.stage_step_um (the
     stage's grid: the tiles then land exactly where planned from each other, the overlap a little larger); 0 where
-    the field less the overlap is under one pitch (validation refuses that)."""
+    the field less the overlap is under one pitch (validation refuses that). In Pure UI mode (keyboard steps of
+    10% FW / 10% FH), steps snap to whole multiples of 10% so montages run with zero temporary FW changes."""
+    sx, sy = fw * (1 - overlap), fh * (1 - overlap)
+    ui = (prof or {}).get("ui")
+    if ui and not (prof.get("capabilities") or {}).get("direct_wd", True):
+        ya = float(ui.get("stage_y_aspect", 0.5625))
+        qx = 0.10 * fw
+        qy = 0.10 * fw * ya
+        sx = qx * math.floor(sx / qx + 1e-6) if qx > 0 else sx
+        sy = qy * math.floor(sy / qy + 1e-6) if qy > 0 else sy
+        return sx, sy
     q = float(prof["ranges"].get("stage_step_um") or 0)
     if prof["ranges"].get("fine_by_image_shift", True):
         q = 0.0                     # the last few µm by image shift: any step (2026.12.05.10)
-    sx, sy = fw * (1 - overlap), fh * (1 - overlap)
     if q > 0:
         sx, sy = q * math.floor(sx / q + 1e-6), q * math.floor(sy / q + 1e-6)
     return sx, sy
@@ -77,7 +86,13 @@ def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[floa
 def montage_grid(s: dict, prof: dict) -> tuple[int, int, tuple[float, float]]:
     """(nx, ny, (width_um, height_um)) of a montage."""
     m, acq = s.get("montage") or {}, s.get("acquire") or {}
-    w_px, h_px = acq.get("size_px") or [1024, 1024]
+    raw_sz = acq.get("size_px") or [1024, 1024]
+    ui = (prof or {}).get("ui")
+    if ui and ui.get("acquire_sizes"):
+        from . import ui_map
+        w_px, h_px = ui_map.resolve_acquire_size(raw_sz, choices=ui["acquire_sizes"])[0]
+    else:
+        w_px, h_px = raw_sz
     fw = hfw_um(acq, prof)
     fh = fw * h_px / w_px
     step_x, step_y = montage_step(fw, fh, m.get("overlap", 0.15), prof)

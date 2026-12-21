@@ -54,6 +54,9 @@ class _ImagingMixin:
                                    "depends on the WD)")
             set_["hfw_um"] = round(got * 1e6, 3)
         if hasattr(self.a, "set_acquire_presets"):
+            from . import ui_map
+            ui_sizes = (self.prof.get("ui") or {}).get("acquire_sizes")
+            acq["size_px"] = list(ui_map.resolve_acquire_size(acq["size_px"], choices=ui_sizes)[0])
             self.changed.add("acquire_presets")
             if acq["detector"] != (self.found or {}).get("detector"):
                 self.changed.add("view_detector")
@@ -314,6 +317,10 @@ class _ImagingMixin:
         if len(tiles) != nx * ny:
             out["warning"] = "some tiles' pixels were not readable: no mosaic (the tiles are saved)"
             return out
+        # Use actual acquired tile shape (guards against Pure UI aspect-ratio differences like 3840x2400 vs 2160)
+        ref = next(iter(tiles.values()))
+        h, w = ref.shape[:2]
+        px = fw / w
         # nominal positions (image px, rows down) from the stage positions read back
         nominal = {k: ((v[0] - at[(0, 0)][0]) / px, -(v[1] - at[(0, 0)][1]) / px) for k, v in at.items()}
         t0 = time.monotonic()
@@ -324,7 +331,6 @@ class _ImagingMixin:
         mosaic = st.pop("mosaic")
         scale = st.pop("mosaic_scale")
         used, pos = st.pop("tiles"), st.pop("pos")
-        ref = next(iter(tiles.values()))
         lo, hi = float(min(t.min() for t in tiles.values())), float(max(t.max() for t in tiles.values()))
         m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if ref.max() <= 255 else \
             np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535).astype(np.uint16)

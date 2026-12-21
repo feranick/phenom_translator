@@ -236,6 +236,12 @@ def extract_fei_xml(path: str | Path) -> str | None:
     return None
 
 
+def read_fei_meta(path: str | Path) -> dict:
+    """Read and parse only tag 34683 (`FeiImage` XML) without decompressing image pixels."""
+    xml = extract_fei_xml(path)
+    return parse_fei_xml(xml) if xml else {}
+
+
 def crop_databar(arr: np.ndarray, meta: dict) -> np.ndarray:
     """Return the image area above the Phenom databar using `crop_hint` (preferred) or `databar_height`."""
     if arr.ndim < 2:

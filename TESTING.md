@@ -1032,6 +1032,35 @@ the visible `Cancel` button inside `TimedProgressIndicator` within ~1 s, acquisi
 (`eds_point`, `montage`, `points`, `navcam`, `wake`, `charge_reduction`, `detector: "SED"`, `kv: 15`, `focus.mode: "curve"`):
 every one is refused before any confirmation with a clear Pure UI capability message.
 
+### Stage U2: Pure stage moves (`Arrow` / `Ctrl+Arrow`), `image.points`, and `montage` (`PHNT_MODE=ui`, 2026-12-21)
+
+Re-run `phnt instrument discover` and import the proposed profile (`capabilities.stage_moves: true`, `limits.max_move_mm: 5.0`),
+and raise `max_move_mm` on `phnt admin` to `5` mm.
+
+**U2a Axis sign and Y-step verification (`image.points`).** From Live SEM, run `image` with `hfw_um: 500`, `size_px: [960, 540]`,
+`frames: 4`, and `points: [[0, 0], [250, 0], [250, 140.625]]` (one `Right` 50% step, then one `Up` 50% step). Pass:
+compare `<FeiImage>` `<samplePosition>` across `_p01`, `_p02`, `_p03` (in their `.json` sidecars): `_p02 - _p01` is
+`(+250, 0) µm`, and `_p03 - _p02` confirms `ui.stage_y_sign` (`+1` vs `-1`) and `ui.stage_y_aspect` (`0.5625` = `140.625 µm`
+vs `1.0` = `250 µm`); stage returns to `_p01` at the end.
+
+**U2b `move` and picked-pixel `move.image`.** Run a `move` (`x_um: 125, y_um: -75` — exercises optional fine-zoom pass
+and HFW restore), then pick a recognizable feature on `U2a`'s `_p01.png` (`move: {image: "<req>/..._p01", at: [fx, fy], stay: true}`)
+followed by an `image` at the new spot. Pass: the picked feature lands near the centre of the new image (verifies
+`<FeiImage>` anchor promotion between requests).
+
+**U2c `2×2` registered `montage`.** Run a `2×2` `montage` (`hfw_um: 500`, `size_px: [960, 540]`, `frames: 4`, `overlap: 0.15`).
+Pass: `plan.montage_step` snaps to `[400, 225] µm` (zero temporary FW changes during tiling); all 4 tiles acquire and
+`analysis.stitch()` measures all 4 overlaps with low residual (`< 2 px`) despite the Pure's ~1.5° stage-to-image angle;
+mosaic `.tiff`, `.png`, and `_sheet.png` are written; stage and presets restore cleanly.
+
+**U2d `calibration: stage_repeatability` (and `montage.relief: "topography"` refusal).** Run `stage_repeatability`
+(`distance_um: 500`, `repeats: 2`, `hfw_um: 500`, `size_px: [960, 540]`) and verify `validate` refuses
+`montage.relief: "topography"` (BSD segments absent on Pure UI).
+
+**U2e Mid-move `STOP`.** Start a multi-step `move` (`x_um: 2000, y_um: 1000`) and send `phnt stop` ~1 s after confirming.
+Pass: `abort.json` halts between arrow presses, `study_status` reports `stopped`, and `restore()` returns the stage back
+to the starting field.
+
 ## The installer
 
 **I1 Install.** On the instrument PC, `phnt-setup-<version>.exe` from the release (SmartScreen: *More info > Run

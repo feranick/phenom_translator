@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import math
 import os
 import re
 import threading
 import time
 from pathlib import Path
 
-from . import ui_map
+from . import fei_tiff, ui_map
 
 # ---- Win32 constants & 64-bit safe SendInput structs ---------------------------------------------------------------
 INPUT_MOUSE = 0
@@ -40,6 +41,7 @@ VK_RIGHT = 0x27
 VK_DOWN = 0x28
 VK_O = 0x4F
 SW_RESTORE = 9
+_ARROW_VK = {"left": VK_LEFT, "right": VK_RIGHT, "up": VK_UP, "down": VK_DOWN}
 
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
 
@@ -508,6 +510,50 @@ class WinPureBackend:
         # IUIAutomation COM pointers belong to the thread apartment that created them:
         # keep one UIAReader per thread (Bridge runs watch and verb handlers on separate threads).
         self._uia_local = threading.local()
+        # Stage U2 position tracker: dead-reckoned from keyboard steps and closed-loop anchored to <FeiImage>
+        self._pos_m: list[float] = [0.0, 0.0]
+        self._has_fei_anchor: bool = False
+        self._fei_offset_m: list[float] | None = None
+        self._last_fei_pos_m: list[float] | None = None
+        self._last_beam_shift_m: list[float] | None = None
+
+    def _reset_stage(self) -> None:
+        self._pos_m = [0.0, 0.0]
+        self._has_fei_anchor = False
+        self._fei_offset_m = None
+
+    def sync_stage(self) -> None:
+        """Promote relative stage coordinates to <FeiImage> <samplePosition> frame between requests (no mid-run jump)."""
+        if not self._has_fei_anchor and self._fei_offset_m is not None:
+            self._pos_m = [
+                round(self._pos_m[0] + self._fei_offset_m[0], 9),
+                round(self._pos_m[1] + self._fei_offset_m[1], 9),
+            ]
+            self._fei_offset_m = None
+            self._has_fei_anchor = True
+
+    def _update_stage_from_fei(self, meta: dict | None) -> None:
+        if not meta:
+            return
+        bs = meta.get("beam_shift_m")
+        if isinstance(bs, (list, tuple)) and len(bs) == 2:
+            self._last_beam_shift_m = [float(bs[0]), float(bs[1])]
+        pos = meta.get("stage_m")
+        if not (isinstance(pos, (list, tuple)) and len(pos) == 2):
+            return
+        fx, fy = float(pos[0]), float(pos[1])
+        self._last_fei_pos_m = [fx, fy]
+        if self._has_fei_anchor:
+            # Closed-loop update when within 2 mm (guards against manual sample reload jumps mid-run)
+            if math.hypot(fx - self._pos_m[0], fy - self._pos_m[1]) < 0.002:
+                self._pos_m = [fx, fy]
+        elif self._fei_offset_m is None:
+            # First TIFF of sequence: store offset without jumping self._pos_m during an active request
+            self._fei_offset_m = [fx - self._pos_m[0], fy - self._pos_m[1]]
+        else:
+            mx, my = fx - self._fei_offset_m[0], fy - self._fei_offset_m[1]
+            if math.hypot(mx - self._pos_m[0], my - self._pos_m[1]) < 0.002:
+                self._pos_m = [mx, my]
 
     def _get_uia(self) -> UIAReader:
         r = getattr(self._uia_local, "reader", None)
@@ -538,9 +584,15 @@ class WinPureBackend:
     def read_state(self) -> dict:
         w, nodes, _ = self._snapshot()
         st = ui_map.parse_snapshot(nodes)
+        if st.get("instrument_mode") == "StandbyOrUnloaded":
+            self._reset_stage()
         st["window_title"] = w["title"]
         st["pid"] = w["pid"]
         st["gallery_dir"] = str(self.gallery_dir)
+        st["stage_m"] = list(self._pos_m)
+        st["stage_mode"] = "FeiImage" if self._has_fei_anchor else "KeySteps"
+        if self._last_beam_shift_m is not None:
+            st["beam_shift_m"] = list(self._last_beam_shift_m)
         return st
 
     def _click_node(self, w: dict, node: dict, *, allow_offscreen_rect: bool = False) -> dict:
@@ -617,7 +669,7 @@ class WinPureBackend:
             if (st0.get("averaging") or "").lower() != want_avg.lower():
                 targets.append(("averaging", aid, 0.4))
         if size_px is not None:
-            sz, aid = ui_map.resolve_acquire_size(size_px)
+            sz, aid = ui_map.resolve_acquire_size(size_px, choices=(st0.get("presets") or {}).get("acquire_size_choices"))
             want_size = list(sz)
             if list(st0.get("acquire_size_px") or []) != want_size:
                 targets.append(("size_px", aid, 0.4))
@@ -824,13 +876,116 @@ class WinPureBackend:
             time.sleep(0.5)
         if found is None:
             raise RuntimeError(f"Acquire finished but no new .tiff appeared in {self.gallery_dir}")
-        return {"tiff_path": str(found), "seconds": round(time.monotonic() - t0, 2)}
+        try:
+            meta = fei_tiff.read_fei_meta(found)
+            self._update_stage_from_fei(meta)
+        except Exception:  # noqa: BLE001
+            pass
+        return {
+            "tiff_path": str(found),
+            "seconds": round(time.monotonic() - t0, 2),
+            "stage_m": list(self._pos_m),
+            "fei_stage_m": list(self._last_fei_pos_m) if self._last_fei_pos_m else None,
+        }
+
+    def move_stage(self, x_m: float, y_m: float, *, y_aspect: float = ui_map.DEFAULT_Y_ASPECT,
+                   y_sign: int = ui_map.DEFAULT_Y_SIGN, settle_s: float = ui_map.DEFAULT_STEP_SETTLE_S,
+                   hfw_range_um: tuple[float, float] = (3.0, 2500.0), allow_hfw_zoom: bool = True,
+                   abort_check=None, publish=None, timeout_s: float = 120.0) -> dict:
+        """Move the Pure's motorized stage to `(x_m, y_m)` using Win32 Arrow (50% FW) / Ctrl+Arrow (10% FW) keys."""
+        t0 = time.monotonic()
+        st0 = self.read_state()
+        if st0["instrument_mode"] != "Operational" or st0["operational_mode"] != "LiveSem":
+            raise RuntimeError(f"cannot move stage in {st0['instrument_mode']} / {st0['operational_mode']}")
+        orig_hfw_m = st0.get("hfw_m")
+        if not orig_hfw_m or orig_hfw_m <= 0:
+            raise RuntimeError("cannot move stage: live field width (FW) could not be read from the databar")
+
+        dx_um = (float(x_m) - self._pos_m[0]) * 1e6
+        dy_um = (float(y_m) - self._pos_m[1]) * 1e6
+        if math.hypot(dx_um, dy_um) < 0.5:
+            return {
+                "mode": "FeiImage" if self._has_fei_anchor else "KeySteps",
+                "x_m": self._pos_m[0],
+                "y_m": self._pos_m[1],
+                "steps_sent": 0,
+                "hfw_changed": False,
+                "seconds": 0.0,
+            }
+
+        passes = ui_map.plan_move_passes(
+            dx_um, dy_um, orig_hfw_m * 1e6,
+            y_aspect=y_aspect, y_sign=y_sign,
+            hfw_range_um=hfw_range_um, allow_hfw_zoom=allow_hfw_zoom,
+        )
+        steps_sent = 0
+        hfw_changed = False
+        cur_hfw_m = float(orig_hfw_m)
+        try:
+            for p in passes:
+                if abort_check and abort_check():
+                    raise AbortError("stage move cancelled")
+                if time.monotonic() - t0 > timeout_s:
+                    raise RuntimeError(f"stage move timed out after {timeout_s:.0f} s")
+                if p["hfw_um"] is not None:
+                    st_fw = self.set_hfw(p["hfw_um"] * 1e-6)
+                    hfw_changed = True
+                    cur_hfw_m = float(st_fw.get("hfw_m") or (p["hfw_um"] * 1e-6))
+                # Re-plan exact steps at the actual live databar FW (immune to WD-clamped HFW limits)
+                rem_dx = (float(x_m) - self._pos_m[0]) * 1e6
+                rem_dy = (float(y_m) - self._pos_m[1]) * 1e6
+                steps, _ = ui_map._plan_at_hfw(rem_dx, rem_dy, cur_hfw_m * 1e6, y_aspect=y_aspect, y_sign=y_sign)
+                if not steps:
+                    continue
+                w = self._window()
+                self.win.focus_window(w["hwnd"])
+                self.win.send_key(VK_ESCAPE)
+                time.sleep(0.08)
+                for direction, ctrl in steps:
+                    if abort_check and abort_check():
+                        raise AbortError("stage move cancelled")
+                    if time.monotonic() - t0 > timeout_s:
+                        raise RuntimeError(f"stage move timed out after {timeout_s:.0f} s")
+                    vk = _ARROW_VK[direction]
+                    if ctrl:
+                        self.win.send_ctrl_key(vk, extended=True)
+                    else:
+                        self.win.send_key(vk, extended=True)
+                    sdx, sdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=y_aspect, y_sign=y_sign)
+                    self._pos_m[0] = round(self._pos_m[0] + sdx, 9)
+                    self._pos_m[1] = round(self._pos_m[1] + sdy, 9)
+                    steps_sent += 1
+                    if publish:
+                        publish({
+                            "instrument_mode": "Operational",
+                            "operational_mode": "LiveSem",
+                            "sem_mode": "Imaging",
+                            "busy": "moving",
+                            "stage_m": list(self._pos_m),
+                        })
+                    if settle_s > 0:
+                        time.sleep(settle_s)
+        finally:
+            if hfw_changed:
+                try:
+                    self.set_hfw(orig_hfw_m)
+                except Exception:  # noqa: BLE001
+                    pass
+        return {
+            "mode": "FeiImage" if self._has_fei_anchor else "KeySteps",
+            "x_m": self._pos_m[0],
+            "y_m": self._pos_m[1],
+            "steps_sent": steps_sent,
+            "hfw_changed": hfw_changed,
+            "seconds": round(time.monotonic() - t0, 2),
+        }
 
     def select_sem(self, *, abort_check=None, publish=None, timeout_s: float = 100.0) -> dict:
         w, nodes, _ = self._snapshot()
         st = ui_map.parse_snapshot(nodes)
         if st["operational_mode"] == "LiveSem":
             return st
+        self._reset_stage()
         w, btn, _ = self._find_toolbar_button("MoveToSemButton")
         self._click_node(w, btn, allow_offscreen_rect=True)
         t0 = time.monotonic()

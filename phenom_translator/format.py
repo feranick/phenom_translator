@@ -503,6 +503,8 @@ def _cross_checks(kind, s, prof, errors, warnings):
         errors.append("acquire.scan_center / scan_scale sub-fields are not available in UI mode")
     if kind == "select" and (s.get("select") or {}).get("device") == "NavCam" and not profile_mod.cap(prof, "navcam_capture"):
         errors.append("select.device NavCam is not available on this instrument profile (only Sem from NavCam)")
+    if kind == "montage" and (s.get("montage") or {}).get("relief") == "topography" and "EastWest" not in _detectors(prof):
+        errors.append("montage.relief 'topography' requires NorthSouth/EastWest BSD segment detectors (not available in Pure UI mode; use setup.detector 'Topo' instead)")
     if kind == "calibration":
         ct = (s.get("calibration") or {}).get("target")
         if ct == "stage_repeatability" and not profile_mod.cap(prof, "stage_moves"):

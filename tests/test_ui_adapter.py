@@ -1,12 +1,14 @@
-"""End-to-end Stage U1 tests for PHNT_MODE=ui: Pure profile gating, ui_bridge, UiAdapter, runner & STOP."""
+"""End-to-end Stages U1 + U2 tests for PHNT_MODE=ui: Pure profile gating, ui_bridge, UiAdapter, moves, montage & STOP."""
 from __future__ import annotations
 
+import copy
+import math
 import threading
 import time
 
 import pytest
 
-from phenom_translator import adapter, api, config, fei_tiff, format as fmt, profile, runner, store, ui_adapter, ui_bridge
+from phenom_translator import adapter, api, config, fei_tiff, format as fmt, plan, profile, runner, store, ui_adapter, ui_bridge
 
 
 @pytest.fixture()
@@ -57,7 +59,7 @@ def test_pure_profile_capability_gating():
     assert profile.cap(xl, "eds") is True
     assert profile.cap(xl, "stage_moves") is True
     assert profile.cap(pure, "eds") is False
-    assert profile.cap(pure, "stage_moves") is False
+    assert profile.cap(pure, "stage_moves") is True
     assert profile.cap(pure, "direct_wd") is False
     assert profile.cap(pure, "exclusive_lock") is False
 
@@ -66,14 +68,14 @@ def test_pure_profile_capability_gating():
     assert sf["kinds"]["focus"].get("available", True) is True
     assert sf["kinds"]["series"].get("available", True) is True
     assert sf["kinds"]["particles"].get("available", True) is True
+    assert sf["kinds"]["move"].get("available", True) is True
+    assert sf["kinds"]["montage"].get("available", True) is True
     assert sf["kinds"]["eds_point"]["available"] is False
-    assert sf["kinds"]["move"]["available"] is False
-    assert sf["kinds"]["montage"]["available"] is False
     assert sf["kinds"]["navcam"]["available"] is False
     assert sf["kinds"]["wake"]["available"] is False
     assert sf["blocks"]["setup"]["detector"]["choices"] == ["All", "Topo"]
 
-    # Valid Pure studies pass validation
+    # Valid Pure studies pass validation (Stages U1 + U2)
     ok_studies = {
         "1_img": {"kind": "image", "setup": {"kv": 5.3, "spot": "Image", "detector": "Topo"},
                   "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}, "focus": {"mode": "auto"}},
@@ -81,6 +83,12 @@ def test_pure_profile_capability_gating():
         "3_ser": {"kind": "series", "series": {"count": 2}, "acquire": {"size_px": [960, 540], "frames": 1}},
         "4_grid": {"kind": "calibration", "calibration": {"target": "grid", "pitch_um": 20.0}},
         "5_sel": {"kind": "select", "select": {"device": "Sem"}},
+        "6_move": {"kind": "move", "move": {"x_um": 200, "y_um": -100}},
+        "7_pts": {"kind": "image", "points": [[0, 0], [200, 0]], "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "8_mont": {"kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15},
+                   "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "9_rep": {"kind": "calibration", "calibration": {"target": "stage_repeatability", "distance_um": 500, "repeats": 2},
+                  "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
     }
     res_ok = fmt.validate(ok_studies, pure)
     for k, r in res_ok.items():
@@ -89,9 +97,9 @@ def test_pure_profile_capability_gating():
     # Unsupported studies & fields are cleanly refused
     bad_cases = {
         "eds": {"kind": "eds_point", "eds": {"live_s": 2}},
-        "move": {"kind": "move", "move": {"x_um": 100}},
-        "montage": {"kind": "montage", "montage": {"tiles": [2, 2]}},
-        "pts": {"kind": "image", "points": [[0, 0], [50, 0]]},
+        "mont_topo": {"kind": "montage", "montage": {"tiles": [2, 2], "relief": "topography"},
+                      "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "move_far": {"kind": "move", "move": {"x_um": 9000}},
         "nav": {"kind": "navcam"},
         "wake": {"kind": "wake"},
         "sel_nav": {"kind": "select", "select": {"device": "NavCam"}},
@@ -101,11 +109,17 @@ def test_pure_profile_capability_gating():
         "curve": {"kind": "focus", "focus": {"mode": "curve"}},
         "bad_kv": {"kind": "image", "setup": {"kv": 7.5}},
         "bad_spot": {"kind": "image", "setup": {"spot": 3.8}},
-        "stage_cal": {"kind": "calibration", "calibration": {"target": "stage_repeatability"}},
     }
     res_bad = fmt.validate(bad_cases, pure)
     for k, r in res_bad.items():
         assert not r["ok"], f"{k} should have been refused on Pure UI profile"
+
+    # Explicit capabilities.stage_moves=False still gates stage-moving studies
+    u1_only = copy.deepcopy(pure)
+    u1_only["capabilities"]["stage_moves"] = False
+    res_u1 = fmt.validate({"m": {"kind": "move", "move": {"x_um": 100}},
+                           "g": {"kind": "montage", "montage": {"tiles": [2, 2]}}}, u1_only)
+    assert not res_u1["m"]["ok"] and not res_u1["g"]["ok"]
 
 
 def test_status_discover_and_standby_refusal(pure_env):
@@ -121,7 +135,8 @@ def test_status_discover_and_standby_refusal(pure_env):
     prop = store.read_json(profile.proposed_path())
     assert prop["instrument"]["door"] == "manual"
     assert prop["edx"]["enabled"] is False
-    assert prop["capabilities"]["stage_moves"] is False
+    assert prop["capabilities"]["stage_moves"] is True
+    assert prop["limits"]["max_move_mm"] == pytest.approx(5.0)
 
     # StandbyOrUnloaded is honestly reported and refused by runner precheck
     pure_env["backend"].state["instrument_mode"] = "StandbyOrUnloaded"
@@ -248,6 +263,128 @@ def test_select_sem_from_navcam_and_mid_acquire_stop(pure_env):
     assert dt < 2.8  # stopped well before the 3.0 s simulated acquisition finished
     res = store.read_json(req_stop / "results.json")
     assert res["state"] == "stopped"
+
+
+def test_stage_u2_move_points_and_fei_anchor_promotion(pure_env):
+    # Request 1: bridge starts unanchored at relative [0, 0] while physical FeiImage position is [350, -200] um.
+    # Multi-point image must NOT jump mid-request, and must restore cleanly back to physical start [350, -200] um.
+    bk = pure_env["backend"]
+    start_phys = list(bk._phys_m)
+    req1 = pure_env["out"] / "req_u2_pts"
+    req1.mkdir(parents=True)
+    store.write_json(req1 / "request.json", {
+        "request": req1.name, "mode": "ui",
+        "studies": {
+            "1_pts": {
+                "kind": "image",
+                "points": [[0, 0], [250, 0], [250, -140.625]],
+                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+            },
+        },
+    })
+    assert runner.Run(req1).run() == 0
+    res1 = store.read_json(req1 / "results.json")
+    assert res1["state"] == "done"
+    assert not res1.get("restore_errors")
+    pts = res1["studies"]["1_pts"]["points"]
+    assert len(pts) == 3
+    assert pts[1]["at_um"] == pytest.approx([250.0, 0.0], abs=2.0)
+    assert pts[2]["at_um"] == pytest.approx([250.0, -140.625], abs=2.0)
+    # Physical stage returned right back to start_phys
+    assert math.hypot(bk._phys_m[0] - start_phys[0], bk._phys_m[1] - start_phys[1]) * 1e6 < 2.0
+
+    # Request 2: as_found() promotes stage to true FeiImage frame ([350, -200] um) so move.image lands on picked spot!
+    req2 = pure_env["out"] / "req_u2_pick"
+    req2.mkdir(parents=True)
+    store.write_json(req2 / "request.json", {
+        "request": req2.name, "mode": "ui",
+        "studies": {
+            "1_pick": {
+                "kind": "move",
+                "move": {"image": f"{req1.name}/1_pts_p01", "at": [0.75, 0.25], "stay": True},
+            },
+        },
+    })
+    assert runner.Run(req2).run() == 0
+    res2 = store.read_json(req2 / "results.json")
+    assert res2["state"] == "done"
+    # Picked point at (0.75, 0.25) on 500 x 281.25 um image centered at (350, -200) um -> (+125, +70.31) um from start
+    assert bk._has_fei_anchor is True
+    expected_phys_x = start_phys[0] + 125e-6
+    expected_phys_y = start_phys[1] + (281.25 * 0.25) * 1e-6
+    assert abs(bk._phys_m[0] - expected_phys_x) * 1e6 < 10.0
+    assert abs(bk._phys_m[1] - expected_phys_y) * 1e6 < 10.0
+
+
+def test_stage_u2_montage_with_1_5_deg_rotation_and_zero_fw_changes(pure_env):
+    bk = pure_env["backend"]
+    start_phys = list(bk._phys_m)
+    pure = profile.load()
+    sx, sy = plan.montage_step(500.0, 500.0 * 540 / 960, 0.15, pure)
+    assert sx == pytest.approx(400.0)
+    assert sy == pytest.approx(225.0)
+
+    req_m = pure_env["out"] / "req_u2_montage"
+    req_m.mkdir(parents=True)
+    store.write_json(req_m / "request.json", {
+        "request": req_m.name, "mode": "ui",
+        "studies": {
+            "1_map": {
+                "kind": "montage",
+                "montage": {"tiles": [2, 2], "overlap": 0.15},
+                "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500},
+            },
+        },
+    })
+    assert runner.Run(req_m).run() == 0
+    res = store.read_json(req_m / "results.json")
+    assert res["state"] == "done"
+    assert not res.get("restore_errors")
+    m = res["studies"]["1_map"]
+    assert m["ok"] is True
+    assert m["tiles"] == [2, 2]
+    assert m["step_um"] == pytest.approx([400.0, 225.0])
+    assert (req_m / m["files"]["tiff"]).exists()
+    assert (req_m / m["files"]["png"]).exists()
+    assert (req_m / m["sheet"]["png"]).exists()
+    # Registration measured all 4 overlapping pairs cleanly despite 1.5 deg stage-to-image angle
+    assert m["stitch"]["measured_pairs"] == 4
+    assert m["stitch"]["residual_px"] < 2.0
+    # Exactly 2 set_hfw calls total (1 to set 500 um, 1 to restore 844 um) -> ZERO mid-montage FW zooms!
+    hfw_calls = [c for c in bk.calls if c[0] == "set_hfw"]
+    assert len(hfw_calls) == 2
+    # Stage returned home cleanly
+    assert math.hypot(bk._phys_m[0] - start_phys[0], bk._phys_m[1] - start_phys[1]) * 1e6 < 2.0
+
+
+def test_stage_u2_stop_mid_move_restores_home(pure_env):
+    bk = pure_env["backend"]
+    bk.step_delay_s = 0.25
+    start_phys = list(bk._phys_m)
+    req_s = pure_env["out"] / "req_u2_stop_move"
+    req_s.mkdir(parents=True)
+    store.write_json(req_s / "request.json", {
+        "request": req_s.name, "mode": "ui",
+        "studies": {
+            "1_move": {"kind": "move", "move": {"x_um": 2400, "y_um": 1200}},
+        },
+    })
+    th = threading.Thread(target=lambda: runner.Run(req_s).run())
+    th.start()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        st = store.read_json(req_s / "state.json")
+        if st.get("state") == "running":
+            time.sleep(0.35)
+            api.cancel(req_s.name, by="test")
+            break
+        time.sleep(0.05)
+    th.join(timeout=10.0)
+    assert not th.is_alive()
+    res = store.read_json(req_s / "results.json")
+    assert res["state"] == "stopped"
+    # Stage returned cleanly back to home after mid-move STOP
+    assert math.hypot(bk._phys_m[0] - start_phys[0], bk._phys_m[1] - start_phys[1]) * 1e6 < 10.0
     # kV and HFW still restored after STOP
     assert pure_env["backend"].state["kv"] == pytest.approx(10.0)
     assert pure_env["backend"].state["hfw_m"] == pytest.approx(844e-6)

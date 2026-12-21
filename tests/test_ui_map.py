@@ -160,3 +160,44 @@ def test_classify_acquiring_autofocus_navcam_and_standby():
     st_stby = ui_map.classify_state(stby_nodes)
     assert st_stby["instrument_mode"] == "StandbyOrUnloaded"
     assert st_stby["operational_mode"] == "Unavailable"
+
+
+def test_resolve_acquire_size_live_choices():
+    # Live UI choices override defaults (e.g. 16:10 3840x2400 seen on Standby screen)
+    sz, aid = ui_map.resolve_acquire_size([3840, 2160], choices=[[960, 600], [1920, 1200], [3840, 2400]])
+    assert sz == (3840, 2400)
+    assert aid == "acquireSizeButton(3840×2400)"
+
+
+def test_stage_u2_key_step_planner():
+    # Single-press deltas (Arrow = 50%, Ctrl+Arrow = 10%, Y scaled by y_aspect)
+    assert ui_map.step_delta_m("right", False, 500e-6) == pytest.approx((250e-6, 0.0))
+    assert ui_map.step_delta_m("left", True, 500e-6) == pytest.approx((-50e-6, 0.0))
+    assert ui_map.step_delta_m("up", False, 500e-6, y_aspect=0.5625, y_sign=1) == pytest.approx((0.0, 140.625e-6))
+    assert ui_map.step_delta_m("up", True, 500e-6, y_aspect=0.5625, y_sign=-1) == pytest.approx((0.0, -28.125e-6))
+
+    # Same-direction decomposition (no direction reversals)
+    steps, moved = ui_map.plan_axis_steps(400.0, 250.0, pos_key="right", neg_key="left")
+    assert steps == [("right", False), ("right", True), ("right", True), ("right", True)]
+    assert moved == pytest.approx(400.0)
+
+    # Exact montage step at 500 um FW (80% FW = 400 um, 80% FH = 225 um): 1 pass, zero FW changes
+    passes = ui_map.plan_move_passes(400.0, -225.0, 500.0, y_aspect=0.5625, y_sign=1)
+    assert len(passes) == 1
+    assert passes[0]["hfw_um"] is None
+    assert passes[0]["expected_um"] == pytest.approx([400.0, -225.0])
+    assert len(passes[0]["steps"]) == 8  # 1x50%+3x10% right, 1x50%+3x10% down
+
+    # Arbitrary intermediate offset (125 um at 500 um FW): triggers fine-zoom pass, residual < 3 um
+    passes_fine = ui_map.plan_move_passes(125.0, 0.0, 500.0)
+    assert len(passes_fine) == 2
+    assert passes_fine[0]["hfw_um"] is None
+    assert passes_fine[1]["hfw_um"] is not None and passes_fine[1]["hfw_um"] < 500.0
+    total_x = sum(p["expected_um"][0] for p in passes_fine)
+    assert abs(total_x - 125.0) < 3.0
+
+    # Long move at high magnification (2000 um at 100 um FW): zooms out instead of 40 presses
+    passes_long = ui_map.plan_move_passes(2000.0, 0.0, 100.0)
+    assert passes_long[0]["hfw_um"] is not None and passes_long[0]["hfw_um"] > 400.0
+    assert sum(len(p["steps"]) for p in passes_long) <= 12
+    assert abs(sum(p["expected_um"][0] for p in passes_long) - 2000.0) < 10.0

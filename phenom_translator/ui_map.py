@@ -57,6 +57,12 @@ ACQUIRE_SIZES = (
     (7680, 4320),
 )
 
+# Stage U2 keyboard-step move constants (Phenom UI 1.10.6-rel shortcuts: Arrow = 50% field, Ctrl+Arrow = 10% field)
+DEFAULT_Y_ASPECT = 0.5625         # 9/16 viewport height/width ratio for Up/Down arrow steps (calibrated live in U2a)
+DEFAULT_Y_SIGN = 1                # +1: VK_UP moves stage +y (view up, matching XL J1); -1 if inverted
+DEFAULT_STEP_SETTLE_S = 0.45      # mechanical stage settle wait between arrow presses
+DEFAULT_STAGE_ANGLE_DEG = 1.5     # measured stage-to-image x-axis angle on BRKRSPC-SEM2 (2026-12-20)
+
 _QML_SUFFIX = re.compile(r"_QMLTYPE_\d+(?:_QML_\d+)?$")
 _NUM_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
 _SIZE_ID_RE = re.compile(r"^acquireSizeButton\((\d+)[xX\u00d7](\d+)\)$")
@@ -159,15 +165,113 @@ def resolve_averaging_preset(frames: int | str) -> tuple[str, int, str]:
     return min(ACQUIRE_AVERAGING, key=lambda row: abs(row[1] - f))
 
 
-def resolve_acquire_size(size_px) -> tuple[tuple[int, int], str]:
-    """Nearest Pure acquisition scan size `((w, h), automation_id)`."""
+def resolve_acquire_size(size_px, choices=None) -> tuple[tuple[int, int], str]:
+    """Nearest Pure acquisition scan size `((w, h), automation_id)` (prefers live `choices` when supplied)."""
     if isinstance(size_px, (list, tuple)) and len(size_px) == 2:
         w, h = int(size_px[0]), int(size_px[1])
     else:
         w = h = int(size_px)
+    pool = [tuple(int(v) for v in sz) for sz in (choices or ()) if len(sz) == 2] or list(ACQUIRE_SIZES)
     area = max(1, w * h)
-    best = min(ACQUIRE_SIZES, key=lambda sz: (abs(sz[0] - w), abs(sz[0] * sz[1] - area)))
+    best = min(pool, key=lambda sz: (abs(sz[0] - w), abs(sz[0] * sz[1] - area)))
     return best, f"acquireSizeButton({best[0]}\u00d7{best[1]})"
+
+
+# ---- Stage U2 keyboard-step move planner (Arrow = 50%, Ctrl+Arrow = 10%) --------------------------------------------
+def step_delta_m(direction: str, ctrl: bool, hfw_m: float, *,
+                 y_aspect: float = DEFAULT_Y_ASPECT, y_sign: int = DEFAULT_Y_SIGN) -> tuple[float, float]:
+    """Stage `(dx_m, dy_m)` for a single Phenom UI arrow press (`Arrow` = 50%, `Ctrl+Arrow` = 10%)."""
+    frac = 0.10 if ctrl else 0.50
+    fw = float(hfw_m)
+    ys = 1 if int(y_sign) >= 0 else -1
+    if direction == "right":
+        return (frac * fw, 0.0)
+    if direction == "left":
+        return (-frac * fw, 0.0)
+    if direction == "up":
+        return (0.0, ys * frac * fw * float(y_aspect))
+    if direction == "down":
+        return (0.0, -ys * frac * fw * float(y_aspect))
+    raise ValueError(f"unknown arrow direction {direction!r}")
+
+
+def plan_axis_steps(delta_um: float, step50_um: float, *,
+                    pos_key: str, neg_key: str) -> tuple[list[tuple[str, bool]], float]:
+    """Decompose a single-axis move `delta_um` into same-direction `Arrow` (50%) and `Ctrl+Arrow` (10%) presses.
+
+    Keeping all presses in one direction avoids direction reversals and extra stage backlash.
+    Returns `(steps, executed_um)` where each step is `(direction, use_ctrl)`.
+    """
+    if step50_um <= 0 or abs(delta_um) < 1e-9:
+        return [], 0.0
+    step10 = step50_um / 5.0
+    k10 = int(round(abs(delta_um) / step10))
+    if k10 <= 0:
+        return [], 0.0
+    n50, n10 = divmod(k10, 5)
+    key = pos_key if delta_um >= 0 else neg_key
+    sign = 1.0 if delta_um >= 0 else -1.0
+    steps = [(key, False)] * n50 + [(key, True)] * n10
+    return steps, sign * (k10 * step10)
+
+
+def _plan_at_hfw(dx_um: float, dy_um: float, hfw_um: float, *,
+                 y_aspect: float, y_sign: int) -> tuple[list[tuple[str, bool]], tuple[float, float]]:
+    ys = 1 if int(y_sign) >= 0 else -1
+    sx, ex = plan_axis_steps(dx_um, 0.50 * hfw_um, pos_key="right", neg_key="left")
+    sy, ey = plan_axis_steps(dy_um, 0.50 * hfw_um * float(y_aspect),
+                             pos_key="up" if ys > 0 else "down",
+                             neg_key="down" if ys > 0 else "up")
+    return sx + sy, (ex, ey)
+
+
+def plan_move_passes(dx_um: float, dy_um: float, cur_hfw_um: float, *,
+                     y_aspect: float = DEFAULT_Y_ASPECT, y_sign: int = DEFAULT_Y_SIGN,
+                     hfw_range_um: tuple[float, float] = (3.0, 2500.0),
+                     allow_hfw_zoom: bool = True, max_direct_steps: int = 12,
+                     fine_tol_frac: float = 0.025, fine_tol_min_um: float = 5.0) -> list[dict]:
+    """Plan 1 or 2 keyboard-step passes to move `(dx_um, dy_um)` from the current `cur_hfw_um`.
+
+    Each pass is `{"hfw_um": float | None, "steps": [(dir, ctrl), ...], "expected_um": [ex, ey]}` where
+    `hfw_um=None` keeps the live field width (zero `set_hfw` calls — exact for Pure montage steps!).
+    """
+    hfw_lo, hfw_hi = float(hfw_range_um[0]), float(hfw_range_um[1])
+    cur = max(hfw_lo, float(cur_hfw_um))
+    ya = max(0.1, float(y_aspect))
+
+    direct_steps, (dex, dey) = _plan_at_hfw(dx_um, dy_um, cur, y_aspect=ya, y_sign=y_sign)
+    # Long move at high magnification: temporarily zoom out to a wider field so we don't send dozens of arrows
+    if allow_hfw_zoom and len(direct_steps) > max_direct_steps and cur < hfw_hi * 0.95:
+        coarse_fw = max(abs(dx_um) / 2.5, abs(dy_um) / (2.5 * ya), cur)
+        coarse_fw = min(hfw_hi, max(cur, coarse_fw))
+        c_steps, (cex, cey) = _plan_at_hfw(dx_um, dy_um, coarse_fw, y_aspect=ya, y_sign=y_sign)
+        passes = [{"hfw_um": round(coarse_fw, 2), "steps": c_steps, "expected_um": [cex, cey]}]
+        rx, ry = dx_um - cex, dy_um - cey
+        tol_x = max(fine_tol_min_um, fine_tol_frac * cur)
+        tol_y = max(fine_tol_min_um, fine_tol_frac * cur * ya)
+        if abs(rx) > tol_x or abs(ry) > tol_y:
+            # Fine pass back at the original HFW (or narrower if still needed)
+            f_fw = cur
+            f_steps, (fex, fey) = _plan_at_hfw(rx, ry, f_fw, y_aspect=ya, y_sign=y_sign)
+            if f_steps and len(f_steps) <= max_direct_steps:
+                passes.append({"hfw_um": round(f_fw, 2), "steps": f_steps, "expected_um": [fex, fey]})
+        return passes
+
+    passes = [{"hfw_um": None, "steps": direct_steps, "expected_um": [dex, dey]}]
+    rx, ry = dx_um - dex, dy_um - dey
+    tol_x = max(fine_tol_min_um, fine_tol_frac * cur)
+    tol_y = max(fine_tol_min_um, fine_tol_frac * cur * ya)
+    # Optional fine pass only when residual exceeds tolerance (montage steps have rx=ry=0 -> zero FW changes!)
+    if allow_hfw_zoom and (abs(rx) > tol_x or abs(ry) > tol_y):
+        fine_fw = max(abs(rx) / 0.30, abs(ry) / (0.30 * ya))
+        fine_fw = min(cur * 0.65, max(hfw_lo, fine_fw))
+        if fine_fw < cur * 0.85:
+            f_steps, (fex, fey) = _plan_at_hfw(rx, ry, fine_fw, y_aspect=ya, y_sign=y_sign)
+            if f_steps and len(f_steps) <= max_direct_steps:
+                rem_after = (rx - fex) ** 2 + (ry - fey) ** 2
+                if rem_after < (rx ** 2 + ry ** 2) * 0.6:
+                    passes.append({"hfw_um": round(fine_fw, 2), "steps": f_steps, "expected_um": [fex, fey]})
+    return passes
 
 
 def _parse_number(text: str | None) -> float | None:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from lab_translator import bridge as B
 
-from . import config, fei_tiff, ui_bridge, ui_map
+from . import config, fei_tiff, profile, ui_bridge, ui_map
 from .adapter import Adapter, AdapterError
 
 # Pure G6 approximate HFW range (m) when not exposed directly by UIA
@@ -22,11 +22,11 @@ _PURE_KV_RANGE = [5.3, 10.0]
 _PURE_SPOT_RANGE = [3.3, 4.3]
 
 
-_LONG_VERBS = ("acquire_sem", "autofocus", "select_sem", "set_presets")
+_LONG_VERBS = ("acquire_sem", "autofocus", "select_sem", "set_presets", "move_stage")
 
 
 class UiAdapter(Adapter):
-    """Phenom Pure driven through PhenomUserInterface via `ui_bridge` (Stage U1: no stage movement)."""
+    """Phenom Pure driven through PhenomUserInterface via `ui_bridge` (Stages U1 + U2)."""
 
     name = "ui"
 
@@ -94,7 +94,8 @@ class UiAdapter(Adapter):
         return super().quick(skip)
 
     def as_found(self) -> dict:
-        self._state(fresh=True)
+        # Promote any <FeiImage> coordinate learned in a prior request before runner records self.home
+        self._call("status", {"sync_stage": True}, timeout_s=15.0)
         base = super().as_found()
         st = self._state()
         base["averaging"] = st.get("averaging")
@@ -141,10 +142,11 @@ class UiAdapter(Adapter):
         }
 
     def stage(self) -> dict:
-        # Live stage coordinates are not exposed in UIA; report last FeiImage samplePosition when available
-        pos = self._last_tiff_meta.get("stage_m") or self._state().get("stage_m")
+        # Bridge maintains consistent KeySteps / FeiImage-anchored coordinates across moves and acquisitions
+        st = self._state()
+        pos = st.get("stage_m")
         if pos and len(pos) == 2:
-            return {"mode": "FeiImage", "x_m": float(pos[0]), "y_m": float(pos[1])}
+            return {"mode": str(st.get("stage_mode") or "KeySteps"), "x_m": float(pos[0]), "y_m": float(pos[1])}
         return {"mode": "Unknown", "x_m": 0.0, "y_m": 0.0}
 
     def stroke(self) -> dict:
@@ -310,12 +312,40 @@ class UiAdapter(Adapter):
             return str(dst)
         raise AdapterError("no TIFF or image array to save")
 
-    # ---- Tier 2 (NavCam -> SEM only in Stage U1) --------------------------------------------------------------------
+    # ---- Tier 2 (NavCam -> SEM and keyboard-step stage moves, Stage U2) --------------------------------------------
     def select_device(self, device: str) -> str:
         if device == "Sem":
             st = self._call("select_sem", timeout_s=120.0)
             return str(st.get("operational_mode") or "LiveSem")
-        raise AdapterError("Phenom Pure UI mode (Stage U1) only supports switching NavCam -> SEM")
+        raise AdapterError("Phenom Pure UI mode only supports switching NavCam -> SEM")
+
+    def move_to(self, x_m: float, y_m: float, mode: str = "backlash") -> dict:
+        prof = profile.load()
+        ui = prof.get("ui") or {}
+        hfw_rng = (prof.get("ranges") or {}).get("hfw_um") or [3.0, 2500.0]
+        res = self._call(
+            "move_stage",
+            {
+                "x_m": float(x_m),
+                "y_m": float(y_m),
+                "mode": str(mode),
+                "y_aspect": float(ui.get("stage_y_aspect", ui_map.DEFAULT_Y_ASPECT)),
+                "y_sign": int(ui.get("stage_y_sign", ui_map.DEFAULT_Y_SIGN)),
+                "settle_s": float(ui.get("stage_step_settle_s", ui_map.DEFAULT_STEP_SETTLE_S)),
+                "hfw_range_um": [float(hfw_rng[0]), float(hfw_rng[1])],
+                "allow_hfw_zoom": bool(ui.get("stage_allow_hfw_zoom", True)),
+            },
+            timeout_s=120.0,
+        )
+        return {
+            "mode": str(res.get("mode") or "KeySteps"),
+            "x_m": float(res["x_m"]),
+            "y_m": float(res["y_m"]),
+            "steps_sent": int(res.get("steps_sent", 0)),
+        }
+
+    def stage_stop(self):
+        ui_bridge.request_abort(self.bridge_dir, reason="STOP stage")
 
     def start_live_scan(self) -> dict:
         st = self._state(fresh=True)
@@ -345,12 +375,6 @@ class UiAdapter(Adapter):
 
     def set_image_shift(self, x_m: float, y_m: float) -> None:
         self._unsupported("beam image shift")
-
-    def move_to(self, x_m: float, y_m: float, mode: str = "backlash") -> dict:
-        self._unsupported("stage moves (planned for Stage U2)")
-
-    def stage_stop(self):
-        return None
 
     def acquire_navcam(self, size_px, frames: int = 1) -> dict:
         self._unsupported("NavCam image capture")

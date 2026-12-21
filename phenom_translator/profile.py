@@ -133,7 +133,7 @@ PURE_UI_OVERRIDES = {
     },
     "capabilities": {
         "eds": False,
-        "stage_moves": False,
+        "stage_moves": True,
         "navcam_capture": False,
         "navcam_overview": False,
         "charge_reduction": False,
@@ -165,7 +165,7 @@ PURE_UI_OVERRIDES = {
         "kv_max_sensitive": 5.3,
         "spot_max": 4.3,
         "spot_max_sensitive": 3.3,
-        "max_move_mm": 0.0,
+        "max_move_mm": 5.0,
         "frames_max": 32,
         "image_s_max": 180.0,
     },
@@ -181,6 +181,10 @@ PURE_UI_OVERRIDES = {
         "detectors": ["All", "Topo"],
         "acquire_sizes": [[960, 540], [1920, 1080], [3840, 2160], [7680, 4320]],
         "averaging": {"Live": 1, "Medium": 4, "High": 16, "Best": 32},
+        "stage_y_aspect": 0.5625,
+        "stage_y_sign": 1,
+        "stage_step_settle_s": 0.45,
+        "stage_angle_deg": 1.5,
     },
     "timing": {
         "image_overhead_s": 2.5,
@@ -287,12 +291,13 @@ def propose(discovery: dict) -> dict:
     cur = load()
     if d.get("backend") == "ui":
         p = _merge(pure_ui_default(), {"limits": cur.get("limits") or {}})
-        # Keep Pure UI bounds intact when merging XL limits
+        # Keep Pure UI bounds intact when merging XL or older Stage U1 limits
         p["limits"]["kv_max"] = min(float(p["limits"]["kv_max"]), 10.0)
         p["limits"]["kv_max_sensitive"] = min(float(p["limits"]["kv_max_sensitive"]), p["limits"]["kv_max"])
         p["limits"]["spot_max"] = min(float(p["limits"]["spot_max"]), 4.3)
         p["limits"]["spot_max_sensitive"] = min(float(p["limits"]["spot_max_sensitive"]), p["limits"]["spot_max"])
-        p["limits"]["max_move_mm"] = 0.0
+        cur_mm = float(p["limits"].get("max_move_mm", 5.0))
+        p["limits"]["max_move_mm"] = 5.0 if cur_mm <= 0.0 else min(cur_mm, 10.0)
         p["limits"]["frames_max"] = min(int(p["limits"]["frames_max"]), 32)
         gdir = (d.get("properties") or {}).get("UI.GalleryDir")
         if gdir:

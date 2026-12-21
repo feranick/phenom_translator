@@ -13,6 +13,7 @@ Includes `FakeUiBackend`: a pure-Python stateful simulator of Phenom User Interf
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from pathlib import Path
@@ -59,11 +60,19 @@ class FakeUiBackend:
 
     mode = "ui_fake"
 
-    def __init__(self, gallery_dir: str | Path, *, acquire_delay_s: float = 0.05, focus_delay_s: float = 0.02):
+    def __init__(self, gallery_dir: str | Path, *, acquire_delay_s: float = 0.05, focus_delay_s: float = 0.02,
+                 step_delay_s: float = 0.005, stage_angle_deg: float = ui_map.DEFAULT_STAGE_ANGLE_DEG,
+                 phys_offset_m: tuple[float, float] = (350e-6, -200e-6)):
         self.gallery_dir = Path(gallery_dir)
         self.gallery_dir.mkdir(parents=True, exist_ok=True)
         self.acquire_delay_s = float(acquire_delay_s)
         self.focus_delay_s = float(focus_delay_s)
+        self.step_delay_s = float(step_delay_s)
+        self.stage_angle_deg = float(stage_angle_deg)
+        # Simulated physical <samplePosition> offset from initial [0, 0] (tests closed-loop anchoring & no mid-run jump)
+        self._phys_m: list[float] = [float(phys_offset_m[0]), float(phys_offset_m[1])]
+        self._has_fei_anchor: bool = False
+        self._fei_offset_m: list[float] | None = None
         self.state = {
             "instrument_mode": "Operational",
             "operational_mode": "LiveSem",
@@ -87,12 +96,23 @@ class FakeUiBackend:
             "time_estimate_s": 8,
             "drawer_open": False,
             "stage_m": [0.0, 0.0],
+            "stage_mode": "KeySteps",
             "beam_shift_m": [0.0, 0.0],
             "contrast": 0.52,
             "brightness": 0.41,
         }
         self._seq = 0
         self.calls: list[tuple[str, dict]] = []
+
+    def sync_stage(self) -> None:
+        if not self._has_fei_anchor and self._fei_offset_m is not None:
+            self.state["stage_m"] = [
+                round(self.state["stage_m"][0] + self._fei_offset_m[0], 9),
+                round(self.state["stage_m"][1] + self._fei_offset_m[1], 9),
+            ]
+            self._fei_offset_m = None
+            self._has_fei_anchor = True
+            self.state["stage_mode"] = "FeiImage"
 
     def info(self) -> dict:
         return {
@@ -200,22 +220,52 @@ class FakeUiBackend:
 
         self._seq += 1
         w, h = self.state["acquire_size_px"]
-        # Use compact synthetic array (keep real requested aspect/size up to 1920 or smaller in tests)
+        px_m = self.state["hfw_m"] / float(w)
+        px_um = px_m * 1e6
+        # Continuous world-coordinate sample texture (shifted by physical stage with stage_angle_deg rotation!)
+        # so real analysis.stitch() phase correlation and calibration:grid stage-axis checks work end-to-end.
         rng = np.random.default_rng(1000 + self._seq)
         yy, xx = np.mgrid[0:h, 0:w]
-        # Synthetic bright circular particles + periodic grating detail (works for particles, grid, SNR, sharpness)
-        base = 55.0 + 18.0 * np.sin(2 * np.pi * xx / max(16.0, w / 24.0)) * np.cos(2 * np.pi * yy / max(16.0, h / 14.0))
-        for cx, cy, rad in ((w * 0.28, h * 0.35, min(w, h) * 0.06), (w * 0.65, h * 0.58, min(w, h) * 0.08)):
-            mask = (xx - cx) ** 2 + (yy - cy) ** 2 <= rad ** 2
-            base[mask] = 210.0
+        ux = (xx - w / 2.0) * px_um
+        uy = -(yy - h / 2.0) * px_um  # stage +y is up in the image
+        th = math.radians(self.stage_angle_deg)
+        ct, st_ = math.cos(th), math.sin(th)
+        sx_um, sy_um = self._phys_m[0] * 1e6, self._phys_m[1] * 1e6
+        # Rotate stage displacement into image coordinates
+        wx = ux + (sx_um * ct - sy_um * st_)
+        wy = uy + (sx_um * st_ + sy_um * ct)
+        # Non-periodic multi-scale features (strong unique phase correlation peak for stitch/repeatability)
+        # plus bright circular particles for particle segmentation
+        base = (
+            65.0
+            + 20.0 * np.sin(2 * np.pi * wx / 173.0) * np.cos(2 * np.pi * wy / 137.0)
+            + 16.0 * np.sin(2 * np.pi * (wx * 0.71 + wy * 0.70) / 89.0)
+            + 14.0 * np.cos(2 * np.pi * (wx * 0.43 - wy * 0.90) / 53.0)
+        )
+        # Deterministic scatter of bright particles in sample coordinates
+        for px0, py0, rad in (
+            (180.0, -110.0, 26.0), (490.0, -240.0, 32.0), (260.0, -290.0, 22.0),
+            (600.0, -140.0, 28.0), (110.0, -260.0, 24.0), (410.0, -70.0, 25.0),
+            (720.0, -320.0, 30.0), (50.0, -40.0, 27.0), (350.0, -195.0, 29.0),
+        ):
+            mask = (wx - px0) ** 2 + (wy - py0) ** 2 <= rad ** 2
+            base[mask] = 215.0
         if self.state["detector"] == "Topo":
             base = np.clip(128.0 + np.gradient(base, axis=1) * 4.0, 0, 255)
-        img = np.clip(base + rng.normal(0, 3.0, (h, w)), 0, 255).astype(np.uint8)
+        img = np.clip(base + rng.normal(0, 2.5, (h, w)), 0, 255).astype(np.uint8)
         dh = 32
         databar = np.full((dh, w), 20, dtype=np.uint8)
         full = np.vstack([img, databar])
 
-        px_m = self.state["hfw_m"] / float(w)
+        # Closed-loop FeiImage anchor update (same logic as WinPureBackend)
+        fx, fy = self._phys_m[0], self._phys_m[1]
+        if self._has_fei_anchor:
+            self.state["stage_m"] = [fx, fy]
+        elif self._fei_offset_m is None:
+            self._fei_offset_m = [fx - self.state["stage_m"][0], fy - self.state["stage_m"][1]]
+        else:
+            self.state["stage_m"] = [fx - self._fei_offset_m[0], fy - self._fei_offset_m[1]]
+
         xml = fei_tiff.build_fei_xml({
             "width": w,
             "height": h,
@@ -223,7 +273,7 @@ class FakeUiBackend:
             "crop_hint": [0, 0, w, h],
             "databar_label": self.state["label"],
             "pixel_m": [px_m, px_m],
-            "stage_m": list(self.state["stage_m"]),
+            "stage_m": [fx, fy],
             "beam_shift_m": list(self.state["beam_shift_m"]),
             "wd_m": self.state["wd_m"],
             "kv": self.state["kv"],
@@ -237,7 +287,71 @@ class FakeUiBackend:
         })
         out_path = self.gallery_dir / f"{self.state['label']}{self._seq:02d}.tiff"
         tifffile.imwrite(str(out_path), full, extratags=[(fei_tiff.FEI_TAG, "s", 0, xml, True)])
-        return {"tiff_path": str(out_path), "seconds": round(time.monotonic() - t0, 3)}
+        return {
+            "tiff_path": str(out_path),
+            "seconds": round(time.monotonic() - t0, 3),
+            "stage_m": list(self.state["stage_m"]),
+            "fei_stage_m": [fx, fy],
+        }
+
+    def move_stage(self, x_m: float, y_m: float, *, y_aspect: float = ui_map.DEFAULT_Y_ASPECT,
+                   y_sign: int = ui_map.DEFAULT_Y_SIGN, settle_s: float = 0.0,
+                   hfw_range_um: tuple[float, float] = (3.0, 2500.0), allow_hfw_zoom: bool = True,
+                   abort_check=None, publish=None, timeout_s: float = 120.0) -> dict:
+        self.calls.append(("move_stage", {"x_m": x_m, "y_m": y_m, "y_aspect": y_aspect, "y_sign": y_sign}))
+        if self.state["instrument_mode"] != "Operational" or self.state["operational_mode"] != "LiveSem":
+            raise RuntimeError(f"cannot move stage in {self.state['instrument_mode']} / {self.state['operational_mode']}")
+        t0 = time.monotonic()
+        orig_hfw_m = float(self.state["hfw_m"])
+        dx_um = (float(x_m) - self.state["stage_m"][0]) * 1e6
+        dy_um = (float(y_m) - self.state["stage_m"][1]) * 1e6
+        if math.hypot(dx_um, dy_um) < 0.5:
+            return {"mode": self.state["stage_mode"], "x_m": self.state["stage_m"][0],
+                    "y_m": self.state["stage_m"][1], "steps_sent": 0, "hfw_changed": False, "seconds": 0.0}
+        passes = ui_map.plan_move_passes(
+            dx_um, dy_um, orig_hfw_m * 1e6,
+            y_aspect=y_aspect, y_sign=y_sign,
+            hfw_range_um=hfw_range_um, allow_hfw_zoom=allow_hfw_zoom,
+        )
+        steps_sent = 0
+        hfw_changed = False
+        cur_hfw_m = orig_hfw_m
+        try:
+            for p in passes:
+                if abort_check and abort_check():
+                    raise RuntimeError("stage move cancelled")
+                if p["hfw_um"] is not None:
+                    self.set_hfw(p["hfw_um"] * 1e-6)
+                    hfw_changed = True
+                    cur_hfw_m = float(self.state["hfw_m"])
+                rem_dx = (float(x_m) - self.state["stage_m"][0]) * 1e6
+                rem_dy = (float(y_m) - self.state["stage_m"][1]) * 1e6
+                steps, _ = ui_map._plan_at_hfw(rem_dx, rem_dy, cur_hfw_m * 1e6, y_aspect=y_aspect, y_sign=y_sign)
+                for direction, ctrl in steps:
+                    if abort_check and abort_check():
+                        raise RuntimeError("stage move cancelled")
+                    sdx, sdy = ui_map.step_delta_m(direction, ctrl, cur_hfw_m, y_aspect=y_aspect, y_sign=y_sign)
+                    self.state["stage_m"][0] = round(self.state["stage_m"][0] + sdx, 9)
+                    self.state["stage_m"][1] = round(self.state["stage_m"][1] + sdy, 9)
+                    self._phys_m[0] = round(self._phys_m[0] + sdx, 9)
+                    self._phys_m[1] = round(self._phys_m[1] + sdy, 9)
+                    steps_sent += 1
+                    if publish:
+                        publish({"instrument_mode": "Operational", "operational_mode": "LiveSem",
+                                 "sem_mode": "Imaging", "busy": "moving", "stage_m": list(self.state["stage_m"])})
+                    if self.step_delay_s > 0:
+                        time.sleep(self.step_delay_s)
+        finally:
+            if hfw_changed:
+                self.set_hfw(orig_hfw_m)
+        return {
+            "mode": self.state["stage_mode"],
+            "x_m": self.state["stage_m"][0],
+            "y_m": self.state["stage_m"][1],
+            "steps_sent": steps_sent,
+            "hfw_changed": hfw_changed,
+            "seconds": round(time.monotonic() - t0, 3),
+        }
 
     def select_sem(self, *, abort_check=None, publish=None, timeout_s: float = 100.0) -> dict:
         self.calls.append(("select_sem", {}))
@@ -246,12 +360,18 @@ class FakeUiBackend:
         self.state["instrument_mode"] = "Operational"
         self.state["operational_mode"] = "LiveSem"
         self.state["sem_mode"] = "Imaging"
+        self.state["stage_m"] = [0.0, 0.0]
+        self.state["stage_mode"] = "KeySteps"
+        self._has_fei_anchor = False
+        self._fei_offset_m = None
         return self.read_state()
 
 
 # ---- Bridge wiring --------------------------------------------------------------------------------------------------
 def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
     def v_status(ctx):
+        if ctx.args.get("sync_stage") and hasattr(backend, "sync_stage"):
+            backend.sync_stage()
         return backend.read_state()
 
     def v_set_presets(ctx):
@@ -316,6 +436,30 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         ctx.publish(st)
         return st
 
+    def v_move_stage(ctx):
+        a = ctx.args
+        since = time.time()
+        clear_abort(folder)
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "LiveSem",
+                     "sem_mode": "Imaging", "busy": "moving"})
+        res = backend.move_stage(
+            float(a["x_m"]),
+            float(a["y_m"]),
+            y_aspect=float(a.get("y_aspect", ui_map.DEFAULT_Y_ASPECT)),
+            y_sign=int(a.get("y_sign", ui_map.DEFAULT_Y_SIGN)),
+            settle_s=float(a.get("settle_s", ui_map.DEFAULT_STEP_SETTLE_S)),
+            hfw_range_um=tuple(a.get("hfw_range_um") or (3.0, 2500.0)),
+            allow_hfw_zoom=bool(a.get("allow_hfw_zoom", True)),
+            abort_check=lambda: abort_requested(folder, since) is not None,
+            publish=ctx.publish,
+            timeout_s=max(15.0, ctx.remaining()),
+        )
+        try:
+            ctx.publish(backend.read_state())
+        except Exception:  # noqa: BLE001
+            pass
+        return res
+
     return {
         "status": B.Verb(v_status, allowance_s=15.0, tier=0, doc="read Phenom UI state"),
         "set_presets": B.Verb(v_set_presets, allowance_s=45.0, tier=1, doc="set kV, spot, detector, averaging, size"),
@@ -324,6 +468,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         "autofocus": B.Verb(v_autofocus, allowance_s=45.0, tier=1, doc="click SemFocusButton and wait"),
         "acquire_sem": B.Verb(v_acquire_sem, allowance_s=180.0, tier=1, doc="click AcquireButton and locate new TIFF"),
         "select_sem": B.Verb(v_select_sem, allowance_s=120.0, tier=2, doc="click MoveToSemButton and wait for LiveSem"),
+        "move_stage": B.Verb(v_move_stage, allowance_s=120.0, tier=2, doc="move stage via Arrow / Ctrl+Arrow keys"),
     }
 
 
