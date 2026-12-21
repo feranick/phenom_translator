@@ -483,3 +483,34 @@ def test_a_clipped_image_says_nothing_about_focus():
     img = np.clip(300 + 120 * rng.normal(0, 1, (512, 512)), 0, 255).astype(np.uint8)       # mostly at 255
     m = analysis.tile_metrics(img)
     assert m["sharpness"] == 0.0 and m["clipped"] > 0.5
+
+
+def test_align_slope_corrects_interpass_shift():
+    """align_slope registers a shifted EastWest/NorthSouth slope tile back onto its normal tile (< 0.5 px)."""
+    from scipy import ndimage
+    from phenom_translator import relief
+
+    yy, xx = np.mgrid[0:240, 0:320]
+    norm = np.full((240, 320), 30.0)
+    for cx, cy, r in ((80, 70, 22), (190, 95, 28), (130, 165, 20), (245, 175, 24), (65, 180, 18)):
+        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
+        m = d2 <= r ** 2
+        norm[m] = 200.0 * np.sqrt(1.0 - d2[m] / (r ** 2)) + 30.0
+    gy, gx = np.gradient(ndimage.gaussian_filter(norm, 1.5))
+    ew_true = -gx
+    ns_true = gy
+    ew_shifted = ndimage.shift(ew_true, (-7.4, 12.6), order=1, mode="constant", cval=0.0)
+    ns_shifted = ndimage.shift(ns_true, (9.2, -10.5), order=1, mode="constant", cval=0.0)
+
+    ew_fix, d_ew = relief.align_slope(ew_shifted, norm, "EastWest")
+    ns_fix, d_ns = relief.align_slope(ns_shifted, norm, "NorthSouth")
+    assert d_ew is not None and abs(d_ew[0] - 12.6) < 0.6 and abs(d_ew[1] - (-7.4)) < 0.6
+    assert d_ns is not None and abs(d_ns[0] - (-10.5)) < 0.6 and abs(d_ns[1] - 9.2) < 0.6
+    # Correlation on interior recovers > 0.97 after alignment
+    sl = (slice(25, -25), slice(25, -25))
+    assert np.corrcoef(ew_true[sl].ravel(), ew_fix[sl].ravel())[0, 1] > 0.97
+    assert np.corrcoef(ns_true[sl].ravel(), ns_fix[sl].ravel())[0, 1] > 0.97
+    # Flat normal tile leaves slope untouched
+    flat = np.full_like(norm, 100.0)
+    unchanged, d_flat = relief.align_slope(ew_shifted, flat, "EastWest")
+    assert d_flat is None and np.array_equal(unchanged, ew_shifted)

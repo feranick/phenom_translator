@@ -119,6 +119,33 @@ def detrend(a) -> np.ndarray:
     return a - (c0 + cx * u[None, :] + cy * v[:, None])
 
 
+def align_slope(slope: np.ndarray, normal: np.ndarray, det: str, *,
+                min_strength: float = 8.0) -> tuple[np.ndarray, tuple[float, float] | None]:
+    """Align a detrended BSD slope tile (`EastWest`/`NorthSouth`) back onto its matching normal tile's frame.
+
+    Between multi-tile montage passes, stage backlash or keyboard-step quantization can shift a difference tile
+    relative to its normal tile. Correlates the slope against the normal tile's gradient (signed `-dz/du` or `+dz/dv`
+    and unsigned `|grad|`) and applies the sub-pixel shift when a sharp peak is found (`strength >= min_strength`).
+    """
+    s = np.asarray(slope, dtype=float)
+    n = np.asarray(normal, dtype=float)
+    if s.shape != n.shape or min(s.shape) < 32:
+        return s, None
+    gy, gx = np.gradient(ndimage.gaussian_filter(n, 1.0))
+    signed_ref = (-gx) if det == "EastWest" else (gy if det == "NorthSouth" else None)
+    best = analysis.phase_corr(signed_ref, s) if signed_ref is not None else None
+    r_mag = analysis.phase_corr(np.hypot(gx, gy), np.abs(s))
+    if best is None or r_mag["strength"] > best["strength"]:
+        best = r_mag
+    dx, dy, strength = float(best["dx"]), float(best["dy"]), float(best["strength"])
+    if strength < min_strength or math.hypot(dx, dy) > 0.25 * min(s.shape):
+        return s, None
+    if math.hypot(dx, dy) < 0.25:
+        return s, (0.0, 0.0)
+    shifted = ndimage.shift(s, (-dy, -dx), order=1, mode="constant", cval=0.0)
+    return shifted, (round(dx, 2), round(dy, 2))
+
+
 def likeness(a, b) -> float:
     """How alike two images of the same field are in their detail (correlation after their broad shading is taken
     out): ~1 the same picture, ~0 unrelated."""

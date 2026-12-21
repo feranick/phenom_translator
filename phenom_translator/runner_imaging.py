@@ -427,7 +427,7 @@ class _ImagingMixin:
                 out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
         if relief_src != "none":
             try:
-                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src, layers)
+                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src, layers, tiles=tiles)
                 files.update(rel.pop("files"))
                 for wn in rel.get("warnings", []):
                     out.setdefault("warnings", []).append(f"relief: {wn}")
@@ -550,7 +550,7 @@ class _ImagingMixin:
                 self.state(point=len(order) + k, points=3 * len(order))
         return t_img
 
-    def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source, layers=None) -> dict:
+    def _relief(self, name, m8, topo, pos, tile_hw, extent_um, source, layers=None, tiles=None) -> dict:
         """The montage's 3D relief: heights from its brightness, or from the BSD's NorthSouth and EastWest mosaics
         (placed where the tiles were stitched); <name>_relief.png (the mosaic lit by its heights, to look at) and
         <name>_3d.html (to turn in a browser; nothing loaded from the network)."""
@@ -569,8 +569,13 @@ class _ImagingMixin:
             mos = {}
             for det in dets:
                 # each tile's own offset and tilt taken out (its contrast, and the detector's view across the
-                # field), so that the slopes join without steps
-                small = {k: relief.detrend(analysis.shrink(v, f)) for k, v in topo[det].items()}
+                # field), and aligned back to its matching normal tile so multi-pass stage scatter leaves no seams
+                small = {}
+                for k, v in topo[det].items():
+                    sk = relief.detrend(analysis.shrink(v, f))
+                    if tiles and k in tiles:
+                        sk, _ = relief.align_slope(sk, analysis.shrink(tiles[k], f), det)
+                    small[k] = sk
                 mos[det] = analysis.blend(small, sp, next(iter(small.values())).shape)
                 pv_det = render.to_u8(render.preview(mos[det], 1536))
                 render.png(self.folder / f"{name}_{det.lower()}.png",
