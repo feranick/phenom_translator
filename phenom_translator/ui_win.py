@@ -580,7 +580,7 @@ class WinPureBackend:
             self.win.send_key(VK_ESCAPE)
             time.sleep(0.1)
             self.win.send_key(VK_O)
-            time.sleep(0.65)
+            time.sleep(0.9)
             _, nodes, _ = self._snapshot()
             st = ui_map.parse_snapshot(nodes)
             if bool(st.get("drawer_open")) == want_open:
@@ -629,12 +629,21 @@ class WinPureBackend:
         self._set_drawer(True)
         try:
             for kind, aid, settle in targets:
-                w, nodes, _ = self._snapshot()
-                nd = ui_map.find_preset(nodes, aid)
-                if nd is None:
-                    raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
-                self._click_node(w, nd)
-                time.sleep(settle)
+                for attempt in range(2):
+                    w, nodes, _ = self._snapshot()
+                    nd = ui_map.find_preset(nodes, aid)
+                    if nd is None:
+                        raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
+                    if nd.get("toggle") == "On":
+                        break
+                    self._click_node(w, nd)
+                    time.sleep(settle)
+                    _, nodes2, _ = self._snapshot()
+                    nd2 = ui_map.find_preset(nodes2, aid)
+                    if nd2 is not None and nd2.get("toggle") == "On":
+                        break
+                    if attempt == 0:
+                        time.sleep(0.4)
         finally:
             if not was_open:
                 try:
@@ -664,6 +673,13 @@ class WinPureBackend:
         while not _matched(st) and time.monotonic() - t0 < wait_s:
             time.sleep(0.5)
             st = self.read_state()
+        if not _matched(st):
+            raise RuntimeError(
+                f"Pure UI preset did not take effect within {wait_s:.0f} s "
+                f"(wanted kv={want_kv}, spot={want_spot}, det={want_det}, avg={want_avg}, size={want_size}; "
+                f"read kv={st.get('kv')}, spot={st.get('spot_preset')}, det={st.get('detector')}, "
+                f"avg={st.get('averaging')}, size={st.get('acquire_size_px')})"
+            )
         return st
 
     def set_hfw(self, hfw_m: float) -> dict:
