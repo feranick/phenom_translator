@@ -77,7 +77,7 @@ def _dumps(o) -> str:
 
 
 def _studies(arg: str):
-    text = sys.stdin.read() if arg == "-" else Path(arg).read_text(encoding="utf-8")
+    text = sys.stdin.read() if arg == "-" else Path(arg).read_text(encoding="utf-8-sig")
     return json.loads(text)
 
 

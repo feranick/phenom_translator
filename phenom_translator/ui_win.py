@@ -543,16 +543,32 @@ class WinPureBackend:
         st["gallery_dir"] = str(self.gallery_dir)
         return st
 
-    def _click_node(self, w: dict, node: dict) -> dict:
+    def _click_node(self, w: dict, node: dict, *, allow_offscreen_rect: bool = False) -> dict:
         rect = node.get("rect")
         if not rect or len(rect) < 4:
             raise RuntimeError(f"UI control {node.get('id') or node.get('class_base')} has no bounding rect")
-        if node.get("offscreen"):
+        if node.get("offscreen") and not (allow_offscreen_rect and rect[0] >= 0 and rect[1] >= 0):
             raise RuntimeError(f"UI control {node.get('id') or node.get('class_base')} is offscreen")
         cx = int(rect[0] + rect[2] // 2)
         cy = int(rect[1] + rect[3] // 2)
         self.win.focus_window(w["hwnd"])
         return self.win.click_screen(cx, cy, expected_pid=w["pid"])
+
+    def _find_toolbar_button(self, class_prefix: str) -> tuple[dict, dict, list[dict]]:
+        """Focus Phenom UI first so occluded/auto-hidden LiveToolbar buttons come onscreen, then locate button."""
+        w = self._window()
+        self.win.focus_window(w["hwnd"])
+        time.sleep(0.15)
+        nodes, _ = self._get_uia().snapshot(w["hwnd"])
+        btn = ui_map.find_button(nodes, class_prefix, visible_only=True)
+        if btn is None:
+            cand = ui_map.find_button(nodes, class_prefix, visible_only=False)
+            if cand is not None and cand.get("rect") and cand["rect"][0] >= 0 and cand["rect"][1] >= 0:
+                btn = cand
+        if btn is None:
+            st = ui_map.parse_snapshot(nodes)
+            raise RuntimeError(f"{class_prefix} not visible (current state: {st['instrument_mode']}/{st['operational_mode']})")
+        return w, btn, nodes
 
     def _set_drawer(self, want_open: bool) -> dict:
         w, nodes, _ = self._snapshot()
@@ -658,20 +674,14 @@ class WinPureBackend:
         return self.read_state()
 
     def auto_contrast(self) -> dict:
-        w, nodes, _ = self._snapshot()
-        btn = ui_map.find_button(nodes, "SemContrastBrightnessButton", visible_only=True)
-        if btn is None:
-            raise RuntimeError("SemContrastBrightnessButton not visible")
-        self._click_node(w, btn)
+        w, btn, _ = self._find_toolbar_button("SemContrastBrightnessButton")
+        self._click_node(w, btn, allow_offscreen_rect=True)
         time.sleep(1.8)
         return self.read_state()
 
     def autofocus(self, *, abort_check=None, publish=None, timeout_s: float = 35.0) -> dict:
-        w, nodes, _ = self._snapshot()
-        btn = ui_map.find_button(nodes, "SemFocusButton", visible_only=True)
-        if btn is None:
-            raise RuntimeError("SemFocusButton not visible")
-        self._click_node(w, btn)
+        w, btn, _ = self._find_toolbar_button("SemFocusButton")
+        self._click_node(w, btn, allow_offscreen_rect=True)
         uia = self._get_uia()
         t0 = time.monotonic()
         seen_busy = False
@@ -708,15 +718,12 @@ class WinPureBackend:
             size_px=acq.get("size_px"),
             averaging=acq.get("frames"),
         )
-        w, nodes, _ = self._snapshot()
-        btn = ui_map.find_button(nodes, "AcquireButton", visible_only=True)
-        if btn is None:
-            raise RuntimeError("AcquireButton not visible (is Phenom in SEM live view?)")
+        w, btn, _ = self._find_toolbar_button("AcquireButton")
 
         before_tiffs = _list_tiffs(self.gallery_dir)
         t_wall = time.time()
         t0 = time.monotonic()
-        self._click_node(w, btn)
+        self._click_node(w, btn, allow_offscreen_rect=True)
 
         uia = self._get_uia()
         seen_busy = False
@@ -789,10 +796,8 @@ class WinPureBackend:
         st = ui_map.parse_snapshot(nodes)
         if st["operational_mode"] == "LiveSem":
             return st
-        btn = ui_map.find_button(nodes, "MoveToSemButton", visible_only=True)
-        if btn is None:
-            raise RuntimeError(f"MoveToSemButton not visible (current state: {st['instrument_mode']}/{st['operational_mode']})")
-        self._click_node(w, btn)
+        w, btn, _ = self._find_toolbar_button("MoveToSemButton")
+        self._click_node(w, btn, allow_offscreen_rect=True)
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout_s:
             if abort_check and abort_check():

@@ -462,7 +462,11 @@ def classify_state(nodes: list[dict]) -> dict:
         }
 
     # 2. NavCam live view (AcquireButton exists in BOTH NavCam and SEM; check NavCam/SEM-specific buttons!)
-    if {"MoveToSemButton", "NavCamFocusButton", "NavCamContrastBrightnessButton"} & vis_btn_classes:
+    # Check both visible and all button classes: if another window covers the left toolbar (x=0), Qt5 reports
+    # IsOffscreen=True even though LiveToolbar belongs exclusively to the active NavCam or SEM view.
+    nav_btns = {"MoveToSemButton", "NavCamFocusButton", "NavCamContrastBrightnessButton"}
+    sem_btns = {"SemFocusButton", "SemContrastBrightnessButton", "SemMagnifyButton", "SemEjectButton"}
+    if nav_btns & vis_btn_classes or (nav_btns & all_btn_classes and not (sem_btns & vis_btn_classes)):
         return {
             "instrument_mode": "Operational",
             "operational_mode": "LiveNavCam",
@@ -472,8 +476,9 @@ def classify_state(nodes: list[dict]) -> dict:
             "has_cancel": False,
         }
 
-    # 3. SEM live view
-    if {"SemFocusButton", "SemContrastBrightnessButton", "SemMagnifyButton", "SemEjectButton"} & vis_btn_classes:
+    # 3. SEM live view (LiveToolbar buttons, or SEM-only Databar HV/Vac. labels when LiveToolbar is hidden/occluded)
+    databar_labels = {norm_space(n.get("name")) for n in nodes if _node_type(n) == "Text" and _in_databar(n)}
+    if (sem_btns & vis_btn_classes) or (sem_btns & all_btn_classes) or (has_databar and ({"HV", "Vac."} & databar_labels)):
         return {
             "instrument_mode": "Operational",
             "operational_mode": "LiveSem",

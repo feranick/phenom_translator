@@ -568,7 +568,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             tail.append(f"the sample is moved under {names_}"
                         + (f" and left under the {'SEM' if left[-1] == 'Sem' else 'NavCam'} at the end" if left else
                            " and back at the end" if here else ""))
-            if "Sem" in need:
+            if "Sem" in need and profile.cap(self.prof, "direct_wd"):
                 mem = store.read(self.MEMORY).get(self._holder_id()) or {}
                 known = mem.get("wd_m")
                 # a WD found at a request's start may not have been a focus (2026-12-09: 17.70 mm named 'last in

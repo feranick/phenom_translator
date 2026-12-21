@@ -63,6 +63,8 @@ class UiAdapter(Adapter):
             inst = hb.get("instrument")
             if isinstance(inst, dict) and inst.get("instrument_mode"):
                 return dict(inst)
+            if self._cache is not None:
+                return dict(self._cache)
         return None
 
     def _state(self, *, fresh: bool = False) -> dict:

@@ -144,6 +144,12 @@ def test_classify_acquiring_autofocus_navcam_and_standby():
     assert st_nav["instrument_mode"] == "Operational"
     assert st_nav["operational_mode"] == "LiveNavCam"
 
+    # LiveSem when another window occludes the left LiveToolbar (buttons report offscreen=True)
+    occ_nodes = [dict(n, offscreen=True) if n.get("type") == "Button" else n for n in _sem_live_nodes()]
+    st_occ = ui_map.classify_state(occ_nodes)
+    assert st_occ["instrument_mode"] == "Operational"
+    assert st_occ["operational_mode"] == "LiveSem"
+
     # Standby / Loadpos / Start (identical 52-node tree: EjectButton + SettingsButton, no Databar)
     stby_nodes = [
         {"type": "Button", "class": "EjectButton_QMLTYPE_195", "enabled": True, "offscreen": False},

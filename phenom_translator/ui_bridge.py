@@ -279,6 +279,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
     def v_autofocus(ctx):
         since = time.time()
         clear_abort(folder)
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": "autofocus"})
         st = backend.autofocus(
             abort_check=lambda: abort_requested(folder, since) is not None,
             publish=ctx.publish,
@@ -290,6 +291,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
     def v_acquire_sem(ctx):
         since = time.time()
         clear_abort(folder)
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "AcquireSemImage", "busy": "acquiring"})
         res = backend.acquire_sem(
             dict(ctx.args.get("acq") or {}),
             abort_check=lambda: abort_requested(folder, since) is not None,
@@ -305,6 +307,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
     def v_select_sem(ctx):
         since = time.time()
         clear_abort(folder)
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "SelectingSem", "busy": "moving_to_sem"})
         st = backend.select_sem(
             abort_check=lambda: abort_requested(folder, since) is not None,
             publish=ctx.publish,
