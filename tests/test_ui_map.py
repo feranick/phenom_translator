@@ -901,3 +901,40 @@ def test_topo_dial_4k_200pct_dpi_collapsed_auto_expand_and_click(monkeypatch):
     assert state["side_open"] is False
 
 
+def test_win_auto_contrast_waits_for_sliders_to_settle(monkeypatch):
+    """auto_contrast polls until Phenom UI is not busy and contrast/brightness sliders stop moving."""
+    from phenom_translator import ui_win
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr(ui_win.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(ui_win.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    # Reproduce b_shale_lock: initial -> mid-adjustment (0.6394) -> settled (0.6858)
+    seq = iter([
+        {"busy": None, "sliders": {"contrast": 0.6000, "brightness": 0.4800}},
+        {"busy": None, "sliders": {"contrast": 0.6394, "brightness": 0.2300}},
+        {"busy": None, "sliders": {"contrast": 0.6858, "brightness": 0.1981}},
+        {"busy": None, "sliders": {"contrast": 0.6858, "brightness": 0.1981}},
+        {"busy": None, "sliders": {"contrast": 0.6858, "brightness": 0.1981}},
+    ])
+    last = {"v": None}
+
+    def read_st():
+        try:
+            last["v"] = next(seq)
+        except StopIteration:
+            pass
+        return dict(last["v"])
+
+    bk._find_toolbar_button = lambda _c: ({"hwnd": 1, "pid": 1}, {"rect": [10, 10, 20, 20], "offscreen": False}, [])
+    bk._click_node = lambda *_a, **_kw: {}
+    bk.read_state = read_st
+
+    st = bk.auto_contrast(timeout_s=6.0)
+    assert st["sliders"]["contrast"] == pytest.approx(0.6858)
+    assert st["sliders"]["brightness"] == pytest.approx(0.1981)
+    assert clock["t"] < 4.0
+
+
+

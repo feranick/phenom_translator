@@ -287,7 +287,7 @@ color:#e9e6e1;border-radius:6px;cursor:pointer}button[aria-pressed=true]{backgro
 <label>Smoothing <output id="smo"></output></label><input type="range" id="sm" min="0" max="6" value="1">
 <div class="row"><button id="up" aria-pressed="false">Dark is high</button></div>
 __LAYERS__
-<div class="row"><button data-c="0" aria-pressed="true">SEM</button><button data-c="1" aria-pressed="false">Copper</button><button data-c="2" aria-pressed="false">Height</button></div>
+<div class="row"><button data-c="0" aria-pressed="true">SEM</button><button data-c="1" aria-pressed="false">Copper</button><button data-c="2" aria-pressed="false">Height</button><button data-c="3" aria-pressed="false">Clay</button></div>
 <label>Light from <output id="azo"></output></label><input type="range" id="az" min="0" max="359" value="315">
 <label>Light height <output id="elo"></output></label><input type="range" id="el" min="5" max="90" value="40">
 <div class="row"><button id="vo">Oblique</button><button id="vt">Top</button><button id="vl">Low</button><button id="sp" aria-pressed="false">Spin</button></div>
@@ -317,7 +317,7 @@ uniform sampler2D e;uniform int has;uniform vec4 rect;uniform vec4 on;uniform fl
 vec3 ramp(float x){vec3 a=vec3(.07,.05,.2),b=vec3(.35,.1,.45),c=vec3(.8,.25,.3),d=vec3(.98,.6,.2),e=vec3(.99,.95,.6);
 x=clamp(x,0.,1.)*4.;if(x<1.)return mix(a,b,x);if(x<2.)return mix(b,c,x-1.);if(x<3.)return mix(c,d,x-2.);return mix(d,e,x-3.);}
 void main(){if(pick==1){vec2 s=vu*255.;gl_FragColor=vec4(floor(s.x)/255.,fract(s.x),floor(s.y)/255.,fract(s.y));return;}
-float g=texture2D(t,vu).r;vec3 base=mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g));
+float g=texture2D(t,vu).r;vec3 base=mode==3?vec3(.78):(mode==2?ramp(vh):(mode==1?vec3(.95,.6,.42)*(.25+.9*g):vec3(g)));
 if(has==1){vec2 q=(vu-rect.xy)/(rect.zw-rect.xy);if(q.x>=0.&&q.x<=1.&&q.y>=0.&&q.y<=1.){vec4 w=texture2D(e,q)*on;
 if(mixc==1){float tot=w.r+w.g+w.b+w.a;if(tot>.001){vec3 mx=(w.r*c0+w.g*c1+w.b*c2+w.a*c3)/tot;base=mix(base,mx,min(op,tot));}}
 else{float a=w.r;vec3 cc=c0;if(w.g>a){a=w.g;cc=c1;}if(w.b>a){a=w.b;cc=c2;}if(w.a>a){a=w.a;cc=c3;}if(a>=__DMIN__)base=mix(base,cc,op);}}}

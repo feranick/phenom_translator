@@ -301,8 +301,10 @@ class _ImagingMixin:
                     )
         topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
         grid = self._montage_grid_setup(s, acq, m, sx, sy, fw) if m.get("eds_grid") else None
-        tiles, at, shots, raw_exposures = {}, {}, [], {}
+        tiles, at, shots, raw_exposures, raw_metrics = {}, {}, [], {}, {}
         auto_off = (s.get("setup") or {}).get("auto_contrast") is False
+        seen_good, clip_streak, re_contrast_failed = False, 0, False
+        re_contrasted: list[dict] = []
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
         spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
         for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
@@ -317,7 +319,7 @@ class _ImagingMixin:
                     f"{focus['rejected']['from_wd_mm']:.2f} mm); refocus in the Phenom UI before running montage {name}"
                 )
             t.append(time.monotonic())
-            # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
+            # the first tile checked (the contrast then holds for the mosaic unless consecutive tiles clip)
             if n == 0:
                 if not auto_off and nx >= 3 and ny >= 3:
                     res, dt = self._acquire(acq)
@@ -347,16 +349,56 @@ class _ImagingMixin:
                     res, dt, redo = self._acquire_checked(acq, s, strict=True)
                 if redo:
                     self._partial["retaken_first_tile"] = redo
+                ex_t = analysis.exposure(res["array"]) if res.get("array") is not None else None
+                if ex_t and max(ex_t.values()) >= self.EXPOSURE_BAD:
+                    clip_streak += 1
+                elif ex_t is not None:
+                    seen_good = True
+                    clip_streak = 0
             else:
                 res, dt = self._acquire(acq)
+                ex_t = analysis.exposure(res["array"]) if res.get("array") is not None else None
+                if ex_t and max(ex_t.values()) >= self.EXPOSURE_BAD:
+                    clip_streak += 1
+                    if (
+                        not auto_off
+                        and seen_good
+                        and clip_streak >= 2
+                        and not re_contrast_failed
+                        and len(re_contrasted) < max(3, ny)
+                    ):
+                        why = "saturated" if ex_t["saturated"] >= ex_t["black"] else "black"
+                        self.log(
+                            f"montage tile {n + 1} ({i + 1}, {j + 1}) {why} ({ex_t[why] * 100:.0f} % after "
+                            f"{clip_streak} clipped tiles): running auto contrast and retaking tile"
+                        )
+                        cb = self.cb_for(acq.get("detector", "All"), {"setup": {"auto_contrast": True}})
+                        res2, dt2 = self._acquire(acq)
+                        ex2 = analysis.exposure(res2["array"]) if res2.get("array") is not None else None
+                        rec_ev = {
+                            "point": n + 1, "tile": [i, j], "before": ex_t,
+                            "auto_contrast": cb, "after": ex2,
+                        }
+                        if ex2 and max(ex2.values()) >= self.EXPOSURE_BAD:
+                            rec_ev["still"] = "saturated" if ex2["saturated"] >= ex2["black"] else "black"
+                            re_contrast_failed = True
+                        else:
+                            clip_streak = 0
+                            re_contrast_failed = False
+                        re_contrasted.append(rec_ev)
+                        res, dt, ex_t = res2, round(dt + dt2, 2), ex2
+                elif ex_t is not None:
+                    seen_good = True
+                    clip_streak = 0
+                    re_contrast_failed = False
             t.append(time.monotonic())
             tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
             files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
                                          "focus": focus})
             if res.get("array") is not None:
-                ex_t = analysis.exposure(res["array"])
                 if ex_t:
                     raw_exposures[(i, j)] = ex_t
+                raw_metrics[(i, j)] = analysis.tile_metrics(res["array"])
                 tiles[(i, j)] = analysis.gray(res["array"])
                 if n == 0 and ny > 1 and not grid:
                     ah, aw = res["array"].shape[:2]
@@ -402,11 +444,40 @@ class _ImagingMixin:
         eds_out = self._montage_maps(name, grid, order, nx, ny, spent["eds"]) if grid else None
         redo0 = self._partial.get("retaken_first_tile")
         out = {"ok": True, "kind": "montage", **({"retaken_first_tile": redo0} if redo0 else {}),
+               **({"re_contrasted_tiles": re_contrasted} if re_contrasted else {}),
                "tiles": [nx, ny], "field_um": [round(fw, 3), round(fh, 3)],
                "step_um": [round(sx, 3), round(sy, 3)],
                "overlap_um": [round(fw - sx, 2), round(fh - sy, 2)], "pixel_um": round(px, 5), "setup": set_,
                "tile_files": [p["files"].get("tiff") for p in shots],
                "seconds_in": {k: round(v, 1) for k, v in spent.items() if k != "eds" or grid}}
+        if re_contrasted:
+            pts_rc = ", ".join(str(r["point"]) for r in re_contrasted)
+            w_rc = (
+                f"montage {name}: auto contrast was run mid-montage at tile(s) {pts_rc} of {nx * ny} "
+                f"after consecutive clipped tiles (>= {self.EXPOSURE_BAD * 100:.0f} % black or saturated); "
+                "brightness/contrast is not constant across the full mosaic"
+            )
+            out.setdefault("warnings", []).append(w_rc)
+            self.results.setdefault("warnings", []).append(w_rc)
+        clipped_tiles = [
+            j * nx + i + 1
+            for (i, j), ex_ in sorted(raw_exposures.items(), key=lambda kv_: (kv_[0][1], kv_[0][0]))
+            if max(ex_.values()) >= 0.25
+        ]
+        if clipped_tiles:
+            out["clipped_tiles"] = clipped_tiles
+            worst_b = max((ex_["black"] for ex_ in raw_exposures.values()), default=0.0)
+            worst_w = max((ex_["saturated"] for ex_ in raw_exposures.values()), default=0.0)
+            kind_c = "saturated" if worst_w > worst_b else "black"
+            worst_pct = max(worst_b, worst_w) * 100.0
+            shown_ct = ", ".join(map(str, clipped_tiles[:10])) + ("..." if len(clipped_tiles) > 10 else "")
+            w_cl = (
+                f"montage {name}: {len(clipped_tiles)} of {nx * ny} tile(s) ({shown_ct}) "
+                f"clipped >= 25 % {kind_c} (up to {worst_pct:.0f} %)"
+                + (" while setup.auto_contrast was false" if auto_off else "")
+            )
+            out.setdefault("warnings", []).append(w_cl)
+            self.results.setdefault("warnings", []).append(w_cl)
         if eds_out:
             out["eds"] = {k: v for k, v in eds_out.items() if not k.startswith("_")}
             for wn in eds_out.get("_warnings", []):
@@ -439,7 +510,7 @@ class _ImagingMixin:
         choice, labels = [], {}
         for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
             n = j * nx + i + 1
-            mt = analysis.tile_metrics(t)
+            mt = raw_metrics.get((i, j)) or analysis.tile_metrics(t)
             labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} N{mt['snr']:.0f} C{mt['contrast']:.2f} "
                                  f"F{mt['coverage'] * 100:.0f}%")
             choice.append({"n": n, "tile": [i, j], "offset_um": at[(i, j)], **mt})
@@ -450,7 +521,7 @@ class _ImagingMixin:
                                       "crisp detail), N signal to noise (under ~10: mostly noise: more frames or "
                                       "focus), C contrast (0-1), F coverage (bright material, %); offset_um: the "
                                       "tile's centre from home (a survey: from the stub's centre)"}
-            noisy = [c["n"] for c in choice if c["snr"] < 10 or c["sharpness"] < 0.05]
+            noisy = [c["n"] for c in choice if not c.get("clipped") and (c["snr"] < 10 or c["sharpness"] < 0.05)]
             if len(noisy) > len(choice) // 2:
                 out.setdefault("warnings", []).append(
                     f"tiles {noisy} are mostly noise or blur (N under 10 or S under 0.05): focus at a smaller field "
@@ -730,6 +801,14 @@ class _ImagingMixin:
                                           "seen, relief along it is smoothed")
         else:
             z = relief.from_brightness(m8, n=relief.SHADE_GRID)
+        if source == "topography":
+            ex_m = analysis.exposure(m8)
+            if ex_m and max(ex_m.values()) >= 0.25:
+                kind_m = "saturated" if ex_m["saturated"] >= ex_m["black"] else "black"
+                extra.setdefault("warnings", []).append(
+                    f"normal mosaic is {ex_m[kind_m] * 100:.0f} % {kind_m}: {name}_relief.png uses it as texture, "
+                    f"while {name}_height.png and {name}_3d.html (Height or Clay view) show the unclipped topography slopes"
+                )
         np.save(self.folder / f"{name}_heights.npy", z)                  # for phnt overlay (2026.12.05.5)
         files["heights_npy"] = f"{name}_heights.npy"
         render.png(self.folder / f"{name}_height.png", render.scale_bar(relief.height_image(z), extent_um[0] / z.shape[1]))

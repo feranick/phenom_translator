@@ -1302,11 +1302,49 @@ class WinPureBackend:
                 self._wd_hfw_ceiling = (float(end_wd), float(end_m), float(end_mag) if end_mag else 0.0)
         return st
 
-    def auto_contrast(self) -> dict:
+    def auto_contrast(self, *, timeout_s: float = 6.0) -> dict:
+        st0 = self.read_state()
+        sl0 = st0.get("sliders") or {}
+        prev = (sl0.get("contrast"), sl0.get("brightness"))
         w, btn, _ = self._find_toolbar_button("SemContrastBrightnessButton")
         self._click_node(w, btn, allow_offscreen_rect=True)
-        time.sleep(1.8)
-        return self.read_state()
+        t0 = time.monotonic()
+        time.sleep(0.8)
+        st = self.read_state()
+        sl = st.get("sliders") or {}
+        cur = (sl.get("contrast"), sl.get("brightness"))
+        moved = (
+            cur[0] is not None and prev[0] is not None
+            and (
+                abs(float(cur[0]) - float(prev[0])) > 0.002
+                or (cur[1] is not None and prev[1] is not None and abs(float(cur[1]) - float(prev[1])) > 0.002)
+            )
+        )
+        stable = 0
+        while time.monotonic() - t0 < timeout_s:
+            time.sleep(0.4)
+            st = self.read_state()
+            if st.get("busy"):
+                stable = 0
+                continue
+            sl = st.get("sliders") or {}
+            nxt = (sl.get("contrast"), sl.get("brightness"))
+            if cur[0] is None or nxt[0] is None:
+                if time.monotonic() - t0 >= 1.8:
+                    break
+                cur = nxt
+                continue
+            dc = abs(float(nxt[0]) - float(cur[0]))
+            db = abs(float(nxt[1]) - float(cur[1])) if (nxt[1] is not None and cur[1] is not None) else 0.0
+            if dc > 0.002 or db > 0.002:
+                moved = True
+                stable = 0
+            else:
+                stable += 1
+                if (moved and stable >= 2) or (not moved and time.monotonic() - t0 >= 2.2 and stable >= 2):
+                    break
+            cur = nxt
+        return st
 
     def autofocus(self, *, abort_check=None, publish=None, timeout_s: float = 35.0) -> dict:
         w, btn, _ = self._find_toolbar_button("SemFocusButton")

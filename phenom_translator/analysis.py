@@ -745,6 +745,9 @@ def tile_metrics(img) -> dict:
     if a.size == 0 or min(a.shape) < 16:
         return {"sharpness": 0.0, "snr": 0.0, "contrast": 0.0, "coverage": 0.0}
     full = 255.0 if a.max() <= 255 else 65535.0
+    # analysis.gray() returns float64 even for uint8/uint16 tiles; whole-count arrays > 1 still have 1-count rounding
+    # and hard 0/full clipping, so apply the same quantization floor and clipping guard (2026.12.22.6).
+    is_counts = integer or (a.max() > 1.0 and bool(np.all(a == np.floor(a))))
     k = 4
     h, w = a.shape
     b = a[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean(axis=(1, 3))
@@ -753,7 +756,7 @@ def tile_metrics(img) -> dict:
     # carbon it left; between lines it is independent)
     sig = 1.4826 * max(float(np.median(np.abs(np.diff(a, axis=1)))),
                        float(np.median(np.abs(np.diff(a, axis=0))))) / math.sqrt(2.0)
-    if integer:
+    if is_counts:
         # at least the rounding to whole counts (2026-12-03: 8-frame W images, most neighbours equal: noise 0, snr 1e11)
         sig = max(sig, 1.0 / math.sqrt(12.0))
     sb = sig / k
@@ -771,7 +774,12 @@ def tile_metrics(img) -> dict:
     # an image mostly at its top or bottom value says nothing about focus (M11 at the XL with .12, 2026-12-04: the
     # check at the Phenom's false end was 62 % white; with most neighbours equal there the noise read as none and the
     # noise as detail: 0.91); scored 0, the share said
-    clipped = float(max((a >= a.max()).mean(), (a <= a.min()).mean())) if integer else 0.0
+    if integer:
+        clipped = float(max((a >= a.max()).mean(), (a <= a.min()).mean()))
+    elif is_counts:
+        clipped = float(max((a >= full).mean(), (a <= 0.0).mean()))
+    else:
+        clipped = 0.0
     if clipped > 0.25 or hi - lo <= 1e-3 * full:
         # nothing between the 1st and 99th percentile: a blank tile (2026-12-09 at the XL: a black first tile scored
         # sharpness 7 657 781, its spread ~0)

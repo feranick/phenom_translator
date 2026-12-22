@@ -593,3 +593,85 @@ def test_center_anchored_contrast_on_dark_corner_topography_montage(monkeypatch)
     assert m2["ok"], m2
     assert [d for d, _, _ in cb_spots] == ["EastWest", "NorthSouth"]
     assert all(math.hypot(x, y) < 15.0 for _, x, y in cb_spots), cb_spots
+
+
+def test_tile_metrics_detects_clipped_black_float_gray_tile():
+    """94%-black montage tiles passed through analysis.gray() (float64 whole counts) must flag clipped and finite SNR."""
+    from phenom_translator import analysis
+
+    raw = np.zeros((256, 256), dtype=np.uint8)
+    raw[::8, ::8] = 12  # ~1.5% faint bright specks, >98% zero
+    g = analysis.gray(raw)
+    assert g.dtype == np.float64
+    for arr in (raw, g):
+        m = analysis.tile_metrics(arr)
+        assert m["sharpness"] == 0.0, m
+        assert m.get("clipped", 0.0) > 0.9, m
+        assert m["snr"] < 1000.0, m
+
+
+def test_montage_auto_contrasts_and_warns_after_consecutive_clipped_tiles(monkeypatch):
+    """Mid-montage charging blackout triggers automatic auto-contrast + retake + warning (unless auto_contrast=False)."""
+    orig_acq = fake.FakeAdapter.acquire_sem
+    orig_cb = fake.FakeAdapter.auto_contrast
+
+    # Case 1: default auto_contrast -> tiles 4 and 5 drift black; tile 5 auto-contrasts, retakes, and rescues 5..9
+    state = {"n": 0, "rescued": False, "cb_all": 0}
+
+    def drifting_acq(self, acq):
+        out = orig_acq(self, acq)
+        if (acq.get("detector") or "All") == "All":
+            state["n"] += 1
+            if state["n"] >= 4 and not state["rescued"] and out.get("array") is not None:
+                # >90% pure black clipped tile with faint specks
+                arr = np.zeros_like(out["array"])
+                arr[::10, ::10] = 15
+                out["array"] = arr
+        return out
+
+    def rescue_cb(self):
+        if ((self.viewing_mode() or {}).get("detector") or "All") == "All":
+            state["cb_all"] += 1
+            if state["n"] >= 4:
+                state["rescued"] = True
+        return orig_cb(self)
+
+    monkeypatch.setattr(fake.FakeAdapter, "acquire_sem", drifting_acq)
+    monkeypatch.setattr(fake.FakeAdapter, "auto_contrast", rescue_cb)
+
+    res, _ = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [3, 3], "overlap": 0.15, "relief": "topography"}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert state["rescued"] and len(m.get("re_contrasted_tiles") or []) == 1, m
+    rc = m["re_contrasted_tiles"][0]
+    assert rc["point"] == 5 and rc["before"]["black"] >= 0.5 and rc["after"]["black"] < 0.25, rc
+    assert any("auto contrast was run mid-montage" in w for w in m.get("warnings", [])), m
+    assert any("auto contrast was run mid-montage" in w for w in res.get("warnings", [])), res
+    # Only tile 4 stayed clipped; tiles 5..9 were recovered
+    assert len(m.get("clipped_tiles") or []) == 1, m
+
+    # Case 2: setup.auto_contrast=False -> never auto-contrasts All mid-montage, warns about clipped tiles & relief
+    state.update(n=0, rescued=False, cb_all=0)
+    res2, _ = _done({"mt": {**IMG, "kind": "montage", "setup": {"auto_contrast": False},
+                            "montage": {"tiles": [3, 3], "overlap": 0.15, "relief": "topography"}}})
+    m2 = res2["studies"]["mt"]
+    assert m2["ok"], m2
+    assert state["cb_all"] == 0 and "re_contrasted_tiles" not in m2
+    assert len(m2.get("clipped_tiles") or []) == 6, m2
+    assert any("clipped >= 25 % black" in w and "setup.auto_contrast was false" in w for w in m2.get("warnings", [])), m2
+    assert any("Clay view" in w for w in m2.get("warnings", [])), m2
+    # Clipped tiles must not trigger a bogus "mostly noise or blur" focus warning or billion-SNR contact sheet entries
+    assert not any("mostly noise or blur" in w for w in m2.get("warnings", [])), m2
+    for t_info in m2["sheet"]["tiles"]:
+        assert t_info["snr"] < 1000.0, t_info
+
+
+def test_relief_page_includes_clay_neutral_surface_mode():
+    from phenom_translator import relief
+
+    tex = np.full((64, 64), 120, dtype=np.uint8)
+    z = np.linspace(0.0, 1.0, 64 * 64).reshape(64, 64)
+    html = relief.page(tex, z, [1000.0, 1000.0], "test", "topography")
+    assert 'data-c="3"' in html and ">Clay<" in html
+    assert "mode==3?vec3(.78)" in html
+
