@@ -578,3 +578,191 @@ def test_pure_stroke_enforces_8_8_mm_travel_and_montage_span(pure_env):
     assert s1["ok"] is False
     assert "outside the stage's stroke" in s1["error"]
     assert not any(c[0] == "acquire_sem" for c in bk.calls)
+
+
+def test_ui_bridge_client_seq_unique_when_clock_frozen_and_move_payload_guard(pure_env, monkeypatch):
+    """2026-12-22 mosquito stress test: concurrent main (move_stage) and watchdog (status) calls in the same PID
+    must never collide on time.time_ns(), and move_to rejects unexpected payloads with AdapterError (not KeyError)."""
+    import threading
+    from phenom_translator.adapter import AdapterError
+
+    a = adapter.get()
+    monkeypatch.setattr(ui_bridge.time, "time_ns", lambda: 1797951804000000000)
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def watchdog_spam():
+        try:
+            for _ in range(15):
+                st = a._call("status", timeout_s=10.0)
+                assert st["instrument_mode"] == "Operational"
+        except Exception as e:  # noqa: BLE001
+            with lock:
+                errors.append(e)
+
+    def move_spam():
+        try:
+            for k in range(10):
+                pos = a.move_to(0.0, (k % 2) * 50e-6)
+                assert "x_m" in pos and "y_m" in pos
+        except Exception as e:  # noqa: BLE001
+            with lock:
+                errors.append(e)
+
+    t1 = threading.Thread(target=watchdog_spam)
+    t2 = threading.Thread(target=move_spam)
+    t1.start()
+    t2.start()
+    t1.join(timeout=20)
+    t2.join(timeout=20)
+    assert not errors, errors
+
+    # Belt-and-suspenders guard if a bridge answer ever lacks stage coordinates
+    monkeypatch.setattr(a, "_call", lambda verb, args=None, timeout_s=30.0: {"instrument_mode": "Operational"})
+    with pytest.raises(AdapterError, match="without stage coordinates"):
+        a.move_to(0.0, 0.0)
+
+
+def test_pure_autofocus_false_end_warns_and_aborts_montage(tmp_path, monkeypatch):
+    """2026-12-22 mosquito stress test: Phenom Pure autofocus stopping at 3.3 mm warns without crashing on set_wd
+    and aborts a following montage BEFORE acquiring defocused tiles (even if profile.json still has null false_end)."""
+    assert profile.pure_ui_default()["ranges"]["autofocus_false_end_mm"] == 3.3
+
+    home = tmp_path / "home"
+    out = tmp_path / "runs"
+    bdir = tmp_path / "bridge"
+    gdir = tmp_path / "Pictures"
+    monkeypatch.setenv("PHNT_HOME", str(home))
+    monkeypatch.setenv("PHNT_OUT", str(out))
+    monkeypatch.setenv("PHNT_MODE", "ui")
+    monkeypatch.setenv("PHNT_UI_BRIDGE", str(bdir))
+    monkeypatch.setenv("PHNT_UI_GALLERY", str(gdir))
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    monkeypatch.setenv("PHNT_EXCLUSIVE", "0")
+    profile.clear_cache()
+
+    prof = profile.pure_ui_default()
+    prof["reviewed"] = True
+    # Simulate an existing deployed profile.json that still has autofocus_false_end_mm: null
+    prof["ranges"]["autofocus_false_end_mm"] = None
+    profile.save(prof)
+
+    bk = ui_bridge.FakeUiBackend(gdir, acquire_delay_s=0.01, focus_delay_s=0.01, step_delay_s=0.0, autofocus_wd_mm=3.3)
+    br, thr = ui_bridge.start_background(bdir, backend=bk, kind="session")
+    try:
+        req = out / "req_false_end"
+        req.mkdir(parents=True)
+        store.write_json(req / "request.json", {
+            "request": req.name, "mode": "ui",
+            "studies": {
+                "a_focus": {"kind": "focus", "focus": {"mode": "auto"}},
+                "b_finder": {
+                    "kind": "montage",
+                    "focus": {"mode": "none"},
+                    "montage": {"tiles": [2, 2], "overlap": 0.20, "relief": "none"},
+                    "acquire": {"size_px": [960, 540], "frames": 1},
+                },
+            },
+        })
+        assert runner.Run(req).run() == 0
+        res = store.read_json(req / "results.json")
+        assert res["state"] == "done"
+        f_res = res["studies"]["a_focus"]
+        assert f_res["ok"] is True
+        assert f_res["false_end"] is True
+        assert f_res["rejected"] == {"wd_mm": 3.3, "from_wd_mm": 7.122}
+        assert "autofocus_false_end_mm" in f_res["warning"]
+        m_res = res["studies"]["b_finder"]
+        assert m_res["ok"] is False
+        assert "false end" in m_res["error"]
+        assert not any(c[0] == "acquire_sem" for c in bk.calls)
+    finally:
+        br.stop_and_wait(timeout=3.0)
+        thr.join(timeout=3.0)
+        profile.clear_cache()
+
+
+def test_pure_montage_detects_actual_540_aspect_vs_600_uia_preset(tmp_path, monkeypatch):
+    """2026-12-21 penny stress test: when OperationalSettings reports 960x600 (0.625) after RDP reconnect while
+    saved TIFFs are 960x540 (0.5625), overlap=0.10 must still achieve ~10% real vertical overlap and clean 3D stitch."""
+    home = tmp_path / "home"
+    out = tmp_path / "runs"
+    bdir = tmp_path / "bridge"
+    gdir = tmp_path / "Pictures"
+    monkeypatch.setenv("PHNT_HOME", str(home))
+    monkeypatch.setenv("PHNT_OUT", str(out))
+    monkeypatch.setenv("PHNT_MODE", "ui")
+    monkeypatch.setenv("PHNT_UI_BRIDGE", str(bdir))
+    monkeypatch.setenv("PHNT_UI_GALLERY", str(gdir))
+    monkeypatch.setenv("PHNT_CONFIRM", "never")
+    monkeypatch.setenv("PHNT_EXCLUSIVE", "0")
+    profile.clear_cache()
+
+    prof = profile.pure_ui_default()
+    prof["reviewed"] = True
+    prof["ui"]["acquire_sizes"] = [[960, 600], [1920, 1200], [3840, 2400]]
+    profile.save(prof)
+
+    bk = ui_bridge.FakeUiBackend(
+        gdir, acquire_delay_s=0.01, focus_delay_s=0.01, step_delay_s=0.0,
+        acquire_sizes=[[960, 600], [1920, 1200]],
+        saved_size_px=(960, 540),
+    )
+    br, thr = ui_bridge.start_background(bdir, backend=bk, kind="session")
+    try:
+        # Run 1: fresh bridge (no prior TIFF yet) — tile 1 detects 960x540 and tightens row step for Pass 1 & 3D passes
+        req1 = out / "req_aspect_first"
+        req1.mkdir(parents=True)
+        store.write_json(req1 / "request.json", {
+            "request": req1.name, "mode": "ui",
+            "studies": {
+                "a_map": {
+                    "kind": "montage",
+                    "montage": {"tiles": [2, 2], "overlap": 0.10, "relief": "topography", "full_res": False},
+                    "acquire": {"size_px": [960, 600], "frames": 1, "hfw_um": 500},
+                },
+            },
+        })
+        assert runner.Run(req1).run() == 0
+        res1 = store.read_json(req1 / "results.json")
+        m1 = res1["studies"]["a_map"]
+        assert m1["ok"] is True
+        # True 960x540 height at 500 µm FW is 281.25 µm; 10% overlap -> ~253 µm step (vs 281.25 µm = 0% overlap before!)
+        assert m1["field_um"] == pytest.approx([500.0, 281.25], abs=0.5)
+        assert m1["step_um"][1] <= 260.0
+        pairs1 = store.read_json(req1 / "a_map.json")["montage"]["pairs"]
+        vert1 = [p for p in pairs1 if p["a"][0] == p["b"][0]]
+        assert len(vert1) == 2 and all(p["measured"] for p in vert1), vert1
+        assert m1["stitch"]["measured_pairs"] >= 3
+        assert m1["stitch"]["residual_px"] < 2.5
+        assert m1["relief"]["source"] == "topography"
+
+        # Run 2: bridge now already knows fei_size_px == [960, 540] before tile 0 via actual_image_aspect()
+        assert adapter.get().actual_image_aspect() == pytest.approx(540.0 / 960.0)
+        req2 = out / "req_aspect_second"
+        req2.mkdir(parents=True)
+        store.write_json(req2 / "request.json", {
+            "request": req2.name, "mode": "ui",
+            "studies": {
+                "a_map": {
+                    "kind": "montage",
+                    "montage": {"tiles": [2, 2], "overlap": 0.15, "relief": "none", "full_res": False},
+                    "acquire": {"size_px": [960, 600], "frames": 1, "hfw_um": 500},
+                },
+            },
+        })
+        assert runner.Run(req2).run() == 0
+        m2 = store.read_json(req2 / "results.json")["studies"]["a_map"]
+        assert m2["ok"] is True
+        assert m2["field_um"] == pytest.approx([500.0, 281.25], abs=0.5)
+        # 15% overlap on 281.25 µm height -> ~239 µm step (vs ~265 µm under stale 960x600 aspect)
+        assert m2["step_um"][1] <= 245.0
+        pairs2 = store.read_json(req2 / "a_map.json")["montage"]["pairs"]
+        vert2 = [p for p in pairs2 if p["a"][0] == p["b"][0]]
+        assert len(vert2) == 2 and all(p["nominal"][1] <= 485.0 and p["measured"] for p in vert2), vert2
+        assert m2["stitch"]["measured_pairs"] == 4
+        assert m2["stitch"]["residual_px"] < 2.5
+    finally:
+        br.stop_and_wait(timeout=3.0)
+        thr.join(timeout=3.0)
+        profile.clear_cache()

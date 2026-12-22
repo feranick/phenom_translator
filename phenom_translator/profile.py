@@ -157,7 +157,8 @@ PURE_UI_OVERRIDES = {
         "image_px_max": 7680,
         "live_view_px": [960, 540],
         "hfw_max_um_at_wd_mm": {},
-        "autofocus_false_end_mm": None,
+        # Live-verified on MVE093710-60515-S (2026-12-22): Phenom Pure autofocus stops at 3.3 mm on failure (same as XL)
+        "autofocus_false_end_mm": 3.3,
         "stage_step_um": 5.0,
         "fine_by_image_shift": False,
     },

@@ -609,6 +609,7 @@ class WinPureBackend:
         self._fei_offset_m: list[float] | None = None
         self._last_fei_pos_m: list[float] | None = None
         self._last_beam_shift_m: list[float] | None = None
+        self._last_fei_size_px: list[int] | None = None
 
     def _reset_stage(self) -> None:
         self._pos_m = [0.0, 0.0]
@@ -628,6 +629,9 @@ class WinPureBackend:
     def _update_stage_from_fei(self, meta: dict | None) -> None:
         if not meta:
             return
+        ch = meta.get("crop_hint")
+        if isinstance(ch, (list, tuple)) and len(ch) == 4 and int(ch[2]) > 0 and int(ch[3]) > 0:
+            self._last_fei_size_px = [int(ch[2]), int(ch[3])]
         bs = meta.get("beam_shift_m")
         if isinstance(bs, (list, tuple)) and len(bs) == 2:
             self._last_beam_shift_m = [float(bs[0]), float(bs[1])]
@@ -686,6 +690,8 @@ class WinPureBackend:
         st["stage_mode"] = "FeiImage" if self._has_fei_anchor else "KeySteps"
         if self._last_beam_shift_m is not None:
             st["beam_shift_m"] = list(self._last_beam_shift_m)
+        if self._last_fei_size_px is not None:
+            st["fei_size_px"] = list(self._last_fei_size_px)
         return st
 
     def _click_node(self, w: dict, node: dict, *, allow_offscreen_rect: bool = False) -> dict:

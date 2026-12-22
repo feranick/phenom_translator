@@ -7,6 +7,7 @@ preview rendering, panel, and facility layers while keeping the XL's PyPhenom ad
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -38,12 +39,14 @@ class UiAdapter(Adapter):
         self._cache: dict | None = None
         self._cache_at: float = 0.0
         self._cache_ttl: float = 0.5
+        self._cache_lock = threading.Lock()
         self._last_tiff_meta: dict = {}
 
     # ---- Bridge communication & caching -----------------------------------------------------------------------------
     def _invalidate(self) -> None:
-        self._cache = None
-        self._cache_at = 0.0
+        with self._cache_lock:
+            self._cache = None
+            self._cache_at = 0.0
 
     def _call(self, verb: str, args: dict | None = None, *, timeout_s: float = 30.0) -> dict:
         try:
@@ -53,8 +56,9 @@ class UiAdapter(Adapter):
         except Exception as e:  # noqa: BLE001
             raise AdapterError(f"Pure UI bridge ({verb}): {type(e).__name__}: {e}") from e
         if verb == "status" or "instrument_mode" in res:
-            self._cache = dict(res)
-            self._cache_at = time.monotonic()
+            with self._cache_lock:
+                self._cache = dict(res)
+                self._cache_at = time.monotonic()
         else:
             self._invalidate()
         return res
@@ -65,21 +69,25 @@ class UiAdapter(Adapter):
             inst = hb.get("instrument")
             if isinstance(inst, dict) and inst.get("instrument_mode"):
                 return dict(inst)
-            if self._cache is not None:
-                return dict(self._cache)
+            with self._cache_lock:
+                if self._cache is not None:
+                    return dict(self._cache)
         return None
 
     def _state(self, *, fresh: bool = False) -> dict:
         now = time.monotonic()
-        if not fresh and self._cache is not None and (now - self._cache_at) < self._cache_ttl:
-            return self._cache
+        if not fresh:
+            with self._cache_lock:
+                if self._cache is not None and (now - self._cache_at) < self._cache_ttl:
+                    return dict(self._cache)
         # If a long-running UI verb (acquire_sem / autofocus / select_sem) holds the bridge, read heartbeat.json
         # instead of queueing behind it or contending with Qt UIA.
         busy_inst = self._busy_heartbeat_state()
         if busy_inst is not None:
-            self._cache = busy_inst
-            self._cache_at = now
-            return self._cache
+            with self._cache_lock:
+                self._cache = busy_inst
+                self._cache_at = now
+            return dict(busy_inst)
         return self._call("status", timeout_s=15.0)
 
     def status(self, skip: dict | None = None) -> dict:
@@ -89,11 +97,24 @@ class UiAdapter(Adapter):
     def quick(self, skip: dict | None = None) -> dict:
         busy_inst = self._busy_heartbeat_state()
         if busy_inst is not None:
-            self._cache = busy_inst
-            self._cache_at = time.monotonic()
+            with self._cache_lock:
+                self._cache = busy_inst
+                self._cache_at = time.monotonic()
             return super().quick(skip)
         self._state(fresh=True)
         return super().quick(skip)
+
+    def actual_image_aspect(self) -> float | None:
+        """Actual saved tile height/width ratio learned from `<FeiImage>` `crop_hint` (guards against RDP aspect
+        shifts where `OperationalSettings` reports `960x600` while saved TIFFs are `960x540`)."""
+        st = self._state()
+        sz = st.get("fei_size_px")
+        if isinstance(sz, (list, tuple)) and len(sz) == 2 and float(sz[0]) > 0 and float(sz[1]) > 0:
+            return float(sz[1]) / float(sz[0])
+        ch = self._last_tiff_meta.get("crop_hint")
+        if isinstance(ch, (list, tuple)) and len(ch) == 4 and float(ch[2]) > 0 and float(ch[3]) > 0:
+            return float(ch[3]) / float(ch[2])
+        return None
 
     def as_found(self) -> dict:
         # Promote any <FeiImage> coordinate learned in a prior request before runner records self.home
@@ -380,6 +401,10 @@ class UiAdapter(Adapter):
             },
             timeout_s=move_timeout_s,
         )
+        if "x_m" not in res or "y_m" not in res:
+            raise AdapterError(
+                f"Pure UI bridge (move_stage) returned payload without stage coordinates: {sorted(res)}"
+            )
         return {
             "mode": str(res.get("mode") or "KeySteps"),
             "x_m": float(res["x_m"]),

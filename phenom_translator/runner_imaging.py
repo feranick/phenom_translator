@@ -258,10 +258,30 @@ class _ImagingMixin:
             if (self.a.viewing_mode().get("detector") or "") in ("Topo", "EastWest", "NorthSouth"):
                 s = {**s, "setup": {**(s.get("setup") or {}), "detector": "All"}}
         set_, acq = self._prepare(s)
+        # Abort before acquiring a defocused montage if an earlier focus study in this request hit autofocus_false_end_mm
+        # on an instrument without direct_wd recovery (e.g. Phenom Pure UI hitting 3.3 mm, 2026-12-22 mosquito run).
+        if not profile.cap(self.prof, "direct_wd") and getattr(self, "_autofocus_false_end", None):
+            fe_info = self._autofocus_false_end
+            wd_now_mm = float(self.a.wd()["wd_m"]) * 1e3
+            if abs(wd_now_mm - float(fe_info["wd_mm"])) < 0.05:
+                raise RuntimeError(
+                    f"autofocus stopped at the false end ({fe_info['wd_mm']:.2f} mm, from "
+                    f"{fe_info['from_wd_mm']:.2f} mm); refocus in the Phenom UI before running montage {name}"
+                )
         nx, ny, _ = plan.montage_grid(s, self.prof, live_size_px=acq["size_px"])
         fw, fh = self._field_um(acq)
+        if hasattr(self.a, "actual_image_aspect"):
+            act_ar = self.a.actual_image_aspect()
+            if act_ar and 0.1 < act_ar < (fh / fw) - 1e-3:
+                self.log(f"montage using actual saved tile aspect {act_ar:.4f} (vs UI preset {fh / fw:.4f}) for row step")
+                fh = fw * act_ar
         ov = float(m.get("overlap", 0.15))
         sx, sy = plan.montage_step(fw, fh, ov, self.prof)          # whole multiples of the stage's grid (O7)
+        y_top = (ny - 1) / 2.0 * sy
+
+        def _tile_xy(ti: int, tj: int) -> tuple[float, float]:
+            return montage_offset(ti, tj, nx, ny, sx, sy)[0], y_top - tj * sy
+
         w, h = acq["size_px"]
         px = fw / w
         f = s.get("focus") if "focus" in s else None
@@ -270,7 +290,7 @@ class _ImagingMixin:
         if self.stroke and self.home is not None:
             xr, yr = self.stroke["x_m"], self.stroke["y_m"]
             for ci, cj in {(0, 0), (nx - 1, 0), (0, ny - 1), (nx - 1, ny - 1)}:
-                ox, oy = montage_offset(ci, cj, nx, ny, sx, sy)
+                ox, oy = _tile_xy(ci, cj)
                 tx, ty = self.home[0] + ox * 1e-6, self.home[1] + oy * 1e-6
                 if not (xr[0] <= tx <= xr[1] and yr[0] <= ty <= yr[1]):
                     raise RuntimeError(
@@ -285,11 +305,16 @@ class _ImagingMixin:
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
         spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
         for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
-            x, y = montage_offset(i, j, nx, ny, sx, sy)
+            x, y = _tile_xy(i, j)
             t = [time.monotonic()]
             pos = self.goto(x, y)
             t.append(time.monotonic())
             focus = self.focus(f, s) if f and (n == 0 or (every and n % every == 0)) else None
+            if focus and focus.get("false_end") and not profile.cap(self.prof, "direct_wd"):
+                raise RuntimeError(
+                    f"autofocus on tile {n + 1} stopped at the false end ({focus['rejected']['wd_mm']:.2f} mm, from "
+                    f"{focus['rejected']['from_wd_mm']:.2f} mm); refocus in the Phenom UI before running montage {name}"
+                )
             t.append(time.monotonic())
             # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
             if n == 0:
@@ -332,6 +357,17 @@ class _ImagingMixin:
                 if ex_t:
                     raw_exposures[(i, j)] = ex_t
                 tiles[(i, j)] = analysis.gray(res["array"])
+                if n == 0 and ny > 1 and not grid:
+                    ah, aw = res["array"].shape[:2]
+                    if aw > 0 and ah > 0 and (ah / aw) < (fh / fw) - 0.015:
+                        fh_new = fw * (ah / aw)
+                        _, sy_new = plan.montage_step(fw, fh_new, ov, self.prof)
+                        if sy_new < sy - 1e-3:
+                            self.log(
+                                f"tile 1 saved {aw}x{ah} (aspect {ah / aw:.4f} < {fh / fw:.4f}): tightening row step "
+                                f"{sy:.1f} -> {sy_new:.1f} µm to preserve {ov:.0%} vertical overlap"
+                            )
+                            fh, sy = fh_new, sy_new
             t.append(time.monotonic())
             if grid:
                 # the tile's own grid, the beam parked on its points while the tile is under it (phase 7 step 5)
@@ -360,6 +396,7 @@ class _ImagingMixin:
             spent["image"] += self._topo_passes(
                 name, acq, order, nx, ny, sx, sy, topo, shots,
                 tiles=tiles, exposures=raw_exposures, auto_contrast_off=auto_off,
+                tile_xy=_tile_xy,
             )
         eds_out = self._montage_maps(name, grid, order, nx, ny, spent["eds"]) if grid else None
         redo0 = self._partial.get("retaken_first_tile")
@@ -566,13 +603,14 @@ class _ImagingMixin:
         return out
 
     def _topo_contrast_anchor(self, order, nx, ny, sx, sy, tiles, exposures,
-                              auto_contrast_off: bool) -> tuple[float, float] | None:
+                              auto_contrast_off: bool, *, tile_xy=None) -> tuple[float, float] | None:
         """Where EastWest/NorthSouth auto-contrast should run for a multi-tile topography montage: None to keep the
         fast path on tile order[0], or an (x_um, y_um) offset near the montage centre when setup.auto_contrast is
         false or tile order[0] was dark/saturated/off-sample in the normal pass (2026-12-21, Pure penny run)."""
         from . import analysis
         if len(order) <= 1:
             return None
+        xy = tile_xy or (lambda ti, tj: montage_offset(ti, tj, nx, ny, sx, sy))
 
         def _tile_ok(key) -> bool:
             ex = (exposures or {}).get(key)
@@ -587,25 +625,29 @@ class _ImagingMixin:
         first = order[0]
         corner_poor = auto_contrast_off or (not _tile_ok(first))
         if not corner_poor and nx >= 3 and ny >= 3 and tiles and first in tiles:
-            ctr_key = min(order, key=lambda ij: math.hypot(*montage_offset(ij[0], ij[1], nx, ny, sx, sy)))
+            ctr_key = min(order, key=lambda ij: math.hypot(*xy(ij[0], ij[1])))
             if ctr_key in tiles and float(np.mean(tiles[ctr_key])) > 1e-6:
                 if float(np.mean(tiles[first])) < 0.35 * float(np.mean(tiles[ctr_key])):
                     corner_poor = True
         if not corner_poor:
             return None
-        by_center = sorted(order, key=lambda ij: math.hypot(*montage_offset(ij[0], ij[1], nx, ny, sx, sy)))
+        by_center = sorted(order, key=lambda ij: math.hypot(*xy(ij[0], ij[1])))
         for ij in by_center:
             if tiles and ij in tiles and _tile_ok(ij):
-                return montage_offset(ij[0], ij[1], nx, ny, sx, sy)
+                return xy(ij[0], ij[1])
         return (0.0, 0.0)
 
     def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots, *,
-                     tiles=None, exposures=None, auto_contrast_off: bool = False) -> float:
+                     tiles=None, exposures=None, auto_contrast_off: bool = False,
+                     tile_xy=None) -> float:
         """Each difference mode over all the tiles, snake order: the live view on that mode and the Phenom's automatic
         contrast once (at tile 0, or anchored near the montage centre when tile 0 is off-sample/dark or
         setup.auto_contrast is false), then held for every tile. Returns the seconds spent imaging."""
         from . import analysis
-        anchor = self._topo_contrast_anchor(order, nx, ny, sx, sy, tiles, exposures, auto_contrast_off)
+        xy = tile_xy or (lambda ti, tj: montage_offset(ti, tj, nx, ny, sx, sy))
+        anchor = self._topo_contrast_anchor(
+            order, nx, ny, sx, sy, tiles, exposures, auto_contrast_off, tile_xy=xy,
+        )
         t_img, k = 0.0, 0
         for det in ("EastWest", "NorthSouth"):
             got = topo[det]
@@ -615,7 +657,7 @@ class _ImagingMixin:
                 if cb:
                     topo.setdefault("_contrast", {})[det] = cb
             for n, (i, j) in enumerate(order):
-                x, y = montage_offset(i, j, nx, ny, sx, sy)
+                x, y = xy(i, j)
                 self.goto(x, y)
                 if n == 0 and anchor is None:
                     cb = self.cb_for(det, {"setup": {"auto_contrast": True}})

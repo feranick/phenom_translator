@@ -13,7 +13,9 @@ Includes `FakeUiBackend`: a pure-Python stateful simulator of Phenom User Interf
 """
 from __future__ import annotations
 
+import itertools
 import math
+import os
 import threading
 import time
 from pathlib import Path
@@ -22,6 +24,9 @@ import numpy as np
 from lab_translator import bridge as B
 
 from . import __version__, config, fei_tiff, store, ui_map
+
+_CLIENT_SEQ_LOCK = threading.Lock()
+_CLIENT_SEQ_COUNT = itertools.count(1)
 
 PROTOCOL = 1
 WATCH_S = 2.5
@@ -63,7 +68,9 @@ class FakeUiBackend:
     def __init__(self, gallery_dir: str | Path, *, acquire_delay_s: float = 0.05, focus_delay_s: float = 0.02,
                  step_delay_s: float = 0.005, stage_angle_deg: float = ui_map.DEFAULT_STAGE_ANGLE_DEG,
                  phys_offset_m: tuple[float, float] = (350e-6, -200e-6),
-                 acquire_sizes: list[list[int]] | tuple[tuple[int, int], ...] | None = None):
+                 acquire_sizes: list[list[int]] | tuple[tuple[int, int], ...] | None = None,
+                 saved_size_px: list[int] | tuple[int, int] | None = None,
+                 autofocus_wd_mm: float = 7.105):
         self.gallery_dir = Path(gallery_dir)
         self.gallery_dir.mkdir(parents=True, exist_ok=True)
         self.acquire_delay_s = float(acquire_delay_s)
@@ -71,6 +78,9 @@ class FakeUiBackend:
         self.step_delay_s = float(step_delay_s)
         self.stage_angle_deg = float(stage_angle_deg)
         self._acquire_sizes = [list(x) for x in (acquire_sizes or ui_map.ACQUIRE_SIZES)]
+        self._saved_size_px = [int(saved_size_px[0]), int(saved_size_px[1])] if saved_size_px else None
+        self._last_fei_size_px: list[int] | None = None
+        self._autofocus_wd_mm = float(autofocus_wd_mm)
         default_sz = list(self._acquire_sizes[1] if len(self._acquire_sizes) > 1 else self._acquire_sizes[0])
         # Simulated physical <samplePosition> offset from initial [0, 0] (tests closed-loop anchoring & no mid-run jump)
         self._phys_m: list[float] = [float(phys_offset_m[0]), float(phys_offset_m[1])]
@@ -150,6 +160,8 @@ class FakeUiBackend:
             "acquire_size_choices": [list(x) for x in self._acquire_sizes],
         }
         s["y_aspect"] = round(ui_map.viewport_y_aspect(s), 6)
+        if self._last_fei_size_px is not None:
+            s["fei_size_px"] = list(self._last_fei_size_px)
         s["sliders"] = {"contrast": s["contrast"], "brightness": s["brightness"],
                         "values": [0.067, 0.104, s["contrast"], s["brightness"], 0.5]}
         s["gallery_dir"] = str(self.gallery_dir)
@@ -241,7 +253,7 @@ class FakeUiBackend:
             if abort_check and abort_check():
                 raise RuntimeError("autofocus cancelled")
             time.sleep(0.01)
-        self.state["wd_m"] = 7.105e-3
+        self.state["wd_m"] = self._autofocus_wd_mm * 1e-3
         return self.read_state()
 
     def acquire_sem(self, acq: dict, *, abort_check=None, publish=None, timeout_s: float = 150.0) -> dict:
@@ -260,7 +272,8 @@ class FakeUiBackend:
             time.sleep(0.01)
 
         self._seq += 1
-        w, h = self.state["acquire_size_px"]
+        w, h = self._saved_size_px if self._saved_size_px is not None else self.state["acquire_size_px"]
+        self._last_fei_size_px = [int(w), int(h)]
         px_m = self.state["hfw_m"] / float(w)
         px_um = px_m * 1e6
         # Continuous world-coordinate sample texture (shifted by physical stage with stage_angle_deg rotation!)
@@ -576,9 +589,35 @@ def make_bridge(folder: str | Path | None = None, *, backend=None, gallery_dir: 
     )
 
 
+class _UiBridgeClient(B.Client):
+    """Bridge client with a thread-safe monotonic counter in `_seq()` (defense in depth against same-tick
+    `time.time_ns()` collisions between main and watchdog threads even when paired with older labt installs)."""
+
+    @staticmethod
+    def _seq() -> str:
+        with _CLIENT_SEQ_LOCK:
+            n = next(_CLIENT_SEQ_COUNT)
+        return f"{time.time_ns():020d}_{os.getpid()}_{n:06d}"
+
+    def _answer(self, res_path: Path, verb: str) -> dict | None:
+        if not res_path.exists():
+            return None
+        res = store.read_json(res_path)
+        if not res:
+            return None
+        got_verb = res.get("verb")
+        if got_verb and got_verb != verb:
+            try:
+                res_path.unlink()
+            except OSError:
+                pass
+            raise B.BridgeError(f"the {self.tool} bridge answered {got_verb!r} for {verb!r} (seq {res.get('seq')})")
+        return super()._answer(res_path, verb)
+
+
 def client(folder: str | Path | None = None) -> B.Client:
     bdir = Path(folder) if folder else config.ui_bridge_dir()
-    return B.Client("phnt", bdir, protocol=PROTOCOL, start_hint=START_HINT)
+    return _UiBridgeClient("phnt", bdir, protocol=PROTOCOL, start_hint=START_HINT)
 
 
 def start_background(folder: str | Path | None = None, *, backend=None, gallery_dir: str | Path | None = None,
