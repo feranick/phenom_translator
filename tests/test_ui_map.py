@@ -509,6 +509,48 @@ def test_win_set_hfw_recovers_from_min_mag_floor_and_mm_decimals():
     assert st3["hfw_m"] == pytest.approx(1200e-6, rel=0.01)
 
 
+def test_win_set_hfw_rejects_poisoned_uncommitted_fw_edit_via_mag_invariant():
+    """Verify set_hfw catches rejected out-of-range FW edits left sitting in the TextField when Mag. does not move."""
+    from phenom_translator import ui_win
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    # Exact BRKRSPC-SEM2 WD=7.593 mm state: FW=1.301 mm, Mag=205x (already at min_mag ceiling!)
+    K, min_mag = 1.301e-3 * 205.0, 205
+    cur = {"hfw_m": 1.301e-3, "fw_unit": "mm", "mag": 205.0}
+    commits: list[tuple[str, str]] = []
+
+    def poisoned_commit(field: str, val_str: str):
+        commits.append((field, val_str))
+        if field == "fw":
+            hfw = float(val_str) * 1e-3
+            if K / hfw >= min_mag - 0.5:
+                cur["hfw_m"] = hfw
+                cur["mag"] = round(K / hfw, 1)
+            else:
+                # Out-of-range FW stays sitting uncommitted in the TextField while Mag. stays unchanged!
+                cur["hfw_m"] = hfw
+        elif field == "mag":
+            m = float(val_str)
+            if m >= min_mag:
+                cur["mag"] = m
+                cur["hfw_m"] = round(K / m, 6)
+            else:
+                # Out-of-range Mag stays sitting uncommitted while FW stays unchanged!
+                cur["mag"] = m
+        return dict(cur)
+
+    bk.read_state = lambda: dict(cur)
+    bk._commit_databar_edit = poisoned_commit
+
+    st = bk.set_hfw(2500e-6)
+    # Must NEVER believe the poisoned 2.500 mm readback — returns true 1.301 mm and cleans up the TextField!
+    assert st["hfw_m"] == pytest.approx(1.301e-3, rel=0.01)
+    assert cur["hfw_m"] == pytest.approx(1.301e-3, rel=0.01)
+    assert cur["mag"] == pytest.approx(205.0, rel=0.01)
+    # Ceiling short-circuit stops promptly without running a 6-step bracket search
+    assert len(commits) <= 12
+
+
 def test_estimate_move_timeout_scales_with_distance():
     assert ui_map.estimate_move_timeout_s(400.0, 250.0, 500.0) == 120.0
     t_long = ui_map.estimate_move_timeout_s(14000.0, 14500.0, 1262.0, y_aspect=0.625)

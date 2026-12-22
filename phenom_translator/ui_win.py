@@ -994,34 +994,81 @@ class WinPureBackend:
         if cur_m and abs(cur_m - target_m) / max(target_m, 1e-9) < 0.005:
             return st0
 
+        # Optical invariant: Mag. * FW is constant for the live viewport. When Phenom UI rejects an out-of-range
+        # Databar edit (e.g. "2.500 mm" above the WD-limited max FW), it can leave the typed string sitting in
+        # that Edit even after Enter+Esc while the paired field (Mag. or FW) stays unchanged. Cross-checking
+        # Mag. * FW catches poisoned reads with certainty and immediately reverts the rejected Edit.
+        k0 = (float(cur_m) * float(cur_mag)) if (cur_m and cur_mag and cur_m > 0 and cur_mag > 0) else None
+
+        def _consistent(st: dict) -> bool:
+            if k0 is None:
+                return True
+            m, g = st.get("hfw_m"), st.get("mag")
+            if not (m and g and m > 0 and g > 0):
+                return True
+            return abs((float(m) * float(g)) / k0 - 1.0) <= 0.04
+
+        def _paired_ok(field: str, cand: dict, known_st: dict) -> bool:
+            if not _consistent(cand):
+                return False
+            m0, g0 = known_st.get("hfw_m"), known_st.get("mag")
+            m1, g1 = cand.get("hfw_m"), cand.get("mag")
+            if not (m0 and g0 and m1 and g1 and m0 > 0 and g0 > 0 and m1 > 0 and g1 > 0):
+                return True
+            dm = abs(float(m1) - float(m0)) / float(m0)
+            dg = abs(float(g1) - float(g0)) / float(g0)
+            # If the edited box changed by >=1% while its paired box did not move at all, the edit was rejected.
+            if field == "fw" and dm >= 0.01 and dg < 0.005:
+                return False
+            if field == "mag" and dg >= 0.01 and dm < 0.005:
+                return False
+            return True
+
         def _close(st: dict) -> bool:
             got = st.get("hfw_m")
-            return bool(got and abs(got - target_m) / max(target_m, 1e-9) <= 0.025)
+            return bool(got and _consistent(st) and abs(got - target_m) / max(target_m, 1e-9) <= 0.025)
 
         def _moved(st: dict, ref_m: float | None) -> bool:
             got = st.get("hfw_m")
-            return bool(got and ref_m and abs(got - ref_m) / max(ref_m, 1e-9) >= 0.01)
+            return bool(got and ref_m and _consistent(st) and abs(got - ref_m) / max(ref_m, 1e-9) >= 0.01)
 
-        def _fmt_fw(unit_str: str, *, mm_decimals: int = 3) -> str:
+        def _fmt_fw(unit_str: str, *, val_m: float = target_m, mm_decimals: int = 3) -> str:
             u = (unit_str or "µm").strip().lower()
             if "mm" in u:
-                return f"{target_m * 1e3:.{mm_decimals}f}"
+                return f"{val_m * 1e3:.{mm_decimals}f}"
             if "nm" in u:
-                return f"{round(target_m * 1e9):d}"
-            val_um = target_m * 1e6
+                return f"{round(val_m * 1e9):d}"
+            val_um = val_m * 1e6
             return f"{val_um:.1f}" if val_um < 100 else f"{round(val_um):d}"
+
+        def _try_edit(field: str, val_str: str, known_st: dict) -> tuple[dict, bool]:
+            cand = self._commit_databar_edit(field, val_str)
+            if not _paired_ok(field, cand, known_st):
+                # Rejected edit poisoned the TextField while the paired Databar field stayed unchanged: revert it.
+                try:
+                    if field == "fw" and known_st.get("hfw_m"):
+                        u_k = known_st.get("fw_unit") or cur_unit
+                        rev = self._commit_databar_edit("fw", _fmt_fw(u_k, val_m=float(known_st["hfw_m"])))
+                        if "mm" in u_k.lower() and not _consistent(rev):
+                            self._commit_databar_edit("fw", _fmt_fw(u_k, val_m=float(known_st["hfw_m"]), mm_decimals=2))
+                    elif field == "mag" and known_st.get("mag"):
+                        self._commit_databar_edit("mag", f"{int(round(float(known_st['mag']))):d}")
+                except Exception:  # noqa: BLE001
+                    pass
+                return known_st, False
+            return cand, _moved(cand, known_st.get("hfw_m"))
 
         # Crossing upward from µm (< 1 mm) -> >= 1 mm: Phenom UI's µm Edit rejects >= 1000 µm when showing < 1 mm,
         # while Databar Mag. ('×') spans the full zoom range without unit switches. Hop via Mag. first, then polish FW.
         cross_up = ("mm" not in cur_unit) and bool(cur_m and cur_m < 990e-6) and (target_m >= 990e-6)
         st = st0
         if not cross_up:
-            st = self._commit_databar_edit("fw", _fmt_fw(cur_unit))
+            st, moved = _try_edit("fw", _fmt_fw(cur_unit), st)
             if _close(st):
                 return st
             # Some Phenom UI mm fields reject 3 decimals ("1.200") while accepting 2 decimals ("1.20")
-            if "mm" in cur_unit and not _moved(st, cur_m):
-                st = self._commit_databar_edit("fw", _fmt_fw(cur_unit, mm_decimals=2))
+            if "mm" in cur_unit and not moved:
+                st, _ = _try_edit("fw", _fmt_fw(cur_unit, mm_decimals=2), st)
                 if _close(st):
                     return st
 
@@ -1029,19 +1076,20 @@ class WinPureBackend:
         got_mag = st.get("mag") or cur_mag
         if got_m and got_mag and got_m > 0 and got_mag > 0:
             want_mag = max(1, int(round(float(got_mag) * (float(got_m) / target_m))))
-            st = self._commit_databar_edit("mag", f"{want_mag:d}")
+            st, moved = _try_edit("mag", f"{want_mag:d}", st)
             if _close(st):
                 return st
-            # When zooming OUT (want_mag < got_mag), Phenom UI silently rejects any Mag below its WD-dependent
-            # minimum floor (leaving FW trapped zoomed-in, e.g. 105 µm when restoring 1262 µm at WD 7.6 mm).
-            # Probe slightly above want_mag and geometrically bracket upward to the widest legal field.
+            # When zooming OUT (want_mag < got_mag), Phenom UI rejects any Mag below its WD-dependent minimum
+            # floor (leaving FW trapped zoomed-in, e.g. 105 µm when restoring 1262 µm at WD 7.6 mm).
+            # Probe slightly above want_mag, check if already at the WD ceiling, then geometrically bracket upward.
             cur_mag_i = int(round(float(got_mag)))
-            if want_mag < cur_mag_i and not _moved(st, got_m):
+            at_ceiling = False
+            if want_mag < cur_mag_i and not moved:
                 lo_rej = want_mag
                 hi_ok = cur_mag_i
                 first_probe = max(lo_rej + 1, int(math.ceil(want_mag * 1.03)))
                 if first_probe < hi_ok:
-                    st_p = self._commit_databar_edit("mag", f"{first_probe:d}")
+                    st_p, _ = _try_edit("mag", f"{first_probe:d}", st)
                     got_p = st_p.get("hfw_m")
                     if got_p and got_p > got_m * 1.005:
                         st = st_p
@@ -1050,29 +1098,44 @@ class WinPureBackend:
                             return st
                     else:
                         lo_rej = first_probe
-                for _ in range(6):
-                    if hi_ok - lo_rej <= max(2, int(hi_ok * 0.03)):
-                        break
-                    mid = int(round(math.sqrt(lo_rej * hi_ok)))
-                    if mid <= lo_rej or mid >= hi_ok:
-                        break
-                    ref_m = st.get("hfw_m") or got_m
-                    st_p = self._commit_databar_edit("mag", f"{mid:d}")
-                    got_p = st_p.get("hfw_m")
-                    if got_p and got_p > ref_m * 1.005:
-                        st = st_p
-                        hi_ok = int(round(float(st.get("mag") or mid)))
-                        if _close(st):
-                            return st
-                    else:
-                        lo_rej = mid
+                # If neither want_mag nor first_probe widened FW, test 5% below current Mag to detect WD ceiling in 1 edit
+                if hi_ok == cur_mag_i:
+                    ceil_probe = cur_mag_i - max(3, int(round(cur_mag_i * 0.05)))
+                    if ceil_probe > lo_rej:
+                        st_c, _ = _try_edit("mag", f"{ceil_probe:d}", st)
+                        got_c = st_c.get("hfw_m")
+                        if got_c and got_c > got_m * 1.005:
+                            st = st_c
+                            hi_ok = int(round(float(st.get("mag") or ceil_probe)))
+                            if _close(st):
+                                return st
+                        else:
+                            at_ceiling = True
+                if not at_ceiling:
+                    for _ in range(6):
+                        if hi_ok - lo_rej <= max(2, int(hi_ok * 0.03)):
+                            break
+                        mid = int(round(math.sqrt(lo_rej * hi_ok)))
+                        if mid <= lo_rej or mid >= hi_ok:
+                            break
+                        ref_m = st.get("hfw_m") or got_m
+                        st_p, _ = _try_edit("mag", f"{mid:d}", st)
+                        got_p = st_p.get("hfw_m")
+                        if got_p and got_p > ref_m * 1.005:
+                            st = st_p
+                            hi_ok = int(round(float(st.get("mag") or mid)))
+                            if _close(st):
+                                return st
+                        else:
+                            lo_rej = mid
 
-            new_unit = (st.get("fw_unit") or "µm").strip().lower()
-            new_m = st.get("hfw_m")
-            if not (("mm" not in new_unit) and bool(new_m and new_m < 990e-6) and (target_m >= 990e-6)):
-                st = self._commit_databar_edit("fw", _fmt_fw(new_unit))
-                if "mm" in new_unit and not _close(st) and not _moved(st, new_m):
-                    st = self._commit_databar_edit("fw", _fmt_fw(new_unit, mm_decimals=2))
+            if not at_ceiling:
+                new_unit = (st.get("fw_unit") or "µm").strip().lower()
+                new_m = st.get("hfw_m")
+                if not (("mm" not in new_unit) and bool(new_m and new_m < 990e-6) and (target_m >= 990e-6)):
+                    st, moved_fw = _try_edit("fw", _fmt_fw(new_unit), st)
+                    if "mm" in new_unit and not _close(st) and not moved_fw:
+                        st, _ = _try_edit("fw", _fmt_fw(new_unit, mm_decimals=2), st)
         return st
 
     def auto_contrast(self) -> dict:
