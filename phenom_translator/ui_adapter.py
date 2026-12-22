@@ -25,7 +25,10 @@ _PURE_KV_RANGE = [5.3, 10.0]
 _PURE_SPOT_RANGE = [3.3, 4.3]
 
 
-_LONG_VERBS = ("acquire_sem", "autofocus", "select_sem", "set_presets", "set_topo_dial", "move_stage")
+_LONG_VERBS = (
+    "acquire_sem", "autofocus", "select_sem", "set_presets", "set_topo_dial", "move_stage",
+    "set_hfw", "auto_contrast",
+)
 
 
 class UiAdapter(Adapter):

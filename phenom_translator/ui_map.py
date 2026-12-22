@@ -733,7 +733,12 @@ def find_side_panel(nodes: list[dict]) -> dict:
 
 
 def topo_dial_geometry(nodes: list[dict]) -> dict | None:
-    """Compute circular Topological imaging dial `(cx, cy, r_rim)` from live SidePanel + header UIA rects."""
+    """Compute circular Topological imaging dial `(cx, cy, r_rim)` from live SidePanel + header UIA rects.
+
+    Anchored to the `Topological imaging` header (`hy`) and SidePanel width (`sw`) rather than `side_bot`,
+    so tall/fullscreen windows (e.g. 1920x1080 or with a collapsed Databar) keep the dial geometry directly
+    below its header instead of stretching downward into empty bottom panel space.
+    """
     sp = find_side_panel(nodes)
     if not (sp["side_open"] and sp["dial_expanded"] and sp["side_rect"] and sp["topo_header"]):
         return None
@@ -743,11 +748,20 @@ def topo_dial_geometry(nodes: list[dict]) -> dict | None:
     avail_h = side_bot - (hy + 32)
     if avail_h < 120 or sw < 120:
         return None
-    # Calibrated directly against BRKRSPC-SEM2 screenshot + UIA dump (1512x951: cx=1241.4, cy=855.4, rings=[18,37,56,75])
+    # Calibrated directly against BRKRSPC-SEM2 screenshot + UIA dump (1512x951: sw=400, hy=679 -> cx=1242, cy=855.4, r=75.0)
     cx = sx + sw / 2.0
-    cy = side_bot - 0.396 * avail_h
-    r_rim = min(sw * 0.35, 0.314 * avail_h)
-    return {"cx": round(cx, 2), "cy": round(cy, 2), "r_rim": round(r_rim, 2), "avail_h": avail_h}
+    r_rim = min(0.1875 * sw, max(20.0, 0.314 * avail_h))
+    cy = min(hy + 0.441 * sw, side_bot - r_rim - 18.0)
+    cy = max(hy + 32.0 + r_rim + 4.0, cy)
+    return {
+        "cx": round(cx, 2),
+        "cy": round(cy, 2),
+        "r_rim": round(r_rim, 2),
+        "avail_h": avail_h,
+        "hy": hy,
+        "sw": sw,
+        "side_bot": side_bot,
+    }
 
 
 def topo_dial_click_xy(geom: dict, angle_deg: float, strength: float = 1.0) -> tuple[int, int]:

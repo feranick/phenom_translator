@@ -610,8 +610,10 @@ class WinPureBackend:
         self._last_fei_pos_m: list[float] | None = None
         self._last_beam_shift_m: list[float] | None = None
         self._last_fei_size_px: list[int] | None = None
-        # Cached (wd_m, max_hfw_m) learned when a zoom-out hits Phenom UI's WD-dependent min-Mag floor
-        self._wd_hfw_ceiling: tuple[float, float] | None = None
+        # Cached (wd_m, max_hfw_m, min_mag) learned when a zoom-out hits Phenom UI's WD-dependent min-Mag floor
+        self._wd_hfw_ceiling: tuple[float, float, float] | None = None
+        # Cached (sw, sh, hy, cy) learned when Topological imaging dial click hits closed-loop on this window layout
+        self._dial_cy_cache: tuple[int, int, int, float] | None = None
 
     def _reset_stage(self) -> None:
         self._pos_m = [0.0, 0.0]
@@ -773,8 +775,9 @@ class WinPureBackend:
     def set_topo_dial(self, angle_deg: float, strength: float = 1.0) -> dict:
         """Set the Phenom Pure's BSD Topological imaging dial to `(angle_deg, strength 0..1)`.
 
-        Uses 0 deg = EastWest, 90 deg = NorthSouth, 45 deg = default BSD Topo, verifying the resulting angle
-        closed-loop against the live Databar `Det.` text (`BSD <angle>°`).
+        Uses 0 deg = NorthSouth, 270 deg = EastWest, 45 deg = default BSD Topo, verifying the resulting angle
+        closed-loop against the live Databar `Det.` text (`BSD <angle>°`). Automatically handles tall/fullscreen
+        window vertical placement and collapsed `Topological imaging` sections on tall screens.
         """
         k = min(1.0, max(0.0, float(strength)))
         if k <= 0.02:
@@ -802,50 +805,132 @@ class WinPureBackend:
                     sp = self._set_side_panel(True)
             if sp["topo_header"] is None:
                 raise RuntimeError("Topological imaging section not found in SidePanel")
+            toggled_expand = False
             if not sp["dial_expanded"]:
                 if sp["topo_expand_btn"] is None:
                     raise RuntimeError("Topological imaging expand button not found in SidePanel")
                 w, _, _ = self._snapshot()
                 self._click_node(w, sp["topo_expand_btn"], allow_offscreen_rect=True)
+                toggled_expand = True
                 time.sleep(0.55)
-
-            w, nodes, _ = self._snapshot()
-            geom = ui_map.topo_dial_geometry(nodes)
-            if geom is None:
-                raise RuntimeError("Topological imaging dial geometry unavailable after expanding section")
 
             def _ang_err(got: float | None) -> float:
                 if got is None:
                     return 999.0
                 return ((float(got) - want_deg + 180.0) % 360.0) - 180.0
 
-            click_deg = want_deg
-            click_k = k
+            def _candidate_geoms(base: dict, side_rect: list[int] | None) -> list[dict]:
+                sw = int(round(float(base.get("sw") or (side_rect[2] if side_rect else 400))))
+                sh = int(round(float(side_rect[3]))) if side_rect else 0
+                hy = int(round(float(base.get("hy") or 0)))
+                avail_h = float(base.get("avail_h") or 0.0)
+                r_rim = float(base["r_rim"])
+                side_bot = float(base.get("side_bot") or (hy + 32.0 + avail_h))
+                lo_cy = hy + 32.0 + r_rim + 4.0
+                hi_cy = max(lo_cy, side_bot - r_rim - 12.0)
+
+                raw_cys: list[float] = []
+                cache = getattr(self, "_dial_cy_cache", None)
+                if cache is not None and cache[0] == sw and cache[1] == sh and abs(cache[2] - hy) <= 6:
+                    raw_cys.append(float(cache[3]))
+                raw_cys.append(float(base["cy"]))
+                if avail_h > 0.65 * sw:
+                    # Tall/fullscreen window: cover vertically centered, lower-aligned, and header-tight dial placements
+                    raw_cys.append(min(hi_cy, max(lo_cy, (hy + 32.0) + avail_h / 2.0)))
+                    raw_cys.append(min(hi_cy, max(lo_cy, side_bot - 0.396 * avail_h)))
+                    raw_cys.append(min(hi_cy, lo_cy + 16.0))
+
+                out: list[dict] = []
+                for cy_c in raw_cys:
+                    if all(abs(cy_c - float(prev["cy"])) >= 18.0 for prev in out):
+                        out.append({**base, "cy": round(cy_c, 2)})
+                return out
+
             prev_ang = st0.get("topo_angle_deg")
             st = st0
-            for attempt in range(2):
-                tx, ty = ui_map.topo_dial_click_xy(geom, click_deg, click_k)
-                self.win.focus_window(w["hwnd"])
-                self.win.click_screen(tx, ty, expected_pid=w["pid"], target_hwnd=w["hwnd"])
-                time.sleep(0.65)
-                st = self.read_state()
-                got_ang = st.get("topo_angle_deg")
-                err = _ang_err(got_ang)
-                if abs(err) <= 8.0:
-                    break
-                if attempt == 0:
-                    if got_ang is None or got_ang == prev_ang or abs(err) > 45.0:
-                        # Click fell outside the circular hit target: step slightly inward at the same angle
-                        click_deg = want_deg
-                        click_k = max(0.75, k * 0.82)
-                    else:
-                        # Small angular offset from layout rounding: refine angle closed-loop
-                        click_deg = (click_deg - err) % 360.0
+            last_xy: tuple[int, int] | None = None
+            tested_cys: list[float] = []
+            geom: dict | None = None
+
+            def _probe_once() -> tuple[bool, bool, dict]:
+                nonlocal st, last_xy, geom
+                w, nodes, _ = self._snapshot()
+                sp_now = ui_map.find_side_panel(nodes)
+                geom = ui_map.topo_dial_geometry(nodes)
+                if geom is None:
+                    raise RuntimeError("Topological imaging dial geometry unavailable after expanding section")
+                sw = int(round(float(geom.get("sw") or (sp_now["side_rect"][2] if sp_now["side_rect"] else 400))))
+                sh = int(round(float(sp_now["side_rect"][3]))) if sp_now["side_rect"] else 0
+                hy = int(round(float(geom.get("hy") or 0)))
+                any_moved = False
+                for idx_g, g in enumerate(_candidate_geoms(geom, sp_now["side_rect"])):
+                    tested_cys.append(float(g["cy"]))
+                    click_deg = want_deg
+                    click_k = k if idx_g == 0 else max(0.78, k * 0.88)
+                    max_tries = 2 if idx_g == 0 else 2
+                    for attempt in range(max_tries):
+                        tx, ty = ui_map.topo_dial_click_xy(g, click_deg, click_k)
+                        last_xy = (tx, ty)
+                        self.win.focus_window(w["hwnd"])
+                        self.win.click_screen(tx, ty, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+                        time.sleep(0.6)
+                        st = self.read_state()
+                        got_ang = st.get("topo_angle_deg")
+                        err = _ang_err(got_ang)
+                        moved_here = got_ang is not None and got_ang != prev_ang
+                        if moved_here:
+                            any_moved = True
+                        if abs(err) <= 8.0:
+                            # If we landed via an inward fallback strength, polish to full requested strength once
+                            if click_k < k - 0.05:
+                                tx2, ty2 = ui_map.topo_dial_click_xy(g, click_deg, k)
+                                last_xy = (tx2, ty2)
+                                self.win.focus_window(w["hwnd"])
+                                self.win.click_screen(tx2, ty2, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+                                time.sleep(0.55)
+                                st2 = self.read_state()
+                                if abs(_ang_err(st2.get("topo_angle_deg"))) <= 8.0:
+                                    st = st2
+                            self._dial_cy_cache = (sw, sh, hy, float(g["cy"]))
+                            return True, True, sp_now
+                        if attempt == 0:
+                            if moved_here and abs(err) <= 45.0:
+                                # Small angular offset from layout rounding: refine angle closed-loop
+                                click_deg = (click_deg - err) % 360.0
+                                click_k = k
+                            elif idx_g == 0:
+                                # Click may have grazed outer rim: step slightly inward at same angle
+                                click_deg = want_deg
+                                click_k = max(0.75, k * 0.82)
+                            else:
+                                break
+                return False, any_moved, sp_now
+
+            ok, any_moved, sp_cur = _probe_once()
+            # On tall/fullscreen screens (e.g. 1920x1080), a collapsed 'Topological imaging' section still has
+            # (side_bot - hy) >= 160 px. If no click moved the angle at all, toggle its expand chevron and retry.
+            auto_toggled = False
+            if not ok and not any_moved and not toggled_expand and sp_cur.get("topo_expand_btn") is not None:
+                w, _, _ = self._snapshot()
+                self._click_node(w, sp_cur["topo_expand_btn"], allow_offscreen_rect=True)
+                auto_toggled = True
+                time.sleep(0.6)
+                ok, any_moved, sp_cur = _probe_once()
+                if not ok and not any_moved and sp_cur.get("topo_expand_btn") is not None:
+                    # Restore the chevron state before reporting failure
+                    try:
+                        w, _, _ = self._snapshot()
+                        self._click_node(w, sp_cur["topo_expand_btn"], allow_offscreen_rect=True)
+                    except Exception:  # noqa: BLE001
+                        pass
+
             err = _ang_err(st.get("topo_angle_deg"))
-            if abs(err) > 10.0:
+            if not ok and abs(err) > 10.0:
                 raise RuntimeError(
                     f"Pure UI topo dial did not reach {want_deg:.0f}° (read Det.={st.get('detector_text')!r}, "
-                    f"angle={st.get('topo_angle_deg')})"
+                    f"angle={st.get('topo_angle_deg')}, side={sp_cur.get('side_rect')}, "
+                    f"hdr={(sp_cur.get('topo_header') or {}).get('rect')}, geom={geom}, "
+                    f"last_xy={last_xy}, tested_cys={tested_cys}, auto_toggled={auto_toggled})"
                 )
             return st
         finally:
@@ -885,7 +970,7 @@ class WinPureBackend:
                     want_dial_deg = (deg, 1.0)
                 want_det = None  # applied via SidePanel Topo dial after closing OperationalSettings
             elif want_det == "Topo" and (st0.get("detector") or "") in ("EastWest", "NorthSouth"):
-                # detectorModeButton(Topo) is already On at 0°/90°: restore 45° cleanly via the dial
+                # detectorModeButton(Topo) is already On at 0°/270°: restore 45° cleanly via the dial
                 want_dial_deg = (45.0, 0.65)
                 want_det = None
             elif (st0.get("detector") or "").lower() != want_det.lower():
@@ -904,60 +989,81 @@ class WinPureBackend:
             return st0
 
         st = st0
+        was_side_open = bool(st0.get("side_panel_open"))
         if targets:
-            was_open = bool(st0.get("drawer_open"))
-            self._set_drawer(True)
-            try:
-                for kind, aid, settle in targets:
-                    for attempt in range(2):
-                        w, nodes, _ = self._snapshot()
-                        nd = ui_map.find_preset(nodes, aid)
-                        if nd is None:
-                            raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
-                        if nd.get("toggle") == "On":
-                            break
-                        self._click_node(w, nd, allow_offscreen_rect=True)
-                        time.sleep(settle)
-                        _, nodes2, _ = self._snapshot()
-                        nd2 = ui_map.find_preset(nodes2, aid)
-                        if nd2 is not None and nd2.get("toggle") == "On":
-                            break
-                        if attempt == 0:
-                            time.sleep(0.4)
-            finally:
-                if not was_open:
-                    try:
-                        self._set_drawer(False)
-                    except Exception:  # noqa: BLE001
-                        pass
+            def _kind_matched(s_: dict, kind: str) -> bool:
+                if kind == "kv":
+                    return want_kv is None or (s_.get("kv") is not None and abs(float(s_["kv"]) - want_kv) <= 0.35)
+                if kind == "spot":
+                    return want_spot is None or (s_.get("spot_preset") or "").lower() == want_spot.lower()
+                if kind == "detector":
+                    if want_det is None:
+                        return True
+                    got_det = (s_.get("detector") or "").lower()
+                    if want_det == "Topo":
+                        return got_det in ("topo", "eastwest", "northsouth")
+                    return got_det == want_det.lower()
+                if kind == "averaging":
+                    return want_avg is None or (s_.get("averaging") or "").lower() == want_avg.lower()
+                if kind == "size_px":
+                    return want_size is None or list(s_.get("acquire_size_px") or []) == want_size
+                return True
 
             def _matched(s_: dict) -> bool:
                 if s_.get("busy"):
                     return False
-                if want_kv is not None and (s_.get("kv") is None or abs(float(s_["kv"]) - want_kv) > 0.35):
-                    return False
-                if want_spot is not None and (s_.get("spot_preset") or "").lower() != want_spot.lower():
-                    return False
-                if want_det is not None:
-                    got_det = (s_.get("detector") or "").lower()
-                    if want_det == "Topo":
-                        # Switching All -> BSD Topo restores the dial's last angle (e.g. BSD 0°/90°/45°),
-                        # any of which means BSD Topo mode is now active.
-                        if got_det not in ("topo", "eastwest", "northsouth"):
-                            return False
-                    elif got_det != want_det.lower():
-                        return False
-                if want_avg is not None and (s_.get("averaging") or "").lower() != want_avg.lower():
-                    return False
-                if want_size is not None and list(s_.get("acquire_size_px") or []) != want_size:
-                    return False
-                return True
+                return all(_kind_matched(s_, k_) for k_ in ("kv", "spot", "detector", "averaging", "size_px"))
 
-            # Poll until every changed preset reads back on the databar/settings (kV/spot changes can take several seconds)
+            def _apply_targets(pending: list[tuple[str, str, float]]) -> None:
+                # Close SidePanel first if open so OperationalSettings never overlaps it
+                if was_side_open:
+                    try:
+                        self._set_side_panel(False)
+                    except Exception:  # noqa: BLE001
+                        pass
+                was_open = bool(self.read_state().get("drawer_open"))
+                self._set_drawer(True)
+                try:
+                    for _kind, aid, settle in pending:
+                        for attempt in range(2):
+                            w, nodes, _ = self._snapshot()
+                            nd = ui_map.find_preset(nodes, aid)
+                            if nd is None:
+                                raise RuntimeError(f"preset control {aid!r} not found in OperationalSettings")
+                            if nd.get("toggle") == "On":
+                                break
+                            self._click_node(w, nd, allow_offscreen_rect=True)
+                            time.sleep(settle)
+                            _, nodes2, _ = self._snapshot()
+                            nd2 = ui_map.find_preset(nodes2, aid)
+                            if nd2 is not None and nd2.get("toggle") == "On":
+                                break
+                            if attempt == 0:
+                                time.sleep(0.4)
+                finally:
+                    if not was_open:
+                        try:
+                            self._set_drawer(False)
+                        except Exception:  # noqa: BLE001
+                            pass
+
+            _apply_targets(targets)
+
+            # Poll until every changed preset reads back on the databar/settings; if a click was ignored
+            # (e.g. right after NavCam->SEM transition), re-apply unmatched targets once mid-poll.
             wait_s = 35.0 if want_kv is not None else (15.0 if (want_spot is not None or want_det is not None) else 6.0)
+            retry_after_s = min(8.0, wait_s * 0.4)
+            retried = False
             t0 = time.monotonic()
             st = self.read_state()
             while not _matched(st) and time.monotonic() - t0 < wait_s:
+                if not retried and not st.get("busy") and (time.monotonic() - t0) >= retry_after_s:
+                    missing = [t for t in targets if not _kind_matched(st, t[0])]
+                    if missing:
+                        retried = True
+                        _apply_targets(missing)
+                        st = self.read_state()
+                        continue
                 time.sleep(0.5)
                 st = self.read_state()
             if not _matched(st):
@@ -969,6 +1075,11 @@ class WinPureBackend:
                 )
         if want_dial_deg is not None:
             st = self.set_topo_dial(want_dial_deg[0], want_dial_deg[1])
+        if was_side_open:
+            try:
+                self._set_side_panel(True)
+            except Exception:  # noqa: BLE001
+                pass
         return st
 
     def _commit_databar_edit(self, field: str, val_str: str) -> dict:
@@ -1457,5 +1568,13 @@ class WinPureBackend:
                 publish({"instrument_mode": st["instrument_mode"], "operational_mode": st["operational_mode"],
                          "busy": st.get("busy")})
             if st["operational_mode"] == "LiveSem" and not st.get("busy"):
-                return st
+                # Wait briefly for LiveSem databar controls (kV/FW) to populate after NavCam->SEM load transition
+                t_ready = time.monotonic()
+                while (st.get("hfw_m") is None or st.get("kv") is None) and time.monotonic() - t_ready < 8.0:
+                    if abort_check and abort_check():
+                        raise AbortError("select SEM cancelled")
+                    time.sleep(0.5)
+                    st = self.read_state()
+                time.sleep(1.0)
+                return self.read_state()
         raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for MoveToSem to reach LiveSem")

@@ -608,3 +608,211 @@ def test_win_set_hfw_caches_wd_ceiling_and_silences_repeat_zoomouts():
     st3 = bk.set_hfw(1480e-6)
     assert st3["hfw_m"] == pytest.approx(1480e-6, rel=0.03)
     assert len(commits) > 0
+
+
+def test_topo_dial_geometry_anchored_to_header_on_fullscreen_1080p():
+    """2026-12-22 polished shale fullscreen fix: on 1920x1080 (or collapsed Databar), SidePanel extends
+    to y=1080 while the dial stays beneath 'Topological imaging' at fixed width-scaled offset/radius."""
+    fs_nodes = [
+        {"type": "Pane", "class": "SidePanel_QMLTYPE_435", "rect": [1450, 0, 400, 1080], "offscreen": False},
+        {"type": "Pane", "class": "ProbarPanel_QMLTYPE_446", "rect": [1850, 0, 70, 1080], "offscreen": False},
+        {"type": "Text", "name": "Topological imaging", "rect": [1480, 679, 160, 20], "offscreen": False},
+        {"type": "Button", "class": "Button_QMLTYPE_11", "rect": [1818, 679, 32, 32], "offscreen": False},
+    ]
+    geom = ui_map.topo_dial_geometry(fs_nodes)
+    assert geom is not None
+    assert geom["cx"] == pytest.approx(1650.0, abs=1.0)
+    assert geom["cy"] == pytest.approx(855.4, abs=1.0)
+    assert geom["r_rim"] == pytest.approx(75.0, abs=1.0)
+    # 270° must click at y=926, NOT stretched down to y=1046 in empty panel space
+    assert ui_map.topo_dial_click_xy(geom, 270.0, 1.0) == (1650, 926)
+
+
+def test_win_set_topo_dial_auto_expands_collapsed_section_and_caches_cy(monkeypatch):
+    """On a tall 1080p screen where a collapsed 'Topological imaging' section still has (side_bot - hy) >= 160,
+    set_topo_dial detects no angle change, auto-clicks the expand chevron, probes vertical candidates, and caches cy."""
+    import math
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk._dial_cy_cache = None
+
+    # Simulate a 1920x1080 fullscreen SidePanel where Topological imaging starts COLLAPSED and dial centers at cy=895
+    dial_true = {"expanded": False, "cx": 1650.0, "cy": 895.0, "r": 75.0}
+    cur = {
+        "instrument_mode": "Operational",
+        "operational_mode": "LiveSem",
+        "drawer_open": False,
+        "detector": "NorthSouth",
+        "detector_text": "BSD 0°",
+        "topo_angle_deg": 0.0,
+        "side_panel_open": False,
+    }
+    clicks: list[tuple[int, int]] = []
+    expand_clicks = {"n": 0}
+
+    def snap():
+        nodes = [
+            {"type": "Pane", "class": "SidePanel_QMLTYPE_435",
+             "rect": [1450 if cur["side_panel_open"] else 1850, 0, 400, 1080], "offscreen": False},
+            {"type": "Pane", "class": "ProbarPanel_QMLTYPE_446", "rect": [1850, 0, 70, 1080], "offscreen": False},
+            {"type": "Text", "name": "Topological imaging", "rect": [1480, 679, 160, 20], "offscreen": False},
+            {"type": "Button", "class": "Button_QMLTYPE_11", "rect": [1818, 679, 32, 32], "offscreen": False},
+        ]
+        return {"hwnd": 1, "pid": 1}, nodes, [None] * len(nodes)
+
+    class FakeWin:
+        def focus_window(self, _h):
+            pass
+
+        def click_screen(self, x, y, **_kw):
+            clicks.append((x, y))
+            # SidePanel chevron (< / >)
+            if abs(y - 540) < 20 and x in (1433, 1833):
+                cur["side_panel_open"] = not cur["side_panel_open"]
+                return {}
+            # Topological imaging expand button at center (1834, 695)
+            if abs(x - 1834) <= 20 and abs(y - 695) <= 20:
+                expand_clicks["n"] += 1
+                dial_true["expanded"] = not dial_true["expanded"]
+                return {}
+            # Circular dial hit test (only active when expanded!)
+            if cur["side_panel_open"] and dial_true["expanded"]:
+                dx = x - dial_true["cx"]
+                dy = dial_true["cy"] - y
+                if math.hypot(dx, dy) <= dial_true["r"]:
+                    ang = round(math.degrees(math.atan2(dy, dx)) % 360.0, 1)
+                    cur["topo_angle_deg"] = ang
+                    cur["detector_text"] = f"BSD {ang:.0f}°"
+                    cur["detector"] = "EastWest" if abs(((ang - 270 + 180) % 360) - 180) <= 10 else "NorthSouth"
+            return {}
+
+    bk.win = FakeWin()
+    bk._snapshot = snap
+    bk.read_state = lambda: dict(cur)
+
+    # First call: must auto-expand the collapsed section, discover cy=895, reach 270°, and close SidePanel back
+    st1 = bk.set_topo_dial(270.0, 1.0)
+    assert st1["topo_angle_deg"] == pytest.approx(270.0, abs=8.0)
+    assert expand_clicks["n"] == 1
+    assert bk._dial_cy_cache is not None
+    assert cur["side_panel_open"] is False
+
+    # Second call (NorthSouth 0°): vertical probe discovers true cy=895.5, reaches within 1° of 0°, updates cache!
+    clicks.clear()
+    st2 = bk.set_topo_dial(0.0, 1.0)
+    ang_err = ((st2["topo_angle_deg"] + 180.0) % 360.0) - 180.0
+    assert abs(ang_err) <= 8.0
+    assert expand_clicks["n"] == 1
+    assert bk._dial_cy_cache[3] == pytest.approx(895.5, abs=2.0)
+
+    # Third call (EastWest 270°): cached true cy=895.5 hits on Click #1 (open + 1 click + close = 3)!
+    clicks.clear()
+    st3 = bk.set_topo_dial(270.0, 1.0)
+    assert st3["topo_angle_deg"] == pytest.approx(270.0, abs=8.0)
+    assert expand_clicks["n"] == 1
+    assert len(clicks) == 3
+
+
+def test_win_set_presets_closes_side_panel_and_retries_ignored_kv_click(monkeypatch):
+    """2026-12-22 shale NavCam->SEM fix: set_presets closes an open SidePanel before opening OperationalSettings,
+    retries an initially ignored kV click mid-poll, and restores SidePanel afterward."""
+    from phenom_translator import ui_win, ui_adapter
+
+    assert "set_hfw" in ui_adapter._LONG_VERBS
+    assert "auto_contrast" in ui_adapter._LONG_VERBS
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+    clock = {"t": 0.0}
+    monkeypatch.setattr(ui_win.time, "monotonic", lambda: clock["t"])
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    cur = {
+        "instrument_mode": "Operational",
+        "operational_mode": "LiveSem",
+        "drawer_open": False,
+        "side_panel_open": True,
+        "kv": 5.3,
+        "spot_preset": "Point",
+        "detector": "All",
+        "averaging": "Live",
+        "acquire_size_px": [960, 540],
+        "busy": None,
+    }
+    events: list[str] = []
+    kv_clicks = {"n": 0}
+
+    def set_side(want):
+        events.append(f"side:{want}")
+        cur["side_panel_open"] = want
+        return {"side_open": want}
+
+    def set_drawer(want):
+        events.append(f"drawer:{want}")
+        cur["drawer_open"] = want
+        return dict(cur)
+
+    def snap():
+        nodes = [
+            {"type": "CheckBox", "id": "highTensionButton(-10000)", "name": "10 kV",
+             "toggle": "On" if cur["kv"] == 10.0 else "Off", "rect": [100, 100, 50, 30], "offscreen": False},
+        ]
+        return {"hwnd": 1, "pid": 1}, nodes, [None]
+
+    def click_node(_w, nd, **_kw):
+        if nd.get("id") == "highTensionButton(-10000)":
+            kv_clicks["n"] += 1
+            events.append(f"click_10kv:{kv_clicks['n']}")
+            # Initial 2 clicks ignored (post-load startup); mid-poll retry (click 3) takes effect!
+            if kv_clicks["n"] >= 3:
+                cur["kv"] = 10.0
+        return {}
+
+    def read_st():
+        clock["t"] += 2.0
+        return dict(cur)
+
+    bk._set_side_panel = set_side
+    bk._set_drawer = set_drawer
+    bk._snapshot = snap
+    bk._click_node = click_node
+    bk.read_state = read_st
+
+    st = bk.set_presets(kv=10.0)
+    assert st["kv"] == 10.0
+    assert kv_clicks["n"] == 3
+    # Must close SidePanel BEFORE opening OperationalSettings, and restore SidePanel open at end
+    assert events.index("side:False") < events.index("drawer:True")
+    assert events[-1] == "side:True"
+
+
+def test_win_select_sem_waits_for_databar_readiness(monkeypatch):
+    """select_sem waits until LiveSem databar kv and hfw_m are populated after NavCam->SEM transition."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk._pos_m = [1e-3, 1e-3]
+    bk._has_fei_anchor = True
+    bk._fei_offset_m = None
+    reads = {"n": 0}
+
+    def read_st():
+        reads["n"] += 1
+        if reads["n"] == 1:
+            return {"instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": "moving", "kv": None, "hfw_m": None}
+        if reads["n"] == 2:
+            return {"instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": None, "kv": None, "hfw_m": None}
+        return {"instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": None, "kv": 10.0, "hfw_m": 1.18e-3}
+
+    bk._snapshot = lambda: ({"hwnd": 1, "pid": 1}, [{"type": "Text", "name": "NavCam"}], [None])
+    bk._find_toolbar_button = lambda _c: ({"hwnd": 1, "pid": 1}, {"rect": [10, 10, 20, 20], "offscreen": False}, [])
+    bk._click_node = lambda *_a, **_kw: {}
+    bk.read_state = read_st
+
+    st = bk.select_sem(timeout_s=10.0)
+    assert st["operational_mode"] == "LiveSem"
+    assert st["kv"] == 10.0 and st["hfw_m"] == pytest.approx(1.18e-3)
+    assert reads["n"] >= 3
+
