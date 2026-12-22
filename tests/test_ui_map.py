@@ -816,3 +816,88 @@ def test_win_select_sem_waits_for_databar_readiness(monkeypatch):
     assert st["kv"] == 10.0 and st["hfw_m"] == pytest.approx(1.18e-3)
     assert reads["n"] >= 3
 
+
+def test_topo_dial_4k_200pct_dpi_collapsed_auto_expand_and_click(monkeypatch):
+    """Exact BRKRSPC-SEM2 4K 200% DPI repro from run_20261222_154405_4fe13e:
+    SidePanel=[2900, 0, 800, 2162], collapsed Topological imaging hdr=[2960, 2002, 308, 42] (side_bot - hy == 160 px!),
+    expand chevron button is 64x64 at [3636, 2002, 64, 64]. Must detect collapsed, find 64x64 button, expand to hy=1620,
+    and click 270° cleanly on the 150 px radius dial."""
+    import math
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk._dial_cy_cache = None
+
+    state = {
+        "side_open": False,
+        "expanded": False,
+        "topo_angle_deg": 0.0,
+        "detector": "NorthSouth",
+        "detector_text": "BSD 0°",
+    }
+    dial_true = {"cx": 3300.0, "cy": 1973.0, "r": 150.0}
+
+    def snap():
+        hy = 1620 if state["expanded"] else 2002
+        nodes = [
+            {"type": "Pane", "class": "SidePanel_QMLTYPE_435",
+             "rect": [2900 if state["side_open"] else 3700, 0, 800, 2162], "offscreen": False},
+            {"type": "Pane", "class": "ProbarPanel_QMLTYPE_446", "rect": [3700, 0, 140, 2162], "offscreen": False},
+            {"type": "Text", "name": "Topological imaging", "rect": [2960, hy, 308, 42], "offscreen": False},
+            {"type": "Button", "class": "Button_QMLTYPE_11", "rect": [3636, hy, 64, 64], "offscreen": False},
+        ]
+        return {"hwnd": 1, "pid": 1}, nodes, [None] * len(nodes)
+
+    # First verify find_side_panel directly on exact live collapsed 4K rects
+    state["side_open"] = True
+    sp_col = ui_map.find_side_panel(snap()[1])
+    assert sp_col["side_open"] is True
+    assert sp_col["dial_expanded"] is False  # 160 < 0.40 * 800 (320)!
+    assert sp_col["topo_expand_btn"] is not None  # 64x64 button found!
+    assert ui_map.topo_dial_geometry(snap()[1]) is None
+
+    state["side_open"] = False
+
+    class FakeWin:
+        def focus_window(self, _h):
+            pass
+
+        def click_screen(self, x, y, **_kw):
+            # SidePanel chevron (< / >)
+            if abs(y - 1081) < 25 and x in (2866, 3666):
+                state["side_open"] = not state["side_open"]
+                return {}
+            # 64x64 expand button at [3636, hy, 64, 64] -> center (3668, hy+32)
+            hy = 1620 if state["expanded"] else 2002
+            if 3636 <= x <= 3700 and hy <= y <= hy + 64:
+                state["expanded"] = not state["expanded"]
+                return {}
+            if state["side_open"] and state["expanded"]:
+                dx = x - dial_true["cx"]
+                dy = dial_true["cy"] - y
+                if math.hypot(dx, dy) <= dial_true["r"]:
+                    ang = round(math.degrees(math.atan2(dy, dx)) % 360.0, 1)
+                    state["topo_angle_deg"] = ang
+                    state["detector_text"] = f"BSD {ang:.0f}°"
+                    state["detector"] = "EastWest" if abs(((ang - 270 + 180) % 360) - 180) <= 10 else "NorthSouth"
+            return {}
+
+    bk.win = FakeWin()
+    bk._snapshot = snap
+    bk.read_state = lambda: {
+        "instrument_mode": "Operational",
+        "operational_mode": "LiveSem",
+        "drawer_open": False,
+        "detector": state["detector"],
+        "detector_text": state["detector_text"],
+        "topo_angle_deg": state["topo_angle_deg"],
+        "side_panel_open": state["side_open"],
+    }
+
+    st = bk.set_topo_dial(270.0, 1.0)
+    assert state["expanded"] is True
+    assert st["topo_angle_deg"] == pytest.approx(270.0, abs=8.0)
+    assert state["side_open"] is False
+
+

@@ -700,7 +700,7 @@ def find_side_panel(nodes: list[dict]) -> dict:
     if side_rect and pro_rect:
         sx, sy, sw, sh = side_rect
         px, _, pw, _ = pro_rect
-        side_open = sx < px - 50
+        side_open = sx < px - max(50, int(round(0.125 * sw)))
         chev_off = max(14, int(round(pw * 0.24)))
         toggle_xy = (int(sx - chev_off), int(sy + sh // 2))
     topo_hdr = next(
@@ -708,17 +708,31 @@ def find_side_panel(nodes: list[dict]) -> dict:
         None,
     )
     topo_btn = None
+    topo_toggle_xy = None
     dial_expanded = False
     if topo_hdr and side_rect:
         hx, hy, hw, hh = topo_hdr["rect"]
         sx, sy, sw, sh = side_rect
-        dial_expanded = ((sy + sh) - hy) >= 160
+        # Scale expansion threshold & button size by SidePanel width `sw` (400 px @ 100% DPI, 800 px @ 200% 4K DPI):
+        # collapsed sits ~0.20*sw above side_bot (e.g. 160 px on 4K 200% DPI!), expanded sits ~0.68*sw above side_bot.
+        dial_expanded = ((sy + sh) - hy) >= max(160.0, 0.40 * sw)
+        topo_toggle_xy = (int(round(sx + sw - 0.06 * sw)), int(round(hy + hh / 2.0)))
+        max_btn = max(60.0, 0.25 * sw)
+        y_tol = max(20.0, 0.08 * sw)
+        hdr_cy = hy + hh / 2.0
         # Expand/collapse chevron button sits on the same header row to the right of 'Topological imaging' inside SidePanel
         for n in nodes:
             if _node_type(n) != "Button" or not n.get("rect"):
                 continue
             bx, by, bw, bh = n["rect"]
-            if bx >= hx + hw and bx + bw <= sx + sw + 4 and abs(by - hy) <= 20 and bw <= 60 and bh <= 60:
+            btn_cy = by + bh / 2.0
+            if (
+                bx >= hx + hw - 0.02 * sw
+                and bx + bw <= sx + sw + max(4.0, 0.02 * sw)
+                and (abs(by - hy) <= y_tol or abs(btn_cy - hdr_cy) <= y_tol)
+                and bw <= max_btn
+                and bh <= max_btn
+            ):
                 topo_btn = n
                 break
     return {
@@ -728,6 +742,7 @@ def find_side_panel(nodes: list[dict]) -> dict:
         "toggle_xy": toggle_xy,
         "topo_header": topo_hdr,
         "topo_expand_btn": topo_btn,
+        "topo_toggle_xy": topo_toggle_xy,
         "dial_expanded": dial_expanded,
     }
 
@@ -736,28 +751,31 @@ def topo_dial_geometry(nodes: list[dict]) -> dict | None:
     """Compute circular Topological imaging dial `(cx, cy, r_rim)` from live SidePanel + header UIA rects.
 
     Anchored to the `Topological imaging` header (`hy`) and SidePanel width (`sw`) rather than `side_bot`,
-    so tall/fullscreen windows (e.g. 1920x1080 or with a collapsed Databar) keep the dial geometry directly
-    below its header instead of stretching downward into empty bottom panel space.
+    and fully DPI-scaled via `sw` (400 px @ 100% DPI, 800 px @ 200% 4K DPI).
     """
     sp = find_side_panel(nodes)
     if not (sp["side_open"] and sp["dial_expanded"] and sp["side_rect"] and sp["topo_header"]):
         return None
     sx, sy, sw, sh = sp["side_rect"]
-    _, hy, _, _ = sp["topo_header"]["rect"]
+    _, hy, _, hh = sp["topo_header"]["rect"]
     side_bot = sy + sh
-    avail_h = side_bot - (hy + 32)
-    if avail_h < 120 or sw < 120:
+    hdr_pad = max(float(hh), 0.08 * sw)
+    avail_h = side_bot - (hy + hdr_pad)
+    if avail_h < max(120.0, 0.30 * sw) or sw < 120:
         return None
     # Calibrated directly against BRKRSPC-SEM2 screenshot + UIA dump (1512x951: sw=400, hy=679 -> cx=1242, cy=855.4, r=75.0)
     cx = sx + sw / 2.0
-    r_rim = min(0.1875 * sw, max(20.0, 0.314 * avail_h))
-    cy = min(hy + 0.441 * sw, side_bot - r_rim - 18.0)
-    cy = max(hy + 32.0 + r_rim + 4.0, cy)
+    r_rim = min(0.1875 * sw, max(0.05 * sw, 0.314 * avail_h))
+    bot_pad = 0.045 * sw
+    top_pad = 0.01 * sw
+    cy = min(hy + 0.441 * sw, side_bot - r_rim - bot_pad)
+    cy = max(hy + hdr_pad + r_rim + top_pad, cy)
     return {
         "cx": round(cx, 2),
         "cy": round(cy, 2),
         "r_rim": round(r_rim, 2),
-        "avail_h": avail_h,
+        "avail_h": round(avail_h, 2),
+        "hdr_pad": round(hdr_pad, 2),
         "hy": hy,
         "sw": sw,
         "side_bot": side_bot,
@@ -769,10 +787,12 @@ def topo_dial_click_xy(geom: dict, angle_deg: float, strength: float = 1.0) -> t
 
     Dial coordinates (verified on Phenom UI 1.10.6-rel): 0 deg = right (+x, NorthSouth), 90 deg = top (-y),
     270 deg = bottom (+y, EastWest), 45 deg = upper-right (default BSD 45 deg), strength 0 = center, 1 = outer rim.
-    Insets `r_rim` by 4 px so clicks stay safely inside QML's circular hit target at all four cardinals.
+    Insets `r_rim` proportionally (~5.3%, >= 4 px) so clicks stay safely inside QML's circular hit target at any DPI.
     """
     k = min(1.0, max(0.0, float(strength)))
-    r = k * max(1.0, float(geom["r_rim"]) - 4.0)
+    r_rim = float(geom["r_rim"])
+    inset = max(4.0, 0.053 * r_rim)
+    r = k * max(1.0, r_rim - inset)
     rad = math.radians(float(angle_deg))
     tx = int(round(float(geom["cx"]) + r * math.cos(rad)))
     ty = int(round(float(geom["cy"]) - r * math.sin(rad)))

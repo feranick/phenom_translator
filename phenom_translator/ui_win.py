@@ -805,14 +805,29 @@ class WinPureBackend:
                     sp = self._set_side_panel(True)
             if sp["topo_header"] is None:
                 raise RuntimeError("Topological imaging section not found in SidePanel")
+            def _click_topo_expand(sp_d: dict) -> bool:
+                w_, _, _ = self._snapshot()
+                if sp_d.get("topo_expand_btn") is not None:
+                    self._click_node(w_, sp_d["topo_expand_btn"], allow_offscreen_rect=True)
+                    return True
+                if sp_d.get("topo_toggle_xy") is not None:
+                    ex, ey = sp_d["topo_toggle_xy"]
+                    self.win.focus_window(w_["hwnd"])
+                    self.win.click_screen(ex, ey, expected_pid=w_["pid"], target_hwnd=w_["hwnd"])
+                    return True
+                return False
+
             toggled_expand = False
             if not sp["dial_expanded"]:
-                if sp["topo_expand_btn"] is None:
-                    raise RuntimeError("Topological imaging expand button not found in SidePanel")
-                w, _, _ = self._snapshot()
-                self._click_node(w, sp["topo_expand_btn"], allow_offscreen_rect=True)
-                toggled_expand = True
-                time.sleep(0.55)
+                for _ in range(2):
+                    if not _click_topo_expand(sp):
+                        raise RuntimeError("Topological imaging expand button not found in SidePanel")
+                    toggled_expand = True
+                    time.sleep(0.6)
+                    _, nodes_e, _ = self._snapshot()
+                    sp = ui_map.find_side_panel(nodes_e)
+                    if sp["dial_expanded"]:
+                        break
 
             def _ang_err(got: float | None) -> float:
                 if got is None:
@@ -823,26 +838,28 @@ class WinPureBackend:
                 sw = int(round(float(base.get("sw") or (side_rect[2] if side_rect else 400))))
                 sh = int(round(float(side_rect[3]))) if side_rect else 0
                 hy = int(round(float(base.get("hy") or 0)))
+                hdr_pad = float(base.get("hdr_pad") or max(32.0, 0.08 * sw))
                 avail_h = float(base.get("avail_h") or 0.0)
                 r_rim = float(base["r_rim"])
-                side_bot = float(base.get("side_bot") or (hy + 32.0 + avail_h))
-                lo_cy = hy + 32.0 + r_rim + 4.0
-                hi_cy = max(lo_cy, side_bot - r_rim - 12.0)
+                side_bot = float(base.get("side_bot") or (hy + hdr_pad + avail_h))
+                lo_cy = hy + hdr_pad + r_rim + 0.01 * sw
+                hi_cy = max(lo_cy, side_bot - r_rim - 0.03 * sw)
+                dedup_px = max(18.0, 0.045 * sw)
 
                 raw_cys: list[float] = []
                 cache = getattr(self, "_dial_cy_cache", None)
-                if cache is not None and cache[0] == sw and cache[1] == sh and abs(cache[2] - hy) <= 6:
+                if cache is not None and cache[0] == sw and cache[1] == sh and abs(cache[2] - hy) <= max(6, int(0.02 * sw)):
                     raw_cys.append(float(cache[3]))
                 raw_cys.append(float(base["cy"]))
                 if avail_h > 0.65 * sw:
                     # Tall/fullscreen window: cover vertically centered, lower-aligned, and header-tight dial placements
-                    raw_cys.append(min(hi_cy, max(lo_cy, (hy + 32.0) + avail_h / 2.0)))
+                    raw_cys.append(min(hi_cy, max(lo_cy, (hy + hdr_pad) + avail_h / 2.0)))
                     raw_cys.append(min(hi_cy, max(lo_cy, side_bot - 0.396 * avail_h)))
-                    raw_cys.append(min(hi_cy, lo_cy + 16.0))
+                    raw_cys.append(min(hi_cy, lo_cy + 0.04 * sw))
 
                 out: list[dict] = []
                 for cy_c in raw_cys:
-                    if all(abs(cy_c - float(prev["cy"])) >= 18.0 for prev in out):
+                    if all(abs(cy_c - float(prev["cy"])) >= dedup_px for prev in out):
                         out.append({**base, "cy": round(cy_c, 2)})
                 return out
 
@@ -907,20 +924,20 @@ class WinPureBackend:
                 return False, any_moved, sp_now
 
             ok, any_moved, sp_cur = _probe_once()
-            # On tall/fullscreen screens (e.g. 1920x1080), a collapsed 'Topological imaging' section still has
-            # (side_bot - hy) >= 160 px. If no click moved the angle at all, toggle its expand chevron and retry.
+            # On tall/fullscreen screens, a collapsed 'Topological imaging' section can still have
+            # (side_bot - hy) >= 0.40 * sw. If no click moved the angle at all, toggle its expand chevron and retry.
             auto_toggled = False
-            if not ok and not any_moved and not toggled_expand and sp_cur.get("topo_expand_btn") is not None:
-                w, _, _ = self._snapshot()
-                self._click_node(w, sp_cur["topo_expand_btn"], allow_offscreen_rect=True)
+            if not ok and not any_moved and not toggled_expand and (
+                sp_cur.get("topo_expand_btn") is not None or sp_cur.get("topo_toggle_xy") is not None
+            ):
+                _click_topo_expand(sp_cur)
                 auto_toggled = True
                 time.sleep(0.6)
                 ok, any_moved, sp_cur = _probe_once()
-                if not ok and not any_moved and sp_cur.get("topo_expand_btn") is not None:
+                if not ok and not any_moved:
                     # Restore the chevron state before reporting failure
                     try:
-                        w, _, _ = self._snapshot()
-                        self._click_node(w, sp_cur["topo_expand_btn"], allow_offscreen_rect=True)
+                        _click_topo_expand(sp_cur)
                     except Exception:  # noqa: BLE001
                         pass
 
