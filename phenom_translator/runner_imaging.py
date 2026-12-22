@@ -267,9 +267,21 @@ class _ImagingMixin:
         f = s.get("focus") if "focus" in s else None
         every = int((f or {}).get("every_n", 0))
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
+        if self.stroke and self.home is not None:
+            xr, yr = self.stroke["x_m"], self.stroke["y_m"]
+            for ci, cj in {(0, 0), (nx - 1, 0), (0, ny - 1), (nx - 1, ny - 1)}:
+                ox, oy = montage_offset(ci, cj, nx, ny, sx, sy)
+                tx, ty = self.home[0] + ox * 1e-6, self.home[1] + oy * 1e-6
+                if not (xr[0] <= tx <= xr[1] and yr[0] <= ty <= yr[1]):
+                    raise RuntimeError(
+                        f"montage corner tile ({ci + 1}, {cj + 1}) at ({tx * 1e3:.3f}, {ty * 1e3:.3f}) mm is outside "
+                        f"the stage's stroke ([{xr[0] * 1e3:.1f}, {xr[1] * 1e3:.1f}] x "
+                        f"[{yr[0] * 1e3:.1f}, {yr[1] * 1e3:.1f}] mm): fewer tiles, a smaller field, or re-centre the sample"
+                    )
         topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
         grid = self._montage_grid_setup(s, acq, m, sx, sy, fw) if m.get("eds_grid") else None
-        tiles, at, shots = {}, {}, []
+        tiles, at, shots, raw_exposures = {}, {}, [], {}
+        auto_off = (s.get("setup") or {}).get("auto_contrast") is False
         self._partial = {"name": name, "kind": "montage", "setup": set_, "points": shots, "of": nx * ny}
         spent = {"move": 0.0, "focus": 0.0, "image": 0.0, "save": 0.0, "eds": 0.0}  # where a tile's time goes
         for n, (i, j) in enumerate(order):                                  # (K1: the estimate 4x short)
@@ -281,7 +293,32 @@ class _ImagingMixin:
             t.append(time.monotonic())
             # the first tile checked (the contrast then holds for the mosaic: never changed between tiles)
             if n == 0:
-                res, dt, redo = self._acquire_checked(acq, s, strict=True)
+                if not auto_off and nx >= 3 and ny >= 3:
+                    res, dt = self._acquire(acq)
+                    ex0 = analysis.exposure(res.get("array")) if res.get("array") is not None else None
+                    if ex0 and ex0["black"] >= self.EXPOSURE_BAD and ex0["saturated"] < self.EXPOSURE_BAD:
+                        # On circular/isolated samples (e.g. a coin), corner (0, 0) may sit off-sample on dark carbon
+                        # while the centre (0, 0) is well-exposed; verify the centre before auto-contrasting so a dark
+                        # corner never cranks contrast and saturates the sample (2026-12-21, Pure penny run).
+                        self.goto(0.0, 0.0)
+                        res_c, dt_c = self._acquire(acq)
+                        spent["image"] += dt_c
+                        ex_c = analysis.exposure(res_c.get("array")) if res_c.get("array") is not None else None
+                        if not ex_c or max(ex_c.values()) < self.EXPOSURE_BAD:
+                            self.log("first tile is dark while montage centre is well-exposed: keeping centre contrast")
+                            redo = None
+                            if grid:
+                                self.goto(x, y)
+                        else:
+                            _, dt_fix, redo = self._acquire_checked(acq, s, strict=True, first=(res_c, dt_c))
+                            spent["image"] += max(0.0, dt_fix - dt_c)
+                            self.goto(x, y)
+                            res, dt_re = self._acquire(acq)
+                            dt = round(dt + dt_re, 2)
+                    else:
+                        res, dt, redo = self._acquire_checked(acq, s, strict=True, first=(res, dt))
+                else:
+                    res, dt, redo = self._acquire_checked(acq, s, strict=True)
                 if redo:
                     self._partial["retaken_first_tile"] = redo
             else:
@@ -291,6 +328,9 @@ class _ImagingMixin:
             files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
                                          "focus": focus})
             if res.get("array") is not None:
+                ex_t = analysis.exposure(res["array"])
+                if ex_t:
+                    raw_exposures[(i, j)] = ex_t
                 tiles[(i, j)] = analysis.gray(res["array"])
             t.append(time.monotonic())
             if grid:
@@ -317,7 +357,10 @@ class _ImagingMixin:
             # the BSD's difference images in passes of their own after the normal tiles, each with its own contrast
             # set once (2026-12-03, 2026.12.03.5: taken between the tiles with the normal image's contrast, EastWest
             # came out black and the normal tiles' brightness wandered, gains 0.59-1.47)
-            spent["image"] += self._topo_passes(name, acq, order, nx, ny, sx, sy, topo, shots)
+            spent["image"] += self._topo_passes(
+                name, acq, order, nx, ny, sx, sy, topo, shots,
+                tiles=tiles, exposures=raw_exposures, auto_contrast_off=auto_off,
+            )
         eds_out = self._montage_maps(name, grid, order, nx, ny, spent["eds"]) if grid else None
         redo0 = self._partial.get("retaken_first_tile")
         out = {"ok": True, "kind": "montage", **({"retaken_first_tile": redo0} if redo0 else {}),
@@ -522,18 +565,59 @@ class _ImagingMixin:
                 "view's shape (acquire.size_px [1920, 1200]) would cover it all"]
         return out
 
-    def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots) -> float:
-        """Each difference mode over all the tiles, snake order: the live view on that mode and the Phenom's automatic
-        contrast once at the first tile, then held for every tile (one contrast for the whole mosaic). Returns the
-        seconds spent imaging."""
+    def _topo_contrast_anchor(self, order, nx, ny, sx, sy, tiles, exposures,
+                              auto_contrast_off: bool) -> tuple[float, float] | None:
+        """Where EastWest/NorthSouth auto-contrast should run for a multi-tile topography montage: None to keep the
+        fast path on tile order[0], or an (x_um, y_um) offset near the montage centre when setup.auto_contrast is
+        false or tile order[0] was dark/saturated/off-sample in the normal pass (2026-12-21, Pure penny run)."""
         from . import analysis
+        if len(order) <= 1:
+            return None
+
+        def _tile_ok(key) -> bool:
+            ex = (exposures or {}).get(key)
+            if ex and max(ex.values()) >= self.EXPOSURE_BAD:
+                return False
+            arr = (tiles or {}).get(key)
+            if arr is None:
+                return True
+            mt = analysis.tile_metrics(arr)
+            return mt.get("snr", 0.0) >= self.NOISE_SNR and mt.get("contrast", 0.0) >= self.FLAT_CONTRAST
+
+        first = order[0]
+        corner_poor = auto_contrast_off or (not _tile_ok(first))
+        if not corner_poor and nx >= 3 and ny >= 3 and tiles and first in tiles:
+            ctr_key = min(order, key=lambda ij: math.hypot(*montage_offset(ij[0], ij[1], nx, ny, sx, sy)))
+            if ctr_key in tiles and float(np.mean(tiles[ctr_key])) > 1e-6:
+                if float(np.mean(tiles[first])) < 0.35 * float(np.mean(tiles[ctr_key])):
+                    corner_poor = True
+        if not corner_poor:
+            return None
+        by_center = sorted(order, key=lambda ij: math.hypot(*montage_offset(ij[0], ij[1], nx, ny, sx, sy)))
+        for ij in by_center:
+            if tiles and ij in tiles and _tile_ok(ij):
+                return montage_offset(ij[0], ij[1], nx, ny, sx, sy)
+        return (0.0, 0.0)
+
+    def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots, *,
+                     tiles=None, exposures=None, auto_contrast_off: bool = False) -> float:
+        """Each difference mode over all the tiles, snake order: the live view on that mode and the Phenom's automatic
+        contrast once (at tile 0, or anchored near the montage centre when tile 0 is off-sample/dark or
+        setup.auto_contrast is false), then held for every tile. Returns the seconds spent imaging."""
+        from . import analysis
+        anchor = self._topo_contrast_anchor(order, nx, ny, sx, sy, tiles, exposures, auto_contrast_off)
         t_img, k = 0.0, 0
         for det in ("EastWest", "NorthSouth"):
             got = topo[det]
+            if anchor is not None:
+                self.goto(anchor[0], anchor[1])
+                cb = self.cb_for(det, {"setup": {"auto_contrast": True}})
+                if cb:
+                    topo.setdefault("_contrast", {})[det] = cb
             for n, (i, j) in enumerate(order):
                 x, y = montage_offset(i, j, nx, ny, sx, sy)
                 self.goto(x, y)
-                if n == 0:
+                if n == 0 and anchor is None:
                     cb = self.cb_for(det, {"setup": {"auto_contrast": True}})
                     if cb:
                         topo.setdefault("_contrast", {})[det] = cb

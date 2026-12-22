@@ -677,6 +677,15 @@ def _cross_checks(kind, s, prof, errors, warnings):
             q = float(prof["ranges"].get("stage_step_um") or 0)
             ovl = m.get("overlap", 0.15)
             sx, sy = plan.montage_step(fw, fw * h_px / w_px, ovl, prof)
+            sx_r, sy_r = rng.get("stage_x_mm"), rng.get("stage_y_mm")
+            span_x_mm = (nx - 1) * sx / 1000.0
+            span_y_mm = (ny - 1) * sy / 1000.0
+            if sx_r and span_x_mm > (sx_r[1] - sx_r[0]) + 1e-6:
+                errors.append(f"montage: tile span {span_x_mm:.2f} mm in X exceeds the stage's travel "
+                              f"({sx_r[1] - sx_r[0]:g} mm, ranges.stage_x_mm {sx_r})")
+            if sy_r and span_y_mm > (sy_r[1] - sy_r[0]) + 1e-6:
+                errors.append(f"montage: tile span {span_y_mm:.2f} mm in Y exceeds the stage's travel "
+                              f"({sy_r[1] - sy_r[0]:g} mm, ranges.stage_y_mm {sy_r})")
             if q and ((nx > 1 and sx < q) or (ny > 1 and sy < q)):
                 need = q / (1 - ovl) * (w_px / h_px if ny > 1 else 1.0)
                 errors.append(f"montage: the stage moves on a {q:g} µm grid (ranges.stage_step_um): the field less "

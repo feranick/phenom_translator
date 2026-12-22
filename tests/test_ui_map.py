@@ -452,3 +452,65 @@ def test_win_set_drawer_close_and_topo_remembered_angle(monkeypatch):
     assert st_topo["drawer_open"] is False
     assert st_topo["detector"] == "NorthSouth"
     assert st_topo["topo_angle_deg"] == 0.0
+
+
+def test_win_set_hfw_recovers_from_min_mag_floor_and_mm_decimals():
+    """Verify set_hfw recovers when want_mag falls below WD's min-Mag floor (never trapped at 105 µm) and on 2-dec mm."""
+    from phenom_translator import ui_win
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    # Physical Pure at WD 7.6 mm: K = mag * hfw_m = 0.2667 m, hardware min_mag = 214 (max FW ~1246 µm)
+    K, min_mag = 0.2667, 214
+    cur = {"hfw_m": 105e-6, "fw_unit": "µm", "mag": round(K / 105e-6, 1)}
+    commits: list[tuple[str, str]] = []
+
+    def fake_commit(field: str, val_str: str):
+        commits.append((field, val_str))
+        if field == "mag":
+            m = float(val_str)
+            if m >= min_mag:
+                cur["mag"] = m
+                cur["hfw_m"] = round(K / m, 6)
+                cur["fw_unit"] = "mm" if cur["hfw_m"] >= 1.0e-3 else "µm"
+        elif field == "fw":
+            if cur["fw_unit"] == "mm":
+                # Simulate Phenom UI mm field rejecting 3 decimals ("1.200") while accepting 2 decimals ("1.20")
+                if "." in val_str and len(val_str.split(".")[1]) > 2:
+                    return dict(cur)
+                hfw = float(val_str) * 1e-3
+                if K / hfw >= min_mag:
+                    cur["hfw_m"] = hfw
+                    cur["mag"] = round(K / hfw, 1)
+            else:
+                hfw = float(val_str) * 1e-6
+                if hfw < 1.0e-3 and K / hfw >= min_mag:
+                    cur["hfw_m"] = hfw
+                    cur["mag"] = round(K / hfw, 1)
+        return dict(cur)
+
+    bk.read_state = lambda: dict(cur)
+    bk._commit_databar_edit = fake_commit
+
+    # Case 1: restoring 1262 µm from 105 µm when want_mag (211) is 3x below min_mag (214) -> lands near 1246 µm!
+    st1 = bk.set_hfw(1262e-6)
+    assert st1["hfw_m"] > 1200e-6 and st1["hfw_m"] == pytest.approx(1246e-6, rel=0.025)
+
+    # Case 2: zooming out to 2500 µm from 105 µm when WD caps max FW at 1246 µm -> brackets to widest legal FW!
+    cur.update({"hfw_m": 105e-6, "fw_unit": "µm", "mag": round(K / 105e-6, 1)})
+    commits.clear()
+    st2 = bk.set_hfw(2500e-6)
+    assert st2["hfw_m"] > 1150e-6
+
+    # Case 3: mm field rejecting 3-decimal "1.200" falls back cleanly to 2-decimal "1.20"
+    cur.update({"hfw_m": 1246e-6, "fw_unit": "mm", "mag": 214.0})
+    commits.clear()
+    st3 = bk.set_hfw(1200e-6)
+    assert ("fw", "1.200") in commits and ("fw", "1.20") in commits
+    assert st3["hfw_m"] == pytest.approx(1200e-6, rel=0.01)
+
+
+def test_estimate_move_timeout_scales_with_distance():
+    assert ui_map.estimate_move_timeout_s(400.0, 250.0, 500.0) == 120.0
+    t_long = ui_map.estimate_move_timeout_s(14000.0, 14500.0, 1262.0, y_aspect=0.625)
+    assert 140.0 < t_long < 300.0
+    assert ui_map.estimate_move_timeout_s(18000.0, 18000.0, 100.0, y_aspect=0.625) == 600.0

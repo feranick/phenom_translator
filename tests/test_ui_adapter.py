@@ -530,3 +530,51 @@ def test_stage_u3_pure_topography_3d_and_dial(pure_env):
     assert any(c[0] == "set_topo_dial" and c[1]["angle_deg"] == pytest.approx(135.0) for c in bk.calls)
     # Detector restored cleanly back to All
     assert bk.state["detector"] == "All"
+
+
+def test_pure_stroke_enforces_8_8_mm_travel_and_montage_span(pure_env):
+    """Pure Single Mount physical travel (±8.8 mm) is enforced at both validation and pre-loop montage check."""
+    bk = pure_env["backend"]
+    pure = profile.pure_ui_default()
+    assert pure["ranges"]["stage_x_mm"] == [-8.8, 8.8]
+    assert pure["ranges"]["stage_y_mm"] == [-8.8, 8.8]
+    assert adapter.get().stroke() == {"x_m": [-0.0088, 0.0088], "y_m": [-0.0088, 0.0088]}
+
+    # Validation refuses a 17x28 montage at 1262 µm FW whose span exceeds 17.6 mm travel, even with raised limits
+    wide = copy.deepcopy(pure)
+    wide["limits"].update({"max_move_mm": 15.0, "montage_tiles_max": 500, "study_minutes_max": 300.0})
+    v = fmt.validate({
+        "too_big": {"kind": "montage", "montage": {"tiles": [17, 28], "overlap": 0.10},
+                    "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 1262}},
+        "fits": {"kind": "montage", "montage": {"tiles": [13, 21], "overlap": 0.10},
+                 "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 1262}},
+    }, wide)
+    assert not v["too_big"]["ok"] and any("exceeds the stage's travel" in e for e in v["too_big"]["errors"])
+    assert v["fits"]["ok"], v["fits"]["errors"]
+
+    # Runner pre-loop corner check refuses an off-centre montage BEFORE acquiring tile 0 (0 TIFFs taken!)
+    prof = profile.load()
+    prof["limits"]["max_move_mm"] = 10.0
+    profile.save(prof)
+    bk._has_fei_anchor = True
+    bk.state["stage_m"] = [0.0082, 0.0]
+    bk.state["stage_mode"] = "FeiImage"
+    bk.calls.clear()
+    req = pure_env["out"] / "req_out_of_stroke"
+    req.mkdir(parents=True)
+    store.write_json(req / "request.json", {
+        "request": req.name, "mode": "ui",
+        "studies": {
+            "1_edge": {
+                "kind": "montage",
+                "montage": {"tiles": [3, 3], "overlap": 0.10},
+                "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 1000},
+            },
+        },
+    })
+    assert runner.Run(req).run() == 0
+    res = store.read_json(req / "results.json")
+    s1 = res["studies"]["1_edge"]
+    assert s1["ok"] is False
+    assert "outside the stage's stroke" in s1["error"]
+    assert not any(c[0] == "acquire_sem" for c in bk.calls)

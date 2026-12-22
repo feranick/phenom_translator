@@ -319,6 +319,21 @@ def plan_move_passes(dx_um: float, dy_um: float, cur_hfw_um: float, *,
     return passes
 
 
+def estimate_move_timeout_s(dx_um: float, dy_um: float, cur_hfw_um: float, *,
+                            y_aspect: float = DEFAULT_Y_ASPECT,
+                            settle_s: float = DEFAULT_STEP_SETTLE_S,
+                            min_s: float = 120.0, max_s: float = 600.0) -> float:
+    """Conservative bridge timeout (seconds) for a Pure keyboard-step move, assuming the live FW cannot zoom out
+    wider (e.g. clamped by the current WD). Scales smoothly for full-stage pass transitions (~15–18 mm)."""
+    fw = max(10.0, float(cur_hfw_um))
+    ya = max(0.1, float(y_aspect))
+    sx50 = 0.50 * fw
+    sy50 = 0.50 * fw * ya
+    est_steps = (abs(float(dx_um)) / sx50) + (abs(float(dy_um)) / sy50) + 12.0
+    per_step_s = max(float(settle_s) * 1.8, 0.90) + min(0.8, max(sx50, sy50) / 2000.0) + 0.35
+    return round(min(float(max_s), max(float(min_s), est_steps * per_step_s + 45.0)), 1)
+
+
 def _parse_number(text: str | None) -> float | None:
     if not text:
         return None

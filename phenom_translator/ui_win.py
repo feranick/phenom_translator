@@ -998,23 +998,32 @@ class WinPureBackend:
             got = st.get("hfw_m")
             return bool(got and abs(got - target_m) / max(target_m, 1e-9) <= 0.025)
 
-        def _fmt_fw(unit_str: str) -> str:
+        def _moved(st: dict, ref_m: float | None) -> bool:
+            got = st.get("hfw_m")
+            return bool(got and ref_m and abs(got - ref_m) / max(ref_m, 1e-9) >= 0.01)
+
+        def _fmt_fw(unit_str: str, *, mm_decimals: int = 3) -> str:
             u = (unit_str or "µm").strip().lower()
             if "mm" in u:
-                return f"{target_m * 1e3:.3f}"
+                return f"{target_m * 1e3:.{mm_decimals}f}"
             if "nm" in u:
                 return f"{round(target_m * 1e9):d}"
             val_um = target_m * 1e6
             return f"{val_um:.1f}" if val_um < 100 else f"{round(val_um):d}"
 
-        # Crossing upward from µm -> mm (e.g. 500 µm -> 2498 µm): Phenom UI's µm Edit rejects >= 1000 µm, while
-        # Databar Mag. ('×') spans the full zoom range without unit switches. Hop via Mag. first, then polish FW.
-        cross_up = ("mm" not in cur_unit) and (target_m >= 990e-6)
+        # Crossing upward from µm (< 1 mm) -> >= 1 mm: Phenom UI's µm Edit rejects >= 1000 µm when showing < 1 mm,
+        # while Databar Mag. ('×') spans the full zoom range without unit switches. Hop via Mag. first, then polish FW.
+        cross_up = ("mm" not in cur_unit) and bool(cur_m and cur_m < 990e-6) and (target_m >= 990e-6)
         st = st0
         if not cross_up:
             st = self._commit_databar_edit("fw", _fmt_fw(cur_unit))
             if _close(st):
                 return st
+            # Some Phenom UI mm fields reject 3 decimals ("1.200") while accepting 2 decimals ("1.20")
+            if "mm" in cur_unit and not _moved(st, cur_m):
+                st = self._commit_databar_edit("fw", _fmt_fw(cur_unit, mm_decimals=2))
+                if _close(st):
+                    return st
 
         got_m = st.get("hfw_m") or cur_m
         got_mag = st.get("mag") or cur_mag
@@ -1023,9 +1032,47 @@ class WinPureBackend:
             st = self._commit_databar_edit("mag", f"{want_mag:d}")
             if _close(st):
                 return st
+            # When zooming OUT (want_mag < got_mag), Phenom UI silently rejects any Mag below its WD-dependent
+            # minimum floor (leaving FW trapped zoomed-in, e.g. 105 µm when restoring 1262 µm at WD 7.6 mm).
+            # Probe slightly above want_mag and geometrically bracket upward to the widest legal field.
+            cur_mag_i = int(round(float(got_mag)))
+            if want_mag < cur_mag_i and not _moved(st, got_m):
+                lo_rej = want_mag
+                hi_ok = cur_mag_i
+                first_probe = max(lo_rej + 1, int(math.ceil(want_mag * 1.03)))
+                if first_probe < hi_ok:
+                    st_p = self._commit_databar_edit("mag", f"{first_probe:d}")
+                    got_p = st_p.get("hfw_m")
+                    if got_p and got_p > got_m * 1.005:
+                        st = st_p
+                        hi_ok = int(round(float(st.get("mag") or first_probe)))
+                        if _close(st):
+                            return st
+                    else:
+                        lo_rej = first_probe
+                for _ in range(6):
+                    if hi_ok - lo_rej <= max(2, int(hi_ok * 0.03)):
+                        break
+                    mid = int(round(math.sqrt(lo_rej * hi_ok)))
+                    if mid <= lo_rej or mid >= hi_ok:
+                        break
+                    ref_m = st.get("hfw_m") or got_m
+                    st_p = self._commit_databar_edit("mag", f"{mid:d}")
+                    got_p = st_p.get("hfw_m")
+                    if got_p and got_p > ref_m * 1.005:
+                        st = st_p
+                        hi_ok = int(round(float(st.get("mag") or mid)))
+                        if _close(st):
+                            return st
+                    else:
+                        lo_rej = mid
+
             new_unit = (st.get("fw_unit") or "µm").strip().lower()
-            if not (("mm" not in new_unit) and (target_m >= 990e-6)):
+            new_m = st.get("hfw_m")
+            if not (("mm" not in new_unit) and bool(new_m and new_m < 990e-6) and (target_m >= 990e-6)):
                 st = self._commit_databar_edit("fw", _fmt_fw(new_unit))
+                if "mm" in new_unit and not _close(st) and not _moved(st, new_m):
+                    st = self._commit_databar_edit("fw", _fmt_fw(new_unit, mm_decimals=2))
         return st
 
     def auto_contrast(self) -> dict:
@@ -1216,8 +1263,9 @@ class WinPureBackend:
                     raise RuntimeError(f"stage move timed out after {timeout_s:.0f} s")
                 if p["hfw_um"] is not None:
                     st_fw = self.set_hfw(p["hfw_um"] * 1e-6)
-                    hfw_changed = True
-                    cur_hfw_m = float(st_fw.get("hfw_m") or (p["hfw_um"] * 1e-6))
+                    cur_hfw_m = float(st_fw.get("hfw_m") or cur_hfw_m)
+                    if abs(cur_hfw_m - orig_hfw_m) / max(orig_hfw_m, 1e-9) >= 0.005:
+                        hfw_changed = True
                 # Re-plan exact steps at the actual live databar FW (immune to WD-clamped HFW limits)
                 rem_dx = (float(x_m) - self._pos_m[0]) * 1e6
                 rem_dy = (float(y_m) - self._pos_m[1]) * 1e6
@@ -1265,7 +1313,11 @@ class WinPureBackend:
         finally:
             if hfw_changed:
                 try:
-                    self.set_hfw(orig_hfw_m)
+                    st_r = self.set_hfw(orig_hfw_m)
+                    got_r = st_r.get("hfw_m")
+                    if got_r and abs(got_r - orig_hfw_m) / max(orig_hfw_m, 1e-9) > 0.15:
+                        time.sleep(0.5)
+                        self.set_hfw(orig_hfw_m)
                 except Exception:  # noqa: BLE001
                     pass
         return {

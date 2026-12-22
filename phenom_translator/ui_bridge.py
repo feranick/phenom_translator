@@ -540,7 +540,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         "status": B.Verb(v_status, allowance_s=15.0, tier=0, doc="read Phenom UI state"),
         "set_presets": B.Verb(v_set_presets, allowance_s=45.0, tier=1, doc="set kV, spot, detector, averaging, size"),
         "set_topo_dial": B.Verb(v_set_topo_dial, allowance_s=30.0, tier=1, doc="set BSD Topological imaging dial (angle, strength)"),
-        "set_hfw": B.Verb(v_set_hfw, allowance_s=15.0, tier=1, doc="set databar FW via SetValue + Enter"),
+        "set_hfw": B.Verb(v_set_hfw, allowance_s=30.0, tier=1, doc="set databar FW via SetValue + Enter"),
         "auto_contrast": B.Verb(v_auto_contrast, allowance_s=20.0, tier=1, doc="click SemContrastBrightnessButton"),
         "autofocus": B.Verb(v_autofocus, allowance_s=45.0, tier=1, doc="click SemFocusButton and wait"),
         "acquire_sem": B.Verb(v_acquire_sem, allowance_s=180.0, tier=1, doc="click AcquireButton and locate new TIFF"),

@@ -151,8 +151,9 @@ PURE_UI_OVERRIDES = {
         "spot": [3.3, 4.3],
         "wd_mm": [1.0, 30.0],
         "hfw_um": [3.0, 2500.0],
-        "stage_x_mm": [-12.0, 12.0],
-        "stage_y_mm": [-12.0, 12.0],
+        # Physical travel on Pure Single Mount (MVE093710-60515-S): live hard stops at (-8.96, +8.83) / (-8.86, -8.87) mm
+        "stage_x_mm": [-8.8, 8.8],
+        "stage_y_mm": [-8.8, 8.8],
         "image_px_max": 7680,
         "live_view_px": [960, 540],
         "hfw_max_um_at_wd_mm": {},

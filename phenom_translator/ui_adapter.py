@@ -15,7 +15,9 @@ from lab_translator import bridge as B
 from . import config, fei_tiff, profile, ui_bridge, ui_map
 from .adapter import Adapter, AdapterError
 
-# Pure G6 approximate HFW range (m) when not exposed directly by UIA
+# Pure G6 approximate ranges when not exposed directly by UIA
+# Stroke live-measured on MVE093710-60515-S (Pure Single Mount): hard stops at (-8.96, +8.83) and (-8.86, -8.87) mm
+_PURE_STROKE_M = [-0.0088, 0.0088]
 _PURE_HFW_RANGE_M = [3.0e-6, 2500.0e-6]
 _PURE_WD_RANGE_M = [1.0e-3, 30.0e-3]
 _PURE_KV_RANGE = [5.3, 10.0]
@@ -150,7 +152,7 @@ class UiAdapter(Adapter):
         return {"mode": "Unknown", "x_m": 0.0, "y_m": 0.0}
 
     def stroke(self) -> dict:
-        return {"x_m": [-0.012, 0.012], "y_m": [-0.012, 0.012]}
+        return {"x_m": list(_PURE_STROKE_M), "y_m": list(_PURE_STROKE_M)}
 
     def hfw(self) -> dict:
         st = self._state()
@@ -277,7 +279,7 @@ class UiAdapter(Adapter):
         return {"averaging": st.get("averaging"), "size_px": st.get("acquire_size_px")}
 
     def set_hfw(self, hfw_m: float) -> float:
-        st = self._call("set_hfw", {"hfw_m": float(hfw_m)}, timeout_s=15.0)
+        st = self._call("set_hfw", {"hfw_m": float(hfw_m)}, timeout_s=30.0)
         if st.get("hfw_m") is None:
             raise AdapterError("HFW could not be read back from the Phenom UI databar")
         return float(st["hfw_m"])
@@ -349,6 +351,21 @@ class UiAdapter(Adapter):
             ya = None
         else:
             ya = float(raw_ya)
+        settle_s = float(ui.get("stage_step_settle_s", ui_map.DEFAULT_STEP_SETTLE_S))
+        try:
+            st_now = self._state()
+            pos_now = st_now.get("stage_m") or [0.0, 0.0]
+            cur_hfw_um = float(st_now.get("hfw_m") or 500e-6) * 1e6
+            ya_est = float(ya) if ya is not None else ui_map.viewport_y_aspect(st_now)
+            move_timeout_s = ui_map.estimate_move_timeout_s(
+                (float(x_m) - float(pos_now[0])) * 1e6,
+                (float(y_m) - float(pos_now[1])) * 1e6,
+                cur_hfw_um,
+                y_aspect=ya_est,
+                settle_s=settle_s,
+            )
+        except Exception:  # noqa: BLE001
+            move_timeout_s = 120.0
         res = self._call(
             "move_stage",
             {
@@ -357,11 +374,11 @@ class UiAdapter(Adapter):
                 "mode": str(mode),
                 "y_aspect": ya,
                 "y_sign": int(ui.get("stage_y_sign", ui_map.DEFAULT_Y_SIGN)),
-                "settle_s": float(ui.get("stage_step_settle_s", ui_map.DEFAULT_STEP_SETTLE_S)),
+                "settle_s": settle_s,
                 "hfw_range_um": [float(hfw_rng[0]), float(hfw_rng[1])],
                 "allow_hfw_zoom": bool(ui.get("stage_allow_hfw_zoom", True)),
             },
-            timeout_s=120.0,
+            timeout_s=move_timeout_s,
         )
         return {
             "mode": str(res.get("mode") or "KeySteps"),

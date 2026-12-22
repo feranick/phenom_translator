@@ -514,3 +514,53 @@ def test_align_slope_corrects_interpass_shift():
     flat = np.full_like(norm, 100.0)
     unchanged, d_flat = relief.align_slope(ew_shifted, flat, "EastWest")
     assert d_flat is None and np.array_equal(unchanged, ew_shifted)
+
+
+def test_center_anchored_contrast_on_dark_corner_topography_montage(monkeypatch):
+    """A 3x3 topography montage whose top-left corner sits off a circular sample keeps centre contrast in Pass 1
+    and calibrates EastWest/NorthSouth contrast at the montage centre instead of the dark corner."""
+    cb_spots: list[tuple[str, float, float]] = []
+    orig_acq = fake.FakeAdapter.acquire_sem
+    orig_cb = fake.FakeAdapter.auto_contrast
+    home = dict(fake.state()["stage"])
+
+    def circular_acq(self, acq):
+        st = self.stage()
+        dx = (st["x_m"] - home["x_m"]) * 1e6
+        dy = (st["y_m"] - home["y_m"]) * 1e6
+        out = orig_acq(self, acq)
+        # Corners outside r = 210 µm sit off the circular sample (pure black carbon background)
+        if math.hypot(dx, dy) > 210.0 and out.get("array") is not None:
+            out["array"] = np.zeros_like(out["array"])
+        return out
+
+    def track_cb(self):
+        st = self.stage()
+        det = (self.viewing_mode() or {}).get("detector") or "All"
+        cb_spots.append((det, round((st["x_m"] - home["x_m"]) * 1e6, 1), round((st["y_m"] - home["y_m"]) * 1e6, 1)))
+        return orig_cb(self)
+
+    monkeypatch.setattr(fake.FakeAdapter, "acquire_sem", circular_acq)
+    monkeypatch.setattr(fake.FakeAdapter, "auto_contrast", track_cb)
+
+    # Case 1: setup.auto_contrast omitted -> Pass 1 verifies centre and does NOT auto-contrast on the dark corner;
+    # EastWest and NorthSouth both calibrate at the montage centre (0, 0) rather than the dark corner (-170, +170).
+    res, _ = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [3, 3], "overlap": 0.15, "relief": "topography"}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    assert "retaken_first_tile" not in m
+    ew_cb = [p for p in cb_spots if p[0] == "EastWest"]
+    ns_cb = [p for p in cb_spots if p[0] == "NorthSouth"]
+    assert ew_cb and math.hypot(ew_cb[0][1], ew_cb[0][2]) < 15.0, cb_spots
+    assert ns_cb and math.hypot(ns_cb[0][1], ns_cb[0][2]) < 15.0, cb_spots
+    # No auto_contrast call ever occurred on the dark corner
+    assert all(math.hypot(x, y) < 15.0 for _, x, y in cb_spots), cb_spots
+
+    # Case 2: setup.auto_contrast: false -> Pass 1 skips auto_contrast, EastWest/NorthSouth still anchor at centre
+    cb_spots.clear()
+    res2, _ = _done({"mt": {**IMG, "kind": "montage", "setup": {"auto_contrast": False},
+                            "montage": {"tiles": [3, 3], "overlap": 0.15, "relief": "topography"}}})
+    m2 = res2["studies"]["mt"]
+    assert m2["ok"], m2
+    assert [d for d, _, _ in cb_spots] == ["EastWest", "NorthSouth"]
+    assert all(math.hypot(x, y) < 15.0 for _, x, y in cb_spots), cb_spots

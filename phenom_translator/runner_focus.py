@@ -471,14 +471,15 @@ class _FocusMixin:
     SED_SETTLE_S = 5.0      # after switching the SED on, before its contrast is set (J7: under ~10 s)
     EXPOSURE_BAD = 0.5      # an image this much saturated or black is taken again once, after auto contrast
 
-    def _acquire_checked(self, acq: dict, s: dict, strict: bool = False) -> tuple[dict, float, dict | None]:
+    def _acquire_checked(self, acq: dict, s: dict, strict: bool = False,
+                         first: tuple[dict, float] | None = None) -> tuple[dict, float, dict | None]:
         """An image, checked: mostly saturated or black (the contrast wrong for what the detector sees now), the
         Phenom's automatic contrast and the image once more, unless the study turned auto_contrast off. Still so:
         once more after the beam has settled from a kV or spot change (BEAM_SETTLE_S); then strict (a montage's
         first tile, whose contrast every tile keeps) stops the study, otherwise a warning. Returns (result,
         seconds, what was redone or None)."""
         from . import analysis
-        res, dt = self._acquire(acq)
+        res, dt = self._acquire(acq) if first is None else first
         ex = analysis.exposure(res.get("array")) if res.get("array") is not None else None
         if not ex or max(ex.values()) < self.EXPOSURE_BAD:
             return res, dt, None
