@@ -269,6 +269,8 @@ class _ImagingMixin:
                     f"{fe_info['from_wd_mm']:.2f} mm); refocus in the Phenom UI before running montage {name}"
                 )
         nx, ny, _ = plan.montage_grid(s, self.prof, live_size_px=acq["size_px"])
+        w, h = acq["size_px"]
+        ui_y_aspect = (float(h) / float(w)) if (w and h) else None
         fw, fh = self._field_um(acq)
         if hasattr(self.a, "actual_image_aspect"):
             act_ar = self.a.actual_image_aspect()
@@ -276,13 +278,12 @@ class _ImagingMixin:
                 self.log(f"montage using actual saved tile aspect {act_ar:.4f} (vs UI preset {fh / fw:.4f}) for row step")
                 fh = fw * act_ar
         ov = float(m.get("overlap", 0.15))
-        sx, sy = plan.montage_step(fw, fh, ov, self.prof)          # whole multiples of the stage's grid (O7)
+        sx, sy = plan.montage_step(fw, fh, ov, self.prof, step_y_aspect=ui_y_aspect)   # whole multiples of the stage's grid (O7)
         y_top = (ny - 1) / 2.0 * sy
 
         def _tile_xy(ti: int, tj: int) -> tuple[float, float]:
             return montage_offset(ti, tj, nx, ny, sx, sy)[0], y_top - tj * sy
 
-        w, h = acq["size_px"]
         px = fw / w
         f = s.get("focus") if "focus" in s else None
         every = int((f or {}).get("every_n", 0))
@@ -361,7 +362,7 @@ class _ImagingMixin:
                     ah, aw = res["array"].shape[:2]
                     if aw > 0 and ah > 0 and (ah / aw) < (fh / fw) - 0.015:
                         fh_new = fw * (ah / aw)
-                        _, sy_new = plan.montage_step(fw, fh_new, ov, self.prof)
+                        _, sy_new = plan.montage_step(fw, fh_new, ov, self.prof, step_y_aspect=ui_y_aspect)
                         if sy_new < sy - 1e-3:
                             self.log(
                                 f"tile 1 saved {aw}x{ah} (aspect {ah / aw:.4f} < {fh / fw:.4f}): tightening row step "

@@ -739,6 +739,7 @@ def test_pure_montage_detects_actual_540_aspect_vs_600_uia_preset(tmp_path, monk
 
         # Run 2: bridge now already knows fei_size_px == [960, 540] before tile 0 via actual_image_aspect()
         assert adapter.get().actual_image_aspect() == pytest.approx(540.0 / 960.0)
+        bk.calls.clear()
         req2 = out / "req_aspect_second"
         req2.mkdir(parents=True)
         store.write_json(req2 / "request.json", {
@@ -746,7 +747,7 @@ def test_pure_montage_detects_actual_540_aspect_vs_600_uia_preset(tmp_path, monk
             "studies": {
                 "a_map": {
                     "kind": "montage",
-                    "montage": {"tiles": [2, 2], "overlap": 0.15, "relief": "none", "full_res": False},
+                    "montage": {"tiles": [2, 3], "overlap": 0.15, "relief": "none", "full_res": False},
                     "acquire": {"size_px": [960, 600], "frames": 1, "hfw_um": 500},
                 },
             },
@@ -755,12 +756,14 @@ def test_pure_montage_detects_actual_540_aspect_vs_600_uia_preset(tmp_path, monk
         m2 = store.read_json(req2 / "results.json")["studies"]["a_map"]
         assert m2["ok"] is True
         assert m2["field_um"] == pytest.approx([500.0, 281.25], abs=0.5)
-        # 15% overlap on 281.25 µm height -> ~239 µm step (vs ~265 µm under stale 960x600 aspect)
-        assert m2["step_um"][1] <= 245.0
+        # 15% overlap on 281.25 µm height snaps to Ctrl+Down grid (0.10 * 500 * 0.625 = 31.25 µm -> 7 * 31.25 = 218.75 µm)
+        assert m2["step_um"][1] == pytest.approx(218.75, abs=0.1)
+        # Zero mid-montage fine-zoom set_hfw calls across all 3 rows (only initial 500 µm + restore 844 µm)
+        assert len([c for c in bk.calls if c[0] == "set_hfw"]) == 2
         pairs2 = store.read_json(req2 / "a_map.json")["montage"]["pairs"]
         vert2 = [p for p in pairs2 if p["a"][0] == p["b"][0]]
-        assert len(vert2) == 2 and all(p["nominal"][1] <= 485.0 and p["measured"] for p in vert2), vert2
-        assert m2["stitch"]["measured_pairs"] == 4
+        assert len(vert2) == 4 and all(p["nominal"][1] <= 430.0 and p["measured"] for p in vert2), vert2
+        assert m2["stitch"]["measured_pairs"] >= 5
         assert m2["stitch"]["residual_px"] < 2.5
     finally:
         br.stop_and_wait(timeout=3.0)

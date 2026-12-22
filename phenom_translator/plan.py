@@ -61,17 +61,22 @@ def hfw_um(acq: dict, prof: dict) -> float:
     return prof["ranges"]["hfw_um"][1] / 2  # unknown until run time: a mid-range guess
 
 
-def montage_step(fw: float, fh: float, overlap: float, prof: dict) -> tuple[float, float]:
+def montage_step(fw: float, fh: float, overlap: float, prof: dict, *,
+                 step_y_aspect: float | None = None) -> tuple[float, float]:
     """A montage's steps (µm): the field less the overlap, down to a whole multiple of ranges.stage_step_um (the
     stage's grid: the tiles then land exactly where planned from each other, the overlap a little larger); 0 where
     the field less the overlap is under one pitch (validation refuses that). In Pure UI mode (keyboard steps of
-    10% FW / 10% FH), steps snap to whole multiples of 10% so montages run with zero temporary FW changes."""
+    10% FW / 10% FH), steps snap to whole multiples of 10% so montages run with zero temporary FW changes. When
+    `step_y_aspect` is given (e.g. OperationalSettings reports 960x600 while saved TIFFs are 960x540), row steps snap
+    to Phenom UI's live `Ctrl+Down` pitch (`0.10 * fw * step_y_aspect`) while respecting `fh * (1 - overlap)`."""
     sx, sy = fw * (1 - overlap), fh * (1 - overlap)
     ui = (prof or {}).get("ui")
     if ui and not (prof.get("capabilities") or {}).get("direct_wd", True):
         raw_ya = ui.get("stage_y_aspect")
         if ui.get("stage_y_aspect_fixed") and isinstance(raw_ya, (int, float)):
             qy = 0.10 * fw * float(raw_ya)
+        elif step_y_aspect is not None and float(step_y_aspect) > 0:
+            qy = 0.10 * fw * float(step_y_aspect)
         else:
             qy = 0.10 * fh
         qx = 0.10 * fw

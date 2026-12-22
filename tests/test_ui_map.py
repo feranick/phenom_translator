@@ -556,3 +556,55 @@ def test_estimate_move_timeout_scales_with_distance():
     t_long = ui_map.estimate_move_timeout_s(14000.0, 14500.0, 1262.0, y_aspect=0.625)
     assert 140.0 < t_long < 300.0
     assert ui_map.estimate_move_timeout_s(18000.0, 18000.0, 100.0, y_aspect=0.625) == 600.0
+
+
+def test_win_set_hfw_caches_wd_ceiling_and_silences_repeat_zoomouts():
+    """2026-12-22 mosquito stress test: once a zoom-out hits Phenom UI's WD-dependent min-Mag floor,
+    WinPureBackend caches (wd_m, max_hfw_m) so repeat zoom-outs at the same WD send 0 rejected edits (0 toasts),
+    while a WD change invalidates the cache."""
+    from phenom_translator import ui_win
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk._wd_hfw_ceiling = None
+    K = 1.309e-3 * 205.0
+    cur = {"hfw_m": 1.309e-3, "fw_unit": "mm", "mag": 205.0, "wd_m": 7.739e-3}
+    min_mag = {"v": 205}
+    commits: list[tuple[str, str]] = []
+
+    def sim_commit(field: str, val_str: str):
+        commits.append((field, val_str))
+        if field == "fw":
+            hfw = float(val_str) * (1e-3 if cur["fw_unit"] == "mm" else 1e-6)
+            if K / hfw >= min_mag["v"] - 0.5:
+                cur["hfw_m"] = hfw
+                cur["mag"] = round(K / hfw, 1)
+                cur["fw_unit"] = "mm" if hfw >= 1e-3 else "µm"
+        elif field == "mag":
+            m = float(val_str)
+            if m >= min_mag["v"]:
+                cur["mag"] = m
+                cur["hfw_m"] = round(K / m, 6)
+                cur["fw_unit"] = "mm" if cur["hfw_m"] >= 1e-3 else "µm"
+        return dict(cur)
+
+    bk.read_state = lambda: dict(cur)
+    bk._commit_databar_edit = sim_commit
+
+    # First zoom-out discovers ceiling at WD 7.739 mm
+    st1 = bk.set_hfw(2500e-6)
+    assert st1["hfw_m"] == pytest.approx(1.309e-3, rel=0.01)
+    assert bk._wd_hfw_ceiling == pytest.approx((7.739e-3, 1.309e-3, 205.0), rel=0.01)
+    assert len(commits) > 0
+
+    # Second zoom-out at the same WD must send ZERO Databar edits (zero Phenom out-of-range toasts!)
+    commits.clear()
+    st2 = bk.set_hfw(2500e-6)
+    assert st2["hfw_m"] == pytest.approx(1.309e-3, rel=0.01)
+    assert commits == []
+
+    # Changing WD invalidates the cached ceiling so a wider FW at longer WD is reached cleanly
+    cur["wd_m"] = 9.0e-3
+    min_mag["v"] = 180
+    st3 = bk.set_hfw(1480e-6)
+    assert st3["hfw_m"] == pytest.approx(1480e-6, rel=0.03)
+    assert len(commits) > 0

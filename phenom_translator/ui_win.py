@@ -610,6 +610,8 @@ class WinPureBackend:
         self._last_fei_pos_m: list[float] | None = None
         self._last_beam_shift_m: list[float] | None = None
         self._last_fei_size_px: list[int] | None = None
+        # Cached (wd_m, max_hfw_m) learned when a zoom-out hits Phenom UI's WD-dependent min-Mag floor
+        self._wd_hfw_ceiling: tuple[float, float] | None = None
 
     def _reset_stage(self) -> None:
         self._pos_m = [0.0, 0.0]
@@ -997,6 +999,19 @@ class WinPureBackend:
         cur_m = st0.get("hfw_m")
         cur_mag = st0.get("mag")
         cur_unit = (st0.get("fw_unit") or "µm").strip().lower()
+        wd_now = st0.get("wd_m")
+        ceil = getattr(self, "_wd_hfw_ceiling", None)
+        if (
+            ceil is not None
+            and wd_now is not None
+            and abs(float(wd_now) - ceil[0]) < 1.5e-4
+            and target_m > ceil[1] * 1.005
+        ):
+            # Already measured the WD-limited max FW at this WD: clamp target directly instead of triggering
+            # rejected Databar edits ("The magnification value entered results in a FW that is out of range").
+            target_m = ceil[1]
+            if cur_m and abs(cur_m - target_m) / max(target_m, 1e-9) < 0.015:
+                return st0
         if cur_m and abs(cur_m - target_m) / max(target_m, 1e-9) < 0.005:
             return st0
 
@@ -1082,6 +1097,14 @@ class WinPureBackend:
         got_mag = st.get("mag") or cur_mag
         if got_m and got_mag and got_m > 0 and got_mag > 0:
             want_mag = max(1, int(round(float(got_mag) * (float(got_m) / target_m))))
+            if (
+                ceil is not None
+                and wd_now is not None
+                and abs(float(wd_now) - ceil[0]) < 1.5e-4
+                and len(ceil) >= 3
+                and ceil[2]
+            ):
+                want_mag = max(want_mag, int(math.ceil(float(ceil[2]))))
             st, moved = _try_edit("mag", f"{want_mag:d}", st)
             if _close(st):
                 return st
@@ -1090,7 +1113,9 @@ class WinPureBackend:
             # Probe slightly above want_mag, check if already at the WD ceiling, then geometrically bracket upward.
             cur_mag_i = int(round(float(got_mag)))
             at_ceiling = False
+            hit_floor = False
             if want_mag < cur_mag_i and not moved:
+                hit_floor = True
                 lo_rej = want_mag
                 hi_ok = cur_mag_i
                 first_probe = max(lo_rej + 1, int(math.ceil(want_mag * 1.03)))
@@ -1142,6 +1167,11 @@ class WinPureBackend:
                     st, moved_fw = _try_edit("fw", _fmt_fw(new_unit), st)
                     if "mm" in new_unit and not _close(st) and not moved_fw:
                         st, _ = _try_edit("fw", _fmt_fw(new_unit, mm_decimals=2), st)
+            end_m = st.get("hfw_m")
+            end_mag = st.get("mag")
+            end_wd = st.get("wd_m") or wd_now
+            if (at_ceiling or (hit_floor and end_m and end_m < target_m * 0.97)) and end_wd is not None and end_m:
+                self._wd_hfw_ceiling = (float(end_wd), float(end_m), float(end_mag) if end_mag else 0.0)
         return st
 
     def auto_contrast(self) -> dict:
@@ -1316,10 +1346,20 @@ class WinPureBackend:
         orig_hfw_m = st0.get("hfw_m") or orig_hfw_m
         eff_y_aspect = float(y_aspect) if y_aspect is not None else ui_map.viewport_y_aspect(st0)
 
+        eff_hfw_range = (float(hfw_range_um[0]), float(hfw_range_um[1]))
+        wd_now = st0.get("wd_m")
+        ceil = getattr(self, "_wd_hfw_ceiling", None)
+        if (
+            ceil is not None
+            and wd_now is not None
+            and abs(float(wd_now) - ceil[0]) < 1.5e-4
+        ):
+            eff_hfw_range = (eff_hfw_range[0], min(eff_hfw_range[1], ceil[1] * 1e6))
+
         passes = ui_map.plan_move_passes(
             dx_um, dy_um, orig_hfw_m * 1e6,
             y_aspect=eff_y_aspect, y_sign=y_sign,
-            hfw_range_um=hfw_range_um, allow_hfw_zoom=allow_hfw_zoom,
+            hfw_range_um=eff_hfw_range, allow_hfw_zoom=allow_hfw_zoom,
         )
         steps_sent = 0
         hfw_changed = False
