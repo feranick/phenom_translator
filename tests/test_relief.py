@@ -64,6 +64,35 @@ def test_tile_gains_are_matched_on_their_overlaps():
     assert g[(0, 0)] * g[(1, 0)] == pytest.approx(1.0, rel=1e-6)
 
 
+def test_stitch_rejects_runaway_gain_ramp_from_intratile_shading():
+    """2026-12-22 polished shale bug: a systematic top-to-bottom charging drop inside every tile makes every vertical
+    overlap read mb/ma > 2x; gain_match/stitch must NOT compound that into 100x gains that saturate top rows white."""
+    rng = np.random.default_rng(7)
+    h, w = 100, 120
+    # Consistent intra-tile vertical shading (top ~1.4x, bottom ~0.4x) plus darker bottom rows
+    ramp = np.linspace(1.4, 0.4, h, dtype=float)[:, None]
+    tiles, nominal = {}, {}
+    for r in range(8):
+        for c in range(2):
+            base = (70.0 if r < 5 else 20.0) + 30.0 * rng.random((h, w))
+            tiles[(c, r)] = np.clip(base * ramp, 0, 255).astype(np.uint8)
+            nominal[(c, r)] = (c * 96.0, r * 80.0)
+    st = analysis.stitch(tiles, nominal, (h, w), flat=False)
+    # Runaway ramp (>2.5x / <0.4x) must be rejected so top tiles stay unclipped (not 255 white!)
+    assert st["gains"] is None
+    assert float(st["mosaic"].max()) < 220.0
+    # Dark-overlap outlier (>3x or <2% peak) must be ignored in gain_match and leave untouched tiles at 1.0
+    t_dark = {
+        (0, 0): np.full((64, 64), 100.0),
+        (1, 0): np.full((64, 64), 120.0),
+        (2, 0): np.full((64, 64), 0.5),   # near-black tile (< 2% of 120)
+    }
+    p_dark = {(0, 0): (0.0, 0.0), (1, 0): (48.0, 0.0), (2, 0): (96.0, 0.0)}
+    gm = analysis.gain_match(t_dark, p_dark, (64, 64))
+    assert gm[(0, 0)] / gm[(1, 0)] == pytest.approx(1.2, rel=0.01)
+    assert gm[(2, 0)] == pytest.approx(1.0, rel=1e-6)
+
+
 def test_the_full_resolution_blend_is_the_blend_in_bands():
     rng = np.random.default_rng(1)
     tiles = {(i, j): rng.random((64, 80)) * 200 for i in range(3) for j in range(2)}

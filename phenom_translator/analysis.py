@@ -298,16 +298,25 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
             if after < 0.7 * before:
                 tiles, flat_used = ft, True
     # each tile's own brightness matched to its neighbours' where they overlap (2026-12-03: the 100-tile penny
-    # mosaic showed tile-sized bright and dark patches after the flat field)
+    # mosaic showed tile-sized bright and dark patches after the flat field). Guard against runaway ramps when
+    # intra-tile shading/charging biases every row overlap in one direction (2026-12-22, shale 3D: gains 0..148.9
+    # clipped the top half solid white when seam_mismatch ran on unclipped floats).
     gains = None
     if len(tiles) >= 2:
         gm = gain_match(tiles, pos, (h, w))
         if gm:
-            gt = {k: np.asarray(v, dtype=float) * gm[k] for k, v in tiles.items()}
-            before, after = seam_mismatch(tiles, pos, (h, w)), seam_mismatch(gt, pos, (h, w))
-            if after < 0.9 * before:
-                tiles = gt
-                gains = [round(min(gm.values()), 3), round(max(gm.values()), 3)]
+            g_lo, g_hi = min(gm.values()), max(gm.values())
+            if g_lo >= 0.4 and g_hi <= 2.5:
+                lo_t = float(min(np.asarray(v, dtype=float).min() for v in tiles.values()))
+                hi_t = float(max(np.asarray(v, dtype=float).max() for v in tiles.values()))
+                gt = {k: np.asarray(v, dtype=float) * gm[k] for k, v in tiles.items()}
+                gt_clipped = {k: np.clip(v, lo_t, hi_t) for k, v in gt.items()} if hi_t > lo_t else gt
+                sat_before = float(np.mean([(np.asarray(v, dtype=float) >= hi_t).mean() for v in tiles.values()])) if hi_t > lo_t else 0.0
+                sat_after = float(np.mean([(v >= hi_t).mean() for v in gt.values()])) if hi_t > lo_t else 0.0
+                before, after = seam_mismatch(tiles, pos, (h, w)), seam_mismatch(gt_clipped, pos, (h, w))
+                if after < 0.9 * before and (sat_after - sat_before) <= 0.05:
+                    tiles = gt_clipped
+                    gains = [round(g_lo, 3), round(g_hi, 3)]
     if f > 1:
         small = {k: shrink(v, f) for k, v in tiles.items()}
         mosaic = blend(small, {k: (v[0] / f, v[1] / f) for k, v in pos.items()}, small[keys[0]].shape)
@@ -320,14 +329,18 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
             "measured_pairs": sum(1 for p in pairs if p["measured"]), "all_pairs": len(pairs)}
 
 
-def gain_match(tiles: dict, pos: dict, tile_hw: tuple) -> dict:
+def gain_match(tiles: dict, pos: dict, tile_hw: tuple, *, max_pair_ratio: float = 3.0) -> dict:
     """A brightness gain per tile that makes neighbouring tiles agree where they overlap: the log of each overlap's
-    mean ratio, solved by least squares for all tiles together (their geometric mean held at 1). {} when no two tiles
-    overlap enough."""
+    mean ratio, solved by least squares for all tiles together (their geometric mean held at 1). Skips near-black
+    overlaps (< 2% of peak) and extreme ratio outliers (> max_pair_ratio) so dark/charging strips cannot inject
+    runaway gains. {} when no two tiles overlap cleanly."""
     h, w = tile_hw
     keys = sorted(tiles)
     idx = {k: n for n, k in enumerate(keys)}
+    peak = max((float(gray(t).max()) for t in tiles.values()), default=0.0)
+    floor = max(1e-9, 0.02 * peak)
     rows, rhs = [], []
+    touched = [False] * len(keys)
     for k in keys:
         for nb in ((k[0] + 1, k[1]), (k[0], k[1] + 1)):
             if nb not in tiles:
@@ -339,15 +352,26 @@ def gain_match(tiles: dict, pos: dict, tile_hw: tuple) -> dict:
                 continue
             ma = float(gray(tiles[k])[y0:y1, x0:x1].mean())
             mb = float(gray(tiles[nb])[y0 - dy:y1 - dy, x0 - dx:x1 - dx].mean())
-            if ma <= 1e-9 or mb <= 1e-9:
+            if ma < floor or mb < floor:
+                continue
+            ratio = mb / ma
+            if ratio > max_pair_ratio or ratio < (1.0 / max_pair_ratio):
                 continue
             r = np.zeros(len(keys))
             r[idx[k]], r[idx[nb]] = 1.0, -1.0       # g_a - g_b = log(mb / ma): a * e^g_a matches b * e^g_b
             rows.append(r)
-            rhs.append(math.log(mb / ma))
+            rhs.append(math.log(ratio))
+            touched[idx[k]] = touched[idx[nb]] = True
     if not rows:
         return {}
-    rows.append(np.full(len(keys), 1.0))
+    # Pin untouched tiles at gain 1.0 (g=0) and hold the geometric mean of participating tiles at 1.0
+    for i, seen in enumerate(touched):
+        if not seen:
+            r = np.zeros(len(keys))
+            r[i] = 1.0
+            rows.append(r)
+            rhs.append(0.0)
+    rows.append(np.array([1.0 if seen else 0.0 for seen in touched]))
     rhs.append(0.0)
     g = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
     return {k: float(math.exp(g[idx[k]])) for k in keys}
