@@ -143,7 +143,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self.stop = threading.Event()
         self.stop_reason = None
         self._trip_lock = threading.Lock()
-        self._state_lock = threading.Lock()
+        self._state_lock = threading.RLock()
         self._state: dict = store.read_json(self.folder / "state.json")
         self._state_flushed_at: float = 0.0
         self._awake_at: float = 0.0
@@ -204,16 +204,22 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 if not boundary and (now - self._state_flushed_at) < 0.5:
                     return cur
                 self._state_flushed_at = now
-        else:
-            cur = store.read_json(self.folder / "state.json")
-            cur.update(kw, request=self.id, updated=time.strftime("%Y-%m-%d %H:%M:%S"),
-                       elapsed_s=round(now - self._started_mono, 1))
+                # written under the lock (2026.12.22.8): two threads (the run and the watchdog's STOP) could
+                # otherwise write their snapshots in reverse order and leave the older one on disk
+                self._write_state(cur)
+            return cur
+        cur = store.read_json(self.folder / "state.json")
+        cur.update(kw, request=self.id, updated=time.strftime("%Y-%m-%d %H:%M:%S"),
+                   elapsed_s=round(now - self._started_mono, 1))
+        self._write_state(cur)
+        return cur
+
+    def _write_state(self, cur: dict):
         store.write_json(self.folder / "state.json", cur)
         try:
             store.write_json(panel_dir() / "status.json", {**cur, "folder": str(self.folder)})
         except OSError:
             pass
-        return cur
 
     def log(self, msg: str):
         print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)

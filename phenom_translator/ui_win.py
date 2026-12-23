@@ -550,6 +550,7 @@ class UIAReader:
         top = self.auto.ElementFromHandleBuildCache(hwnd, self.shallow_cr)
         panes = _safe(lambda: top.GetCachedChildren()) if top else None
         acquire_visible = False
+        acquire_rect = None
         busy_kind = None
         countdown = None
         cancel_rect = None
@@ -592,10 +593,14 @@ class UIAReader:
                     ben = bool(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsEnabled"]), False)))
                     if bc == "AcquireButton" and not boff and ben:
                         acquire_visible = True
+                        ar = _safe(lambda c=el: c.CachedBoundingRectangle)
+                        if ar is not None and ar.right > ar.left and ar.bottom > ar.top:
+                            acquire_rect = [int(ar.left), int(ar.top), int(ar.right - ar.left), int(ar.bottom - ar.top)]
 
         return {
             "busy": busy_kind,
             "acquire_visible": acquire_visible,
+            "acquire_rect": acquire_rect,
             "cancel_rect": cancel_rect,
             "countdown": countdown,
         }
@@ -648,7 +653,10 @@ class WinPureBackend:
         # Short-lived UI snapshot & AcquireButton rect cache to avoid redundant back-to-back UIA tree walks
         self._last_snap: tuple[dict, list[dict], list, float] | None = None
         self._last_state: dict | None = None
+        self._last_state_at: float = float("-inf")
         self._acquire_btn_cache: tuple[int, list[int] | None, list[int]] | None = None
+
+    TRUST_STATE_S = 10.0   # set_presets(trust_cached=True): this backend's own reading, at most this old
 
     def _invalidate_snap(self, *, drop_acquire_btn: bool = False) -> None:
         self._last_snap = None
@@ -761,6 +769,7 @@ class WinPureBackend:
         if self._last_fei_size_px is not None:
             st["fei_size_px"] = list(self._last_fei_size_px)
         self._last_state = dict(st)
+        self._last_state_at = time.monotonic()
         return st
 
     def read_state(self) -> dict:
@@ -784,14 +793,21 @@ class WinPureBackend:
         """Focus Phenom UI first so occluded/auto-hidden LiveToolbar buttons come onscreen, then locate button."""
         w = self._window()
         if use_cache and class_prefix == "AcquireButton":
-            ab = getattr(self, "_acquire_btn_cache", None)
-            wrect = self.win.window_rect(w["hwnd"]) if hasattr(self.win, "window_rect") else None
-            if ab is not None and ab[0] == w["hwnd"] and ab[1] == wrect:
-                was_fg = hasattr(self.win, "user32") and self.win.user32.GetForegroundWindow() == w["hwnd"]
-                self.win.focus_window(w["hwnd"])
-                if not was_fg:
-                    time.sleep(0.1)
-                return w, {"class_base": "AcquireButton", "rect": list(ab[2]), "offscreen": False}, []
+            # 2026.12.22.8: not a remembered position (2026.12.22.7 clicked one checked only against the window's
+            # rectangle: after a switch to NavCam made at the PC, or a toolbar laid out anew in a window of the same
+            # size, that click lands on another button). The LiveToolbar's own children, read now in one shallow
+            # call (fast_busy_poll), give the AcquireButton's rectangle only when it is there, visible and enabled.
+            was_fg = hasattr(self.win, "user32") and self.win.user32.GetForegroundWindow() == w["hwnd"]
+            self.win.focus_window(w["hwnd"])
+            if not was_fg:
+                time.sleep(0.1)
+            try:
+                poll = self._get_uia().fast_busy_poll(w["hwnd"])
+            except Exception:  # noqa: BLE001 - the full snapshot below
+                poll = {}
+            r = poll.get("acquire_rect") if isinstance(poll, dict) else None
+            if r and len(r) == 4 and r[2] > 0 and r[3] > 0 and not poll.get("busy"):
+                return w, {"class_base": "AcquireButton", "rect": list(r), "offscreen": False, "from_poll": True}, []
         if reuse_max_s > 0.0:
             cached = getattr(self, "_last_snap", None)
             if cached is not None and (time.monotonic() - cached[3]) <= reuse_max_s and cached[0]["hwnd"] == w["hwnd"]:
@@ -818,9 +834,6 @@ class WinPureBackend:
         if btn is None:
             st = ui_map.parse_snapshot(nodes)
             raise RuntimeError(f"{class_prefix} not visible (current state: {st['instrument_mode']}/{st['operational_mode']})")
-        if class_prefix == "AcquireButton" and btn.get("rect"):
-            wrect = self.win.window_rect(w["hwnd"]) if hasattr(self.win, "window_rect") else None
-            self._acquire_btn_cache = (w["hwnd"], wrect, list(btn["rect"]))
         return w, btn, nodes
 
     def _set_drawer(self, want_open: bool) -> dict:
@@ -1065,8 +1078,10 @@ class WinPureBackend:
                     detector: str | None = None, averaging: int | str | None = None,
                     size_px=None, trust_cached: bool = False) -> dict:
         cached = getattr(self, "_last_state", None) if trust_cached else None
+        age = time.monotonic() - float(getattr(self, "_last_state_at", float("-inf")))
         if (
             isinstance(cached, dict)
+            and age <= self.TRUST_STATE_S          # 2026.12.22.8: a reading this old at most (none: no limit before)
             and cached.get("instrument_mode") == "Operational"
             and cached.get("operational_mode") == "LiveSem"
             and not cached.get("busy")
@@ -1507,8 +1522,8 @@ class WinPureBackend:
             averaging=acq.get("frames"),
             trust_cached=True,
         )
-        used_btn_cache = getattr(self, "_acquire_btn_cache", None) is not None
         w, btn, _ = self._find_toolbar_button("AcquireButton", use_cache=True)
+        used_btn_cache = bool(btn.get("from_poll"))
 
         before_tiffs = _list_tiffs(self.gallery_dir)
         t_wall = time.time()
@@ -1560,7 +1575,8 @@ class WinPureBackend:
                 if seen_busy and quiet >= 2:
                     break
                 if not seen_busy and used_btn_cache and not retried_btn and time.monotonic() - t0 >= 2.5:
-                    # Cached AcquireButton rect may have shifted: refresh via UIA once and re-click if no TIFF appeared
+                    # The click from the shallow read did not take (the toolbar still shows an enabled AcquireButton
+                    # and no TIFF appeared): locate it by a full snapshot once and click again
                     if not any(
                         (k not in before_tiffs or before_tiffs[k] != v) and v[0] >= int((t_wall - 2.0) * 1e9)
                         for k, v in _list_tiffs(self.gallery_dir).items()
@@ -1617,6 +1633,14 @@ class WinPureBackend:
                    abort_check=None, publish=None, timeout_s: float = 120.0) -> dict:
         """Move the Pure's motorized stage to `(x_m, y_m)` using Win32 Arrow (50% FW) / Ctrl+Arrow (10% FW) keys."""
         t0 = time.monotonic()
+        # Esc first, then the one reading (2026.12.22.8, restoring 2026.12.21.7's guard at no extra read): a Databar
+        # Edit left with keyboard focus or an uncommitted string would take the Arrow keys as caret moves (the stage
+        # stays, _pos_m counts the steps anyway) and could show a FW that is not the live one.
+        w0 = self._window()
+        self._invalidate_snap()
+        self.win.focus_window(w0["hwnd"])
+        self.win.send_key(VK_ESCAPE)
+        time.sleep(0.1)
         st0 = self.read_state()
         if st0["instrument_mode"] != "Operational" or st0["operational_mode"] != "LiveSem":
             raise RuntimeError(f"cannot move stage in {st0['instrument_mode']} / {st0['operational_mode']}")
@@ -1638,9 +1662,7 @@ class WinPureBackend:
                 "seconds": 0.0,
             }
 
-        # Close drawer/edit focus only if OperationalSettings is open
-        if st0.get("drawer_open"):
-            w0 = self._window()
+        if st0.get("drawer_open"):           # one Esc closes OperationalSettings; a second clears an Edit under it
             self._invalidate_snap()
             self.win.focus_window(w0["hwnd"])
             self.win.send_key(VK_ESCAPE)
@@ -1685,9 +1707,8 @@ class WinPureBackend:
                 w = self._window()
                 self._invalidate_snap()
                 self.win.focus_window(w["hwnd"])
-                if p["hfw_um"] is not None:
-                    self.win.send_key(VK_ESCAPE)
-                    time.sleep(0.05)
+                self.win.send_key(VK_ESCAPE)        # before every pass (2026.12.22.8): no Edit takes the Arrows
+                time.sleep(0.05)
                 n_steps = len(steps)
                 for idx_s, (direction, ctrl) in enumerate(steps):
                     if abort_check and abort_check():

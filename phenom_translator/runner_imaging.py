@@ -886,8 +886,11 @@ class _ImagingMixin:
                 # an image mostly at its top or bottom value: nothing to match (2026-12-04, M10a on stub h: the
                 # field charged under the live scan between the images, white from the 7th on, and the white images
                 # matched each other: "0 µm drift")
-                ex_s = analysis.exposure(arr)
-                clip = float(max(ex_s["black"], ex_s["saturated"]))
+                # the share at the image's own top or bottom value, integer images only (2026.12.22.8, as before
+                # 2026.12.22.7: analysis.exposure judges against the full scale, so a 16-bit frame charged white
+                # below 65535 passed as unclipped, and it returns None for a float image, which raised here)
+                clip = float(max((g >= g.max()).mean(), (g <= g.min()).mean())) \
+                    if np.issubdtype(np.asarray(arr).dtype, np.integer) and g.size else 0.0
                 if clip > 0.25:
                     rec["clipped"] = round(clip, 3)
                 elif first is None:

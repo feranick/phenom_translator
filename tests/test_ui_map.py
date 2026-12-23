@@ -962,6 +962,7 @@ def test_win_snapshot_caching_scandir_and_move_stage_dedup(tmp_path, monkeypatch
     bk._last_fei_size_px = None
     bk._last_snap = None
     bk._acquire_btn_cache = None
+    bk._last_state_at = ui_win.time.monotonic()        # a reading of this backend's, just now (2026.12.22.8)
     bk._last_state = {
         "instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": None,
         "detector": "All", "averaging": "High", "acquire_size_px": [1920, 1080],
@@ -1000,7 +1001,9 @@ def test_win_snapshot_caching_scandir_and_move_stage_dedup(tmp_path, monkeypatch
     assert reads["n"] == 1
     assert res["steps_sent"] == 8
     assert len(pubs) == 2  # step 1 and final step (throttled instead of 8 writes)
-    assert not any(vk == ui_win.VK_ESCAPE for vk, _ in keys)
+    # 2026.12.22.8: Esc before the one reading and before the pass, so no Databar Edit takes the Arrows
+    esc = [n for n, (vk, _) in enumerate(keys) if vk == ui_win.VK_ESCAPE]
+    assert len(esc) == 2 and esc[0] == 0 and all(vk != ui_win.VK_ESCAPE for vk, _ in keys[esc[1] + 1:])
 
 
 

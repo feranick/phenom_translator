@@ -113,8 +113,13 @@ class UiAdapter(Adapter):
                     return dict(self._cache)
             return None
         if isinstance(inst, dict) and inst.get("instrument_mode"):
-            as_of = hb.get("as_of") or hb.get("time") or 0.0
-            if (time.time() - float(as_of)) <= max_age_s:
+            # the reading's own time (labt: instrument['as_of'], set by the watcher or a verb's publish), not the
+            # heartbeat's ('time', rewritten every second: with it a reading of any age passed, 2026.12.22.7)
+            try:
+                as_of = float(inst.get("as_of"))
+            except (TypeError, ValueError):
+                return None
+            if (time.time() - as_of) <= max_age_s:
                 return dict(inst)
         return None
 
@@ -377,10 +382,24 @@ class UiAdapter(Adapter):
         tiff_path = res.get("tiff_path")
         if not tiff_path:
             raise AdapterError("Pure UI bridge returned no TIFF path after acquisition")
-        out = fei_tiff.read_fei_tiff(tiff_path, crop=True, meta=res.get("meta"))
+        out = self._read_tiff_settled(tiff_path, res.get("meta"))
         if out.get("meta"):
             self._last_tiff_meta = dict(out["meta"])
         return out
+
+    TIFF_READ_RETRY_S = 2.0
+
+    def _read_tiff_settled(self, tiff_path, meta) -> dict:
+        """The bridge calls a TIFF written once its size holds for 0.15 s (2026.12.22.7); a pause in the UI's own write
+        longer than that would end in a read of a part file. A failed read is tried again for TIFF_READ_RETRY_S."""
+        end = time.monotonic() + self.TIFF_READ_RETRY_S
+        while True:
+            try:
+                return fei_tiff.read_fei_tiff(tiff_path, crop=True, meta=meta)
+            except Exception:  # noqa: BLE001 - Pillow/tifffile on a file still being written
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(0.2)
 
     def save(self, acq: dict, path) -> str:
         dst = Path(path)
