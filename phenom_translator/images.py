@@ -65,7 +65,7 @@ def geometry(request: str, name: str) -> dict:
     elif not g and "navcam" in d:
         # a plain NavCam image from before 2026.12.07.12: its sockets fitted now, kept in its side file
         try:
-            g = socket_geometry(_load(f, stem, d), d.get("meta"), _sockets(),
+            g = socket_geometry(_load(f, stem), d.get("meta"), _sockets(),
                                 size_px=(d.get("navcam") or {}).get("size_px"))
         except ValueError as e:
             raise ValueError(f"{f.name}/{stem} is a NavCam image whose holder sockets could not be fitted ({e}): pick "
@@ -290,7 +290,7 @@ def socket_geometry(img, meta: dict | None, sockets: dict, size_px=None) -> dict
             "matched": {k: [round((x + 0.5) / w, 5), round((y + 0.5) / h, 5)] for k, (x, y) in fit["matched"].items()}}
 
 
-def _load(f: Path, stem: str, side: dict):
+def _load(f: Path, stem: str):
     """An image's pixels: its TIFF, else its PNG preview."""
     from . import render
     for ext, rd in (("tiff", render.read_tiff), ("png", render.read_png)):

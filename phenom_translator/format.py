@@ -469,18 +469,11 @@ def resolve_spot(v, prof):
     return prof["presets"]["spot"].get(v) if isinstance(v, str) else v
 
 
-def _cross_checks(kind, s, prof, errors, warnings):
-    lim, rng = prof["limits"], prof["ranges"]
-    sensitive = bool((s.get("sample") or {}).get("sensitive"))
-    setup, acq, eds = s.get("setup") or {}, s.get("acquire") or {}, s.get("eds")
-    mgrid = (s.get("montage") or {}).get("eds_grid") if kind == "montage" else None
+def _check_capabilities(kind, s, setup, acq, eds, mgrid, prof, errors):
     if kind == "montage" and eds is not None and not mgrid:
         errors.append("montage: an eds block goes with montage.eds_grid [nx, ny] (the points on each tile)")
     if kind == "montage" and mgrid and not prof["edx"].get("enabled", True):
         errors.append("montage.eds_grid: EDS is turned off in the profile (edx.enabled)")
-    if (kind in ("eds_point", "eds_grid") or mgrid) and eds is None:
-        warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
-        eds = {}
     if kind == "image" and s.get("points") and not profile_mod.cap(prof, "stage_moves"):
         errors.append("image.points requires stage moves, which are disabled in this profile (capabilities.stage_moves)")
     if kind == "particles" and eds is not None and not profile_mod.cap(prof, "eds"):
@@ -519,7 +512,10 @@ def _cross_checks(kind, s, prof, errors, warnings):
             errors.append("calibration target navcam_offset requires NavCam overview (capabilities.navcam_overview)")
         if ct in ("eds_energy", "light_elements") and not profile_mod.cap(prof, "eds"):
             errors.append(f"calibration target {ct} requires EDS (edx.enabled)")
-    # beam settings against the caps a person set
+
+
+def _check_beam_and_acquire(kind, setup, acq, sensitive, prof, errors, warnings):
+    lim, rng = prof["limits"], prof["ranges"]
     if "topo" in setup:
         pure_ui = not profile_mod.cap(prof, "sed") and "Topo" in _detectors(prof)
         if pure_ui:
@@ -545,14 +541,12 @@ def _cross_checks(kind, s, prof, errors, warnings):
     if sensitive and "kv" not in setup:
         warnings.append(f"sensitive sample without setup.kv: the instrument's kV is used if within "
                         f"limits.kv_max_sensitive ({lim['kv_max_sensitive']} kV), otherwise the study stops")
-    # one image's time: a STOP may have to wait for an image being acquired (Q24)
     if kind in ("image", "montage", "series", "calibration", "particles") and acq:
         t = plan.image_s({**acq, "size_px": acq.get("size_px") or [1024, 1024]}, prof)
         cap = lim.get("image_s_max", 120.0)
         if t > cap:
             errors.append(f"one image takes about {t:.0f} s, above limits.image_s_max = {cap:g} s (a STOP may wait "
                           "for it): fewer frames, a smaller size or a shorter dwell")
-    # image geometry
     if "hfw_um" in acq and "pixel_um" in acq:
         errors.append("acquire: give hfw_um or pixel_um, not both")
     size = acq.get("size_px") or BLOCKS["acquire"]["size_px"].default
@@ -578,144 +572,171 @@ def _cross_checks(kind, s, prof, errors, warnings):
         if abs(sc[0]) > mx + 1e-9 or abs(sc[1]) > my + 1e-9:
             errors.append(f"acquire.scan_center {sc} puts the sub-field outside the field: with scan_scale {ss} and "
                           f"{size[0]}x{size[1]} px, |x| <= {mx:.3f} and |y| <= {my:.3f} (fractions of the width)")
-    # EDS
-    if eds is not None:
-        spots = eds.get("spots") or []
-        live = eds.get("live_s", BLOCKS["eds"]["live_s"].default)
-        if kind == "calibration" and (s.get("calibration") or {}).get("target") not in ("eds_energy",
-                                                                                     "light_elements"):
-            warnings.append("eds block ignored: only calibration targets eds_energy and light_elements use it")
-        view = rng.get("live_view_px") or [960, 540]
-        # spots are set in the live view's frame (16:9) unless spot_frame is "image" (L2, 2026-12-02)
-        a = (size[1] / size[0]) if eds.get("spot_frame") == "image" and acq.get("size_px") else view[1] / view[0]
-        for i, (x, y) in enumerate(spots):
-            if abs(x) > 0.5 or abs(y) > 0.5 * a + 1e-9:
-                errors.append(f"eds.spots[{i}] = [{x}, {y}] is outside the field: |x| <= 0.5, |y| <= {0.5 * a:.3f} "
-                              "(fractions of the field width, +y down)")
-        beam = eds.get("beam") or ("raster" if (s.get("sample") or {}).get("insulating") else "spot")
-        if spots and beam == "raster" and acq.get("hfw_um"):
-            side = float(eds.get("raster_um", BLOCKS["eds"]["raster_um"].default))
-            if side >= float(acq["hfw_um"]):
-                errors.append(f"eds.raster_um {side:g} µm is not smaller than the field ({acq['hfw_um']:g} µm): a "
-                              "smaller square, or a wider field")
-        if (s.get("sample") or {}).get("insulating"):
-            if spots and eds.get("beam") == "spot":
-                warnings.append("sample.insulating with eds.beam spot: a parked beam charges an insulator at once "
-                                "(2026-12-07: the rate fell 51 000 -> 9 000 cps); eds.beam raster, or field spectra")
-            sp_ = setup.get("spot")
-            if sp_ == "Map" or (isinstance(sp_, (int, float)) and sp_ > 4.5):
-                warnings.append("sample.insulating at a high current: charging and pile-up; spot Point (4.3) or "
-                                "lower (light elements: ~5-20 kcps in all)")
-        n = max(len(spots), 1) * eds.get("repeats", 1)
-        if kind == "eds_grid":
-            g = (s.get("eds_grid") or {}).get("grid")
-            if not g:
-                errors.append("eds_grid.grid [nx, ny] is required")
-            else:
-                n = g[0] * g[1] * eds.get("repeats", 1)
-            ar = (s.get("eds_grid") or {}).get("area")
-            if ar and ar[1] > a + 1e-9:
-                errors.append(f"eds_grid.area height {ar[1]} is taller than the field ({a:.3f} of the width)")
-        if kind == "particles":
-            n = (s.get("particles") or {}).get("max_particles", 200) * eds.get("repeats", 1)
-        if mgrid:
-            if spots:
-                errors.append("montage: eds.spots do not go with a montage (its grid sets the points)")
-            if ("tiles" in (s.get("montage") or {})) != ("area_um" in (s.get("montage") or {})):
-                tx, ty, _ = plan.montage_grid(s, prof)
-                n = tx * ty * mgrid[0] * mgrid[1] * eds.get("repeats", 1)
-        if n > lim["eds_points_max"]:
-            errors.append(f"{n} spectra exceed limits.eds_points_max {lim['eds_points_max']}")
-        if live * eds.get("repeats", 1) >= 30:
-            warnings.append(f"{live * eds.get('repeats', 1):.0f} s of live time per point: fine for trace elements, "
-                            "long for a survey (about 24,000 counts per live second on the C–Ni sample)")
-        _check_eds_wd(setup, prof, errors, warnings)
-        if sensitive and spots:
-            warnings.append("spot spectra on a sensitive sample: the beam stays on each spot for the whole live time")
-    # kind-specific
-    if kind == "move":
-        m = s.get("move") or {}
-        if m.get("to_home") and ("x_um" in m or "y_um" in m):
-            errors.append("move: give to_home or x_um/y_um, not both")
-        if ("image" in m) != ("at" in m):
-            errors.append("move: image and at go together (the image, and the point on it as fractions)")
-        elif "image" in m:
-            if m.get("to_home") or "x_um" in m or "y_um" in m:
-                errors.append("move: give image and at, or x_um/y_um, or to_home (one of them)")
-            if "/" not in str(m["image"]):
-                errors.append("move.image: \"<request>/<image name>\", e.g. \"run_20261203_135803_b95ee3/2_date_hr\"")
-            else:
-                from . import images
-                try:
-                    images.geometry(*str(m["image"]).split("/", 1))
-                except ValueError as e:
-                    errors.append(f"move.image: {e}")
-        d = math.hypot(m.get("x_um", 0.0), m.get("y_um", 0.0))
-        if d > lim["max_move_mm"] * 1000:
-            errors.append(f"move: {d / 1000:.2f} mm from home is beyond limits.max_move_mm {lim['max_move_mm']} mm")
-    if kind == "montage":
-        m = s.get("montage") or {}
-        if ("tiles" in m) == ("area_um" in m):
-            errors.append("montage: give tiles [nx, ny] or area_um [w, h] (one of them)")
+    return size
+
+
+def _check_eds_block(kind, s, setup, acq, eds, mgrid, sensitive, size, prof, errors, warnings):
+    lim, rng = prof["limits"], prof["ranges"]
+    spots = eds.get("spots") or []
+    live = eds.get("live_s", BLOCKS["eds"]["live_s"].default)
+    if kind == "calibration" and (s.get("calibration") or {}).get("target") not in ("eds_energy", "light_elements"):
+        warnings.append("eds block ignored: only calibration targets eds_energy and light_elements use it")
+    view = rng.get("live_view_px") or [960, 540]
+    # spots are set in the live view's frame (16:9) unless spot_frame is "image" (L2, 2026-12-02)
+    a = (size[1] / size[0]) if eds.get("spot_frame") == "image" and acq.get("size_px") else view[1] / view[0]
+    for i, (x, y) in enumerate(spots):
+        if abs(x) > 0.5 or abs(y) > 0.5 * a + 1e-9:
+            errors.append(f"eds.spots[{i}] = [{x}, {y}] is outside the field: |x| <= 0.5, |y| <= {0.5 * a:.3f} "
+                          "(fractions of the field width, +y down)")
+    beam = eds.get("beam") or ("raster" if (s.get("sample") or {}).get("insulating") else "spot")
+    if spots and beam == "raster" and acq.get("hfw_um"):
+        side = float(eds.get("raster_um", BLOCKS["eds"]["raster_um"].default))
+        if side >= float(acq["hfw_um"]):
+            errors.append(f"eds.raster_um {side:g} µm is not smaller than the field ({acq['hfw_um']:g} µm): a "
+                          "smaller square, or a wider field")
+    if (s.get("sample") or {}).get("insulating"):
+        if spots and eds.get("beam") == "spot":
+            warnings.append("sample.insulating with eds.beam spot: a parked beam charges an insulator at once "
+                            "(2026-12-07: the rate fell 51 000 -> 9 000 cps); eds.beam raster, or field spectra")
+        sp_ = setup.get("spot")
+        if sp_ == "Map" or (isinstance(sp_, (int, float)) and sp_ > 4.5):
+            warnings.append("sample.insulating at a high current: charging and pile-up; spot Point (4.3) or "
+                            "lower (light elements: ~5-20 kcps in all)")
+    n = max(len(spots), 1) * eds.get("repeats", 1)
+    if kind == "eds_grid":
+        g = (s.get("eds_grid") or {}).get("grid")
+        if not g:
+            errors.append("eds_grid.grid [nx, ny] is required")
         else:
-            nx, ny, ext = plan.montage_grid(s, prof)
-            if nx * ny > lim["montage_tiles_max"]:
-                errors.append(f"montage: {nx} x {ny} = {nx * ny} tiles exceed limits.montage_tiles_max "
-                              f"{lim['montage_tiles_max']}")
-            if math.hypot(*ext) / 2 > lim["max_move_mm"] * 1000:
-                errors.append(f"montage: its corners are {math.hypot(*ext) / 2000:.2f} mm from home, beyond "
-                              f"limits.max_move_mm {lim['max_move_mm']} mm")
-            acq = s.get("acquire") or {}
-            raw_sz = acq.get("size_px") or [1024, 1024]
-            ui = (prof or {}).get("ui")
-            if ui and ui.get("acquire_sizes"):
-                from . import ui_map
-                w_px, h_px = ui_map.resolve_acquire_size(raw_sz, choices=ui["acquire_sizes"])[0]
-            else:
-                w_px, h_px = raw_sz
-            fw = plan.hfw_um(acq, prof)
-            q = float(prof["ranges"].get("stage_step_um") or 0)
-            ovl = m.get("overlap", 0.15)
-            sx, sy = plan.montage_step(fw, fw * h_px / w_px, ovl, prof)
-            sx_r, sy_r = rng.get("stage_x_mm"), rng.get("stage_y_mm")
-            span_x_mm = (nx - 1) * sx / 1000.0
-            span_y_mm = (ny - 1) * sy / 1000.0
-            if sx_r and span_x_mm > (sx_r[1] - sx_r[0]) + 1e-6:
-                errors.append(f"montage: tile span {span_x_mm:.2f} mm in X exceeds the stage's travel "
-                              f"({sx_r[1] - sx_r[0]:g} mm, ranges.stage_x_mm {sx_r})")
-            if sy_r and span_y_mm > (sy_r[1] - sy_r[0]) + 1e-6:
-                errors.append(f"montage: tile span {span_y_mm:.2f} mm in Y exceeds the stage's travel "
-                              f"({sy_r[1] - sy_r[0]:g} mm, ranges.stage_y_mm {sy_r})")
-            if q and ((nx > 1 and sx < q) or (ny > 1 and sy < q)):
-                need = q / (1 - ovl) * (w_px / h_px if ny > 1 else 1.0)
-                errors.append(f"montage: the stage moves on a {q:g} µm grid (ranges.stage_step_um): the field less "
-                              f"its overlap is under one step; hfw_um {need:.3g} or more")
-    if kind == "select" and "device" not in (s.get("select") or {}):
-        errors.append("select.device is required (Sem or NavCam)")
-    if kind == "series" and "count" not in (s.get("series") or {}):
-        errors.append("series.count is required")
-    if kind == "calibration":
-        c = s.get("calibration") or {}
-        t = c.get("target")
-        if not t:
-            errors.append("calibration.target is required")
-        if t == "grid" and "pitch_um" not in c:
-            errors.append("calibration.pitch_um is required for target grid (the grid's pitch)")
-        if t == "eds_energy" and not c.get("elements"):
-            errors.append("calibration.elements is required for target eds_energy (what the sample contains)")
-        if t == "light_elements":
-            if not c.get("reference"):
-                errors.append("calibration.reference is required for target light_elements (kapton or melamine)")
-            st = s.get("setup") or {}
-            if st.get("kv") not in (None, "Analysis") and isinstance(st.get("kv"), (int, float)) and st["kv"] > 10:
-                warnings.append("light_elements: the factors are kept for this kV; N and O are best measured at "
-                                "5 kV, where samples are")
-            if str(st.get("spot", "")) == "Map" or (isinstance(st.get("spot"), (int, float)) and st["spot"] > 4.5):
-                warnings.append("light_elements: a high current piles C Ka up on O Ka and a polymer charges and "
-                                "burns: spot Point or Image")
-        if t == "navcam_offset":
+            n = g[0] * g[1] * eds.get("repeats", 1)
+        ar = (s.get("eds_grid") or {}).get("area")
+        if ar and ar[1] > a + 1e-9:
+            errors.append(f"eds_grid.area height {ar[1]} is taller than the field ({a:.3f} of the width)")
+    if kind == "particles":
+        n = (s.get("particles") or {}).get("max_particles", 200) * eds.get("repeats", 1)
+    if mgrid:
+        if spots:
+            errors.append("montage: eds.spots do not go with a montage (its grid sets the points)")
+        if ("tiles" in (s.get("montage") or {})) != ("area_um" in (s.get("montage") or {})):
+            tx, ty, _ = plan.montage_grid(s, prof)
+            n = tx * ty * mgrid[0] * mgrid[1] * eds.get("repeats", 1)
+    if n > lim["eds_points_max"]:
+        errors.append(f"{n} spectra exceed limits.eds_points_max {lim['eds_points_max']}")
+    if live * eds.get("repeats", 1) >= 30:
+        warnings.append(f"{live * eds.get('repeats', 1):.0f} s of live time per point: fine for trace elements, "
+                        "long for a survey (about 24,000 counts per live second on the C–Ni sample)")
+    _check_eds_wd(setup, prof, errors, warnings)
+    if sensitive and spots:
+        warnings.append("spot spectra on a sensitive sample: the beam stays on each spot for the whole live time")
+
+
+def _check_move(s, lim, errors):
+    m = s.get("move") or {}
+    if m.get("to_home") and ("x_um" in m or "y_um" in m):
+        errors.append("move: give to_home or x_um/y_um, not both")
+    if ("image" in m) != ("at" in m):
+        errors.append("move: image and at go together (the image, and the point on it as fractions)")
+    elif "image" in m:
+        if m.get("to_home") or "x_um" in m or "y_um" in m:
+            errors.append("move: give image and at, or x_um/y_um, or to_home (one of them)")
+        if "/" not in str(m["image"]):
+            errors.append("move.image: \"<request>/<image name>\", e.g. \"run_20261203_135803_b95ee3/2_date_hr\"")
+        else:
             from . import images
-            errors.extend(images.offset_errors(c, prof))
+            try:
+                images.geometry(*str(m["image"]).split("/", 1))
+            except ValueError as e:
+                errors.append(f"move.image: {e}")
+    d = math.hypot(m.get("x_um", 0.0), m.get("y_um", 0.0))
+    if d > lim["max_move_mm"] * 1000:
+        errors.append(f"move: {d / 1000:.2f} mm from home is beyond limits.max_move_mm {lim['max_move_mm']} mm")
+
+
+def _check_montage(s, prof, lim, rng, errors):
+    m = s.get("montage") or {}
+    if ("tiles" in m) == ("area_um" in m):
+        errors.append("montage: give tiles [nx, ny] or area_um [w, h] (one of them)")
+        return
+    nx, ny, ext = plan.montage_grid(s, prof)
+    if nx * ny > lim["montage_tiles_max"]:
+        errors.append(f"montage: {nx} x {ny} = {nx * ny} tiles exceed limits.montage_tiles_max "
+                      f"{lim['montage_tiles_max']}")
+    if math.hypot(*ext) / 2 > lim["max_move_mm"] * 1000:
+        errors.append(f"montage: its corners are {math.hypot(*ext) / 2000:.2f} mm from home, beyond "
+                      f"limits.max_move_mm {lim['max_move_mm']} mm")
+    acq = s.get("acquire") or {}
+    raw_sz = acq.get("size_px") or [1024, 1024]
+    ui = (prof or {}).get("ui")
+    if ui and ui.get("acquire_sizes"):
+        from . import ui_map
+        w_px, h_px = ui_map.resolve_acquire_size(raw_sz, choices=ui["acquire_sizes"])[0]
+    else:
+        w_px, h_px = raw_sz
+    fw = plan.hfw_um(acq, prof)
+    q = float(prof["ranges"].get("stage_step_um") or 0)
+    ovl = m.get("overlap", 0.15)
+    sx, sy = plan.montage_step(fw, fw * h_px / w_px, ovl, prof)
+    sx_r, sy_r = rng.get("stage_x_mm"), rng.get("stage_y_mm")
+    span_x_mm = (nx - 1) * sx / 1000.0
+    span_y_mm = (ny - 1) * sy / 1000.0
+    if sx_r and span_x_mm > (sx_r[1] - sx_r[0]) + 1e-6:
+        errors.append(f"montage: tile span {span_x_mm:.2f} mm in X exceeds the stage's travel "
+                      f"({sx_r[1] - sx_r[0]:g} mm, ranges.stage_x_mm {sx_r})")
+    if sy_r and span_y_mm > (sy_r[1] - sy_r[0]) + 1e-6:
+        errors.append(f"montage: tile span {span_y_mm:.2f} mm in Y exceeds the stage's travel "
+                      f"({sy_r[1] - sy_r[0]:g} mm, ranges.stage_y_mm {sy_r})")
+    if q and ((nx > 1 and sx < q) or (ny > 1 and sy < q)):
+        need = q / (1 - ovl) * (w_px / h_px if ny > 1 else 1.0)
+        errors.append(f"montage: the stage moves on a {q:g} µm grid (ranges.stage_step_um): the field less "
+                      f"its overlap is under one step; hfw_um {need:.3g} or more")
+
+
+def _check_calibration(s, prof, errors, warnings):
+    c = s.get("calibration") or {}
+    t = c.get("target")
+    if not t:
+        errors.append("calibration.target is required")
+    if t == "grid" and "pitch_um" not in c:
+        errors.append("calibration.pitch_um is required for target grid (the grid's pitch)")
+    if t == "eds_energy" and not c.get("elements"):
+        errors.append("calibration.elements is required for target eds_energy (what the sample contains)")
+    if t == "light_elements":
+        if not c.get("reference"):
+            errors.append("calibration.reference is required for target light_elements (kapton or melamine)")
+        st = s.get("setup") or {}
+        if st.get("kv") not in (None, "Analysis") and isinstance(st.get("kv"), (int, float)) and st["kv"] > 10:
+            warnings.append("light_elements: the factors are kept for this kV; N and O are best measured at "
+                            "5 kV, where samples are")
+        if str(st.get("spot", "")) == "Map" or (isinstance(st.get("spot"), (int, float)) and st["spot"] > 4.5):
+            warnings.append("light_elements: a high current piles C Ka up on O Ka and a polymer charges and "
+                            "burns: spot Point or Image")
+    if t == "navcam_offset":
+        from . import images
+        errors.extend(images.offset_errors(c, prof))
+
+
+def _cross_checks(kind, s, prof, errors, warnings):
+    lim, rng = prof["limits"], prof["ranges"]
+    sensitive = bool((s.get("sample") or {}).get("sensitive"))
+    setup, acq, eds = s.get("setup") or {}, s.get("acquire") or {}, s.get("eds")
+    mgrid = (s.get("montage") or {}).get("eds_grid") if kind == "montage" else None
+    _check_capabilities(kind, s, setup, acq, eds, mgrid, prof, errors)
+    if (kind in ("eds_point", "eds_grid") or mgrid) and eds is None:
+        warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
+        eds = {}
+    size = _check_beam_and_acquire(kind, setup, acq, sensitive, prof, errors, warnings)
+    if eds is not None:
+        _check_eds_block(kind, s, setup, acq, eds, mgrid, sensitive, size, prof, errors, warnings)
+    if kind == "move":
+        _check_move(s, lim, errors)
+    elif kind == "montage":
+        _check_montage(s, prof, lim, rng, errors)
+    elif kind == "select" and "device" not in (s.get("select") or {}):
+        errors.append("select.device is required (Sem or NavCam)")
+    elif kind == "series" and "count" not in (s.get("series") or {}):
+        errors.append("series.count is required")
+    elif kind == "calibration":
+        _check_calibration(s, prof, errors, warnings)
 
 
 def _check_eds_wd(setup, prof, errors, warnings):

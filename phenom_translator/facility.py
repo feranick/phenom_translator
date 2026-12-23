@@ -161,12 +161,6 @@ def with_instructions() -> Instrument:
 
 
 # ---- the facade: the names phnt's code and tests use ---------------------------------------------------------------
-# the old tables, from the Limit list (the admin page and the session read them until they are labt's, steps 4-7)
-LIMITS = {x.key: (x.profile_key, x.factor) for x in LIMITS_LIST}
-LIMIT_LABELS = {x.key: (x.label, x.unit) for x in LIMITS_LIST}
-INT_LIMITS = tuple(x.key for x in LIMITS_LIST if x.integer)
-DEFAULTS = {"allowed": False, "kinds": list(DEFAULT_KINDS), "unsupervised": False, "session_hours_max": 4.0}
-
 access, is_user, forced_user, is_windows_admin = FAC.access, FAC.is_user, FAC.forced_user, FAC.is_windows_admin
 policy_path, policy_log_path, usage_dir, live_dir = FAC.policy_path, FAC.policy_log_path, FAC.usage_dir, FAC.live_dir
 instrument_max, default_policy, check_policy = FAC.instrument_max, FAC.default_policy, FAC.check_policy
@@ -176,7 +170,6 @@ for_request, user_errors, status, policy_for_request = (FAC.for_request, FAC.use
 record_usage, read_usage, usage_csv, known_users = FAC.record_usage, FAC.read_usage, FAC.usage_csv, FAC.known_users
 acl_plan, apply_acls, protect = FAC.acl_plan, FAC.apply_acls, FAC.protect
 clear_policy_cache = FAC.clear_cache
-_safe = safe_name
 
 
 def migrate_live() -> list:

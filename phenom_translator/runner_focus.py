@@ -447,12 +447,12 @@ class _FocusMixin:
 
     MIX_SED = 0.5     # the Phenom software's Mix (BSD + SED) button: the four segments 0.125 each, the SED 0.5
 
-    @staticmethod
-    def sed_share(s: dict) -> float:
+    @classmethod
+    def sed_share(cls, s: dict) -> float:
         st = s.get("setup") or {}
         if st.get("detector") != "Mix" or st.get("topo"):
             return 0.0                   # the topo dial: the BSD's segments only
-        return float(st.get("sed_fraction", _runner_mod().Run.MIX_SED))
+        return float(st.get("sed_fraction", cls.MIX_SED))
 
     def mix_for(self, s: dict) -> dict:
         """detector Mix: phnt sets the mix itself, the BSD's four segments equally and the SED its share

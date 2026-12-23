@@ -81,7 +81,7 @@ def _studies(arg: str):
     return json.loads(text)
 
 
-def main(argv=None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="phnt", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"phnt {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -175,8 +175,11 @@ def main(argv=None) -> int:
     ub.add_argument("--bridge", default=None, metavar="DIR", help="bridge folder (default: PHNT_UI_BRIDGE or live/ui_bridge)")
     ub.add_argument("--gallery", default=None, metavar="DIR", help="Phenom gallery folder (default: PHNT_UI_GALLERY or ~/Pictures)")
     ub.add_argument("--fake", action="store_true", help="serve the simulated Pure UI backend (tests / practice)")
-    a = ap.parse_args(argv)
+    return ap
 
+
+def _run_direct(a) -> int | None:
+    """Commands that run without importing api.py (returns exit code, or None to dispatch through api)."""
     if a.cmd == "panel":
         from . import panel
         if a.web:
@@ -217,8 +220,7 @@ def main(argv=None) -> int:
         if a.ssh:
             from . import panel
             remote = panel.remote_cli(a.python, "admin-feed")
-        return adminpanel.main(facility.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
-                               remote=remote)
+        return adminpanel.main(facility.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser, remote=remote)
     if a.cmd == "connect":
         from . import connect
         if a.action == "check":
@@ -235,20 +237,58 @@ def main(argv=None) -> int:
         out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
         print(_dumps(out))
         return 0
+    return None
+
+
+def _cmd_request(a, api):
+    if a.action == "status":
+        return api.study_status(a.args[0] if a.args else None, a.wait)
+    if a.action == "confirm":
+        if len(a.args) != 2:
+            return {"ok": False, "error": "usage: phnt request confirm ID yes|no"}
+        return api.confirm(a.args[0], a.args[1], by="phnt request confirm")
+    return api.cancel(a.args[0] if a.args else None, by="phnt request cancel")
+
+
+def _cmd_overlay(a, api):
+    cols = {}
+    for c in a.color:
+        el, _, v = c.partition("=")
+        if not v:
+            print(f"--color {c!r}: EL=COLOUR, e.g. W=#e69f00", file=sys.stderr)
+            return 2
+        cols[el.strip()] = v.strip()
+    return api.overlay(a.target, a.elements, cols, a.opacity, a.cells, a.relief)
+
+
+def _cmd_colors(a, api):
+    if a.action == "set":
+        pairs = [x.partition("=") for x in a.args]
+        if not pairs or any(not v for _, _, v in pairs):
+            print("phnt colors set EL=COLOUR ..., e.g. O=red N=blue W=#0072b2", file=sys.stderr)
+            return 2
+        return api.element_colors({el: v for el, _, v in pairs})
+    if a.action == "reset":
+        if not a.args:
+            print("phnt colors reset EL ... | all", file=sys.stderr)
+            return 2
+        return api.element_colors(reset="all" if a.args == ["all"] else a.args)
+    return api.element_colors()
+
+
+def main(argv=None) -> int:
+    a = _build_parser().parse_args(argv)
+    direct = _run_direct(a)
+    if direct is not None:
+        return direct
 
     from . import api
 
-    if a.cmd == "status":
-        out = api.tool_status()
-    elif a.cmd == "format":
-        out = api.study_format()
-    elif a.cmd == "validate":
+    if a.cmd == "validate":
         out = api.validate(_studies(a.file))
         print(api.dumps(out))
         return 0 if api.all_ok(out) else 1
-    elif a.cmd == "instrument":
-        out = api.instrument(a.action)
-    elif a.cmd == "report":
+    if a.cmd == "report":
         # stdout only: PowerShell ISE shows anything on stderr as a red NativeCommandError (2026-11-23)
         say = functools.partial(print, flush=True)
         say("phnt report: reading the instrument..." + (f" then watching for {a.watch:g} s (a read every "
@@ -256,53 +296,24 @@ def main(argv=None) -> int:
         out = api.report(a.watch, a.every, not a.no_ppisim, a.out, progress=say if a.watch > 0 else None)
         say("\n" + out["text"])
         return 0
-    elif a.cmd == "run":
-        out = api.run_studies(_studies(a.file))
-    elif a.cmd == "sample":
-        out = api.exchange(a.action, "sem" if a.sem else "navcam")
-    elif a.cmd == "request":
-        if a.action == "status":
-            out = api.study_status(a.args[0] if a.args else None, a.wait)
-        elif a.action == "confirm":
-            if len(a.args) != 2:
-                out = {"ok": False, "error": "usage: phnt request confirm ID yes|no"}
-            else:
-                out = api.confirm(a.args[0], a.args[1], by="phnt request confirm")
-        else:
-            out = api.cancel(a.args[0] if a.args else None, by="phnt request cancel")
-    elif a.cmd == "overlay":
-        cols = {}
-        for c in a.color:
-            el, _, v = c.partition("=")
-            if not v:
-                print(f"--color {c!r}: EL=COLOUR, e.g. W=#e69f00", file=sys.stderr)
-                return 2
-            cols[el.strip()] = v.strip()
-        out = api.overlay(a.target, a.elements, cols, a.opacity, a.cells, a.relief)
-    elif a.cmd == "colors":
-        if a.action == "set":
-            pairs = [x.partition("=") for x in a.args]
-            if not pairs or any(not v for _, _, v in pairs):
-                print("phnt colors set EL=COLOUR ..., e.g. O=red N=blue W=#0072b2", file=sys.stderr)
-                return 2
-            out = api.element_colors({el: v for el, _, v in pairs})
-        elif a.action == "reset":
-            if not a.args:
-                print("phnt colors reset EL ... | all", file=sys.stderr)
-                return 2
-            out = api.element_colors(reset="all" if a.args == ["all"] else a.args)
-        else:
-            out = api.element_colors()
-    elif a.cmd == "jobs":
-        out = api.jobs()
-    elif a.cmd == "panel-code":
-        out = api.panel_access()
-    elif a.cmd == "profile":
-        out = _profile(a)
-    elif a.cmd == "holder":
-        out = _holder(a)
-    else:
-        out = _fake(a)
+    dispatch = {
+        "status": lambda: api.tool_status(),
+        "format": lambda: api.study_format(),
+        "instrument": lambda: api.instrument(a.action),
+        "run": lambda: api.run_studies(_studies(a.file)),
+        "sample": lambda: api.exchange(a.action, "sem" if a.sem else "navcam"),
+        "request": lambda: _cmd_request(a, api),
+        "overlay": lambda: _cmd_overlay(a, api),
+        "colors": lambda: _cmd_colors(a, api),
+        "jobs": lambda: api.jobs(),
+        "panel-code": lambda: api.panel_access(),
+        "profile": lambda: _profile(a),
+        "holder": lambda: _holder(a),
+        "fake": lambda: _fake(a),
+    }
+    out = dispatch[a.cmd]()
+    if isinstance(out, int):
+        return out
     print(_dumps(out))
     return 0 if (not isinstance(out, dict) or out.get("ok", True)) else 1
 

@@ -1469,6 +1469,158 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return {"how": how, "when": when,
                 "note": f"the session this request started in ended at {when} ({how}); this request ran on to its end"}
 
+    def _capture_as_found(self) -> None:
+        self.found = self.a.as_found()
+        self.results["as_found"] = self.found
+        # under the NavCam the stage reads one fixed position, not the sample's (J5, 2026-12-01)
+        self.home = list(self.found.get("stage_m") or [0.0, 0.0]) if self.found.get("device") != "NavCam" else None
+        self._cb_detector = self.found.get("detector")
+        if self.found.get("device") == "Sem" and self.found.get("stage_m"):
+            self.remember_stage(*self.found["stage_m"][:2], "as found under the SEM")
+        if self.found.get("device") == "Sem" and self.found.get("wd_m"):
+            try:
+                self.remember_wd(self.found["wd_m"], "as found under the SEM")
+            except Exception as e:  # noqa: BLE001
+                self.log(f"sem_focus memory: {e}")
+        try:
+            self.stroke = self.a.stroke()
+        except Exception as e:  # noqa: BLE001 - the adapter's own check still applies
+            self.log(f"stroke not read: {e}")
+
+    def _run_studies_loop(self, names: list[str], woke: str | None, policy: str) -> None:
+        runners = {
+            "image": self.run_image, "navcam": self.run_navcam, "move": self.run_move, "select": self.run_select,
+            "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
+            "calibration": self.run_calibration, "particles": self.run_particles,
+            "eds_point": self.run_eds_point, "eds_grid": self.run_eds_grid,
+        }
+        for i, name in enumerate(names, 1):
+            if name == woke:
+                continue
+            self.check()
+            if i > 1:
+                self.between_studies(name)
+            if policy == "study":
+                self.confirm([name])
+            s = self.studies[name]
+            self.state(state="running", study=name, index=i, of=len(names), question=None, message=None)
+            self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
+            t0, t_wall = time.monotonic(), time.time()
+            self._partial = None
+            self._current = (name, s["kind"], t_wall)
+            self._notes = []
+            try:
+                if self.survey_id and s.get("stub") and s["stub"] != self._stub:
+                    self.results.setdefault("arrivals", {})[s["stub"]] = self.arrive(s["stub"], s)
+                r = runners[s["kind"]](name, s)
+            except Stop:
+                raise
+            except Exception as e:  # noqa: BLE001 - one study fails, the request goes on
+                r = {"ok": False, "kind": s["kind"], "error": f"{type(e).__name__}: {e}"}
+                self.log(f"{name}: {r['error']}")
+            r.setdefault("seconds", round(time.monotonic() - t0, 2))
+            for w in self._notes:
+                if w not in r.setdefault("warnings", []):
+                    r["warnings"].append(w)
+            self.results["studies"][name] = r
+            self._current = None
+            if s["kind"] == "move" and not r.get("ok"):
+                # M9 at the XL (2026-12-04): the move failed and the next study imaged where the stage was
+                later = names[i:]
+                for x in later:
+                    self.results["studies"][x] = {"ok": False, "kind": self.studies[x]["kind"], "not_done": True,
+                                                  "error": f"not run: the move {name} before it failed"}
+                raise Stop(f"the move {name} failed ({r.get('error')}): the studies after it ("
+                           f"{', '.join(later) or 'none'}) were not run, they would have been in the wrong place")
+            self.allowed_modes = ()
+            try:                                 # kept if the runner is ended (a log-off): interrupted()
+                store.write_json(self.folder / "partial_results.json", {"studies": self.results["studies"]})
+            except OSError:
+                pass
+
+    def _handle_stop(self, e: Stop) -> str:
+        p = self._partial
+        if p and p["name"] not in self.results.get("studies", {}):
+            pts = list(p["points"])
+            self.results.setdefault("studies", {})[p["name"]] = {
+                "ok": bool(pts), "kind": p["kind"], "stopped": True, "setup": p["setup"],
+                "points": pts, "points_done": len(pts), "of": p["of"],
+                "files": {"png": [x["files"].get("png") for x in pts if (x.get("files") or {}).get("png")]}}
+        elif self._current and self._current[0] not in self.results.get("studies", {}):
+            name, kind, t0 = self._current
+            self.results.setdefault("studies", {})[name] = {
+                "ok": False, "kind": kind, "stopped": True, "points_done": 0, "of": self._planned(name),
+                "files_saved": self._saved_since(t0)}
+        final = ("refused" if isinstance(e, Refused) else
+                 "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped")
+        if final == "stopped":
+            done = self.results.setdefault("studies", {})
+            for name in study_order(self.studies):
+                if name not in done:
+                    done[name] = {"ok": False, "kind": (self.studies.get(name) or {}).get("kind"),
+                                  "stopped": True, "not_started": True, "points_done": 0,
+                                  "of": self._planned(name), "message": "STOP before it started"}
+        self.results["stopped"] = str(e)
+        self.log(f"stopped: {e}")
+        return final
+
+    def _finish_run(self, final: str, exclusive: bool) -> None:
+        self._restoring = True              # the watchdog now only keeps the beam clock (2026.12.08.1)
+        if self.a is not None:
+            try:
+                self.restore()
+            except Exception as e:  # noqa: BLE001
+                self.results["restore_errors"] = {"all": f"{type(e).__name__}: {e}"}
+            if self._exclusive:
+                try:
+                    self.a.exclusive_release()
+                except Exception as e:  # noqa: BLE001
+                    self.results["exclusive_release_error"] = f"{type(e).__name__}: {e}"
+        self.watch_end()
+        self.results["exclusive"] = exclusive
+        self.results["watchdog"] = dict(self._watch_info)
+        self.results["beam_on_s"] = round(self.beam_on_s, 1) if self._watch_info["reads"] else None
+        self.results["seconds"] = round(time.monotonic() - self._started_mono, 1)
+        self.results["acquisition_s"] = {k: round(v, 1) for k, v in self.acq_s.items()}
+        stopped_n = sum(1 for r in self.results["studies"].values() if r.get("stopped"))
+        ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok") and not r.get("stopped"))
+        self.results["state"] = final
+        sed = self._session_ended()
+        if sed:
+            self.results["session_ended_during_run"] = sed
+            for r in self.results["studies"].values():
+                if isinstance(r, dict):
+                    r["session_ended_during_run"] = sed
+        store.write_json(self.folder / "results.json", self.results)
+        try:
+            (self.folder / "partial_results.json").unlink()
+        except OSError:
+            pass
+        from . import facility
+        facility.record_usage(facility.request_usage(self.folder, self.req, self.results, final))
+        if self.survey_id and self.a is not None:
+            try:
+                self.a.keep_awake()
+            except Exception:  # noqa: BLE001
+                pass
+        if self.survey_id and not self.req.get("survey_new") and not self.req.get("survey_end"):
+            try:
+                from . import survey
+                survey.record(self.survey_id, self.id, self.studies, self.results,
+                              time.monotonic() - self._started_mono, final)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"survey record: {e}")
+        self.state(state=final, study=None, question=None, answer_where=None, studies_ok=ok_n,
+                   studies_stopped=stopped_n, studies_failed=len(self.results["studies"]) - ok_n - stopped_n,
+                   message=self.results.get("stopped") or self.results.get("error"))
+        release_lock(self.id)
+        try:
+            p = panel_dir() / "stop"
+            if p.exists() and store.read_json(p).get("request") in (self.id, "*"):
+                p.unlink()
+        except OSError:
+            pass
+
     def run(self) -> int:
         holder = take_lock(self.id)
         if holder:
@@ -1477,7 +1629,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         final = "failed"
         exclusive = False
         try:
-            self.state(state="starting", pid=os.getpid(), pid_started=started_at())   # a reused pid told apart
+            self.state(state="starting", pid=os.getpid(), pid_started=started_at())
             self.a = adapter.get()
             if self.req.get("survey_new"):
                 final = self.approve_survey()
@@ -1493,15 +1645,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             policy = confirm_policy()
             self.results["confirm_policy"] = policy
             if self.survey_id:
-                # inside an approved survey: the operator's Yes was given once for it (run_studies checked this
-                # request against it)
                 self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": f"survey {self.survey_id}"}]
             elif policy == "request":
                 self.confirm(names)
             woke = names[0] if self.studies[names[0]].get("kind") == "wake" else None
             if woke:
-                # before anything is read: in Standby the settings do not read (GetHFWRange fails)
-                # always asked (tier 3), with PHNT_CONFIRM=never too, when there is something to wake
                 if (policy == "study" or (policy == "never" and self._waking)) and not self.survey_id:
                     self.confirm([woke])
                 self.state(state="running", study=woke, index=1, of=len(names), question=None)
@@ -1522,163 +1670,17 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.a.exclusive_get(f"phnt: {self.id}")
                 exclusive = True
                 self._exclusive = True
-            self.found = self.a.as_found()
-            self.results["as_found"] = self.found
-            # under the NavCam the stage reads one fixed position, not the sample's (J5, 2026-12-01: (0.007,
-            # -0.014) mm there, (-0.107, 7.661) mm under the SEM for the same spot): the start is taken under the SEM
-            self.home = list(self.found.get("stage_m") or [0.0, 0.0]) if self.found.get("device") != "NavCam" \
-                else None
-            self._cb_detector = self.found.get("detector")
-            if self.found.get("device") == "Sem" and self.found.get("stage_m"):
-                self.remember_stage(*self.found["stage_m"][:2], "as found under the SEM")
-            if self.found.get("device") == "Sem" and self.found.get("wd_m"):
-                try:
-                    self.remember_wd(self.found["wd_m"], "as found under the SEM")
-                except Exception as e:  # noqa: BLE001
-                    self.log(f"sem_focus memory: {e}")
-            try:
-                self.stroke = self.a.stroke()
-            except Exception as e:  # noqa: BLE001 - the adapter's own check still applies
-                self.log(f"stroke not read: {e}")
+            self._capture_as_found()
             self.watch_start()
-            for i, name in enumerate(names, 1):
-                if name == woke:
-                    continue
-                self.check()
-                if i > 1:
-                    self.between_studies(name)
-                if policy == "study":
-                    self.confirm([name])
-                s = self.studies[name]
-                self.state(state="running", study=name, index=i, of=len(names), question=None, message=None)
-                self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
-                t0, t_wall = time.monotonic(), time.time()
-                self._partial = None
-                self._current = (name, s["kind"], t_wall)
-                self._notes = []
-                try:
-                    if self.survey_id and s.get("stub") and s["stub"] != self._stub:
-                        self.results.setdefault("arrivals", {})[s["stub"]] = self.arrive(s["stub"], s)
-                    r = {"image": self.run_image, "navcam": self.run_navcam, "move": self.run_move,
-                         "select": self.run_select,
-                         "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
-                         "calibration": self.run_calibration, "particles": self.run_particles,
-                         "eds_point": self.run_eds_point, "eds_grid": self.run_eds_grid}[s["kind"]](name, s)
-                except Stop:
-                    raise
-                except Exception as e:  # noqa: BLE001 - one study fails, the request goes on
-                    r = {"ok": False, "kind": s["kind"], "error": f"{type(e).__name__}: {e}"}
-                    self.log(f"{name}: {r['error']}")
-                r.setdefault("seconds", round(time.monotonic() - t0, 2))
-                for w in self._notes:
-                    if w not in r.setdefault("warnings", []):
-                        r["warnings"].append(w)
-                self.results["studies"][name] = r
-                self._current = None
-                if s["kind"] == "move" and not r.get("ok"):
-                    # M9 at the XL (2026-12-04): the move failed and the next study imaged where the stage was
-                    later = names[i:]
-                    for x in later:
-                        self.results["studies"][x] = {"ok": False, "kind": self.studies[x]["kind"], "not_done": True,
-                                                      "error": f"not run: the move {name} before it failed"}
-                    raise Stop(f"the move {name} failed ({r.get('error')}): the studies after it ("
-                               f"{', '.join(later) or 'none'}) were not run, they would have been in the wrong place")
-                self.allowed_modes = ()
-                try:                                 # kept if the runner is ended (a log-off): interrupted()
-                    store.write_json(self.folder / "partial_results.json", {"studies": self.results["studies"]})
-                except OSError:
-                    pass
+            self._run_studies_loop(names, woke, policy)
             final = "done"
         except Stop as e:
-            p = self._partial
-            if p and p["name"] not in self.results.get("studies", {}):
-                # J4: a points study stopped part way keeps the points it finished: ok for what it saved
-                # (2026.12.10.5: counted as stopped, not failed; ok when at least one point was saved)
-                pts = list(p["points"])
-                self.results.setdefault("studies", {})[p["name"]] = {
-                    "ok": bool(pts), "kind": p["kind"], "stopped": True, "setup": p["setup"],
-                    "points": pts, "points_done": len(pts), "of": p["of"],
-                    "files": {"png": [x["files"].get("png") for x in pts if (x.get("files") or {}).get("png")]}}
-            elif self._current and self._current[0] not in self.results.get("studies", {}):
-                # stopped before its first point (during the switch, the focus...): it still says so, and what it
-                # saved meanwhile (a focus check's image), instead of vanishing from the results (2026.12.10.5)
-                name, kind, t0 = self._current
-                self.results.setdefault("studies", {})[name] = {
-                    "ok": False, "kind": kind, "stopped": True, "points_done": 0, "of": self._planned(name),
-                    "files_saved": self._saved_since(t0)}
-            final = ("refused" if isinstance(e, Refused) else
-                     "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped")
-            if final == "stopped":
-                # the studies a STOP kept from starting say so, as in labt's template (2026.12.12.1): a request's
-                # results list all its studies, and the panel's "stopped" counts them
-                done = self.results.setdefault("studies", {})
-                for name in study_order(self.studies):
-                    if name not in done:
-                        done[name] = {"ok": False, "kind": (self.studies.get(name) or {}).get("kind"),
-                                      "stopped": True, "not_started": True, "points_done": 0,
-                                      "of": self._planned(name), "message": "STOP before it started"}
-            self.results["stopped"] = str(e)
-            self.log(f"stopped: {e}")
+            final = self._handle_stop(e)
         except Exception as e:  # noqa: BLE001
             self.results["error"] = f"{type(e).__name__}: {e}"
             self.log(traceback.format_exc())
         finally:
-            self._restoring = True              # the watchdog now only keeps the beam clock (2026.12.08.1)
-            if self.a is not None:
-                try:
-                    self.restore()
-                except Exception as e:  # noqa: BLE001
-                    self.results["restore_errors"] = {"all": f"{type(e).__name__}: {e}"}
-                if self._exclusive:
-                    try:
-                        self.a.exclusive_release()
-                    except Exception as e:  # noqa: BLE001
-                        self.results["exclusive_release_error"] = f"{type(e).__name__}: {e}"
-            self.watch_end()
-            self.results["exclusive"] = exclusive
-            self.results["watchdog"] = dict(self._watch_info)
-            # the watchdog reads the mode: without its connection the time is not known (None), not 0
-            self.results["beam_on_s"] = round(self.beam_on_s, 1) if self._watch_info["reads"] else None
-            self.results["seconds"] = round(time.monotonic() - self._started_mono, 1)
-            self.results["acquisition_s"] = {k: round(v, 1) for k, v in self.acq_s.items()}
-            stopped_n = sum(1 for r in self.results["studies"].values() if r.get("stopped"))
-            ok_n = sum(1 for r in self.results["studies"].values() if r.get("ok") and not r.get("stopped"))
-            self.results["state"] = final
-            sed = self._session_ended()
-            if sed:
-                self.results["session_ended_during_run"] = sed
-                for r in self.results["studies"].values():
-                    if isinstance(r, dict):
-                        r["session_ended_during_run"] = sed
-            store.write_json(self.folder / "results.json", self.results)
-            try:
-                (self.folder / "partial_results.json").unlink()        # only for a runner that is ended
-            except OSError:
-                pass
-            from . import facility
-            facility.record_usage(facility.request_usage(self.folder, self.req, self.results, final))
-            if self.survey_id and self.a is not None:
-                try:                       # the Phenom's standby timer restarted for the next request (long runs)
-                    self.a.keep_awake()
-                except Exception:  # noqa: BLE001
-                    pass
-            if self.survey_id and not self.req.get("survey_new") and not self.req.get("survey_end"):
-                try:
-                    from . import survey
-                    survey.record(self.survey_id, self.id, self.studies, self.results,
-                                  time.monotonic() - self._started_mono, final)
-                except Exception as e:  # noqa: BLE001
-                    self.log(f"survey record: {e}")
-            self.state(state=final, study=None, question=None, answer_where=None, studies_ok=ok_n,
-                       studies_stopped=stopped_n, studies_failed=len(self.results["studies"]) - ok_n - stopped_n,
-                       message=self.results.get("stopped") or self.results.get("error"))
-            release_lock(self.id)
-            try:
-                p = panel_dir() / "stop"
-                if p.exists() and store.read_json(p).get("request") in (self.id, "*"):
-                    p.unlink()
-            except OSError:
-                pass
+            self._finish_run(final, exclusive)
         return 0 if final == "done" else 1
 
 

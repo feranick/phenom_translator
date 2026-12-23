@@ -15,8 +15,9 @@ import asyncio
 import getpass
 import json
 import os
-import socket
 import sys
+
+from lab_translator import winsetup as _labt_winsetup
 
 SERVER_ARGS = ["-m", "phenom_translator.mcp_server"]
 TOOLS = ["cancel", "confirm", "element_colors", "end_survey", "get_file", "get_image", "holder_map", "instrument",
@@ -29,12 +30,8 @@ def this_user() -> str:
 
 
 def this_host() -> str:
-    """The PC's full name (e.g. sem-pc.example.edu), or its short name when it has no domain."""
-    try:
-        name = socket.getfqdn()
-    except OSError:
-        name = ""
-    return name if name and name not in ("localhost", "localhost.localdomain") else socket.gethostname()
+    """The PC's full name (e.g. sem-pc.example.edu), or its short name when it has no domain (bounded via labt)."""
+    return _labt_winsetup.this_host()
 
 
 def remote_command(python: str, on_path: bool = False, access_user: bool = False) -> str:

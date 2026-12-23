@@ -238,7 +238,7 @@ def estimate(sv: dict, prof: dict) -> dict:
     (the sample to the SEM, ~3 min) on the first stub."""
     htype, h = holder_of(sv, prof)
     sockets = (h or {}).get("sockets", {})
-    per, prev, extra, kvs = {}, None, 0.0, set()
+    per, prev, kvs = {}, None, set()
     prev_setup = {}
     for code, st in (sv.get("stubs") or {}).items():
         so = sockets.get(code) or {}
@@ -263,7 +263,7 @@ def estimate(sv: dict, prof: dict) -> dict:
                 parts["eds_calibration"] = 1.0
         per[code] = {"minutes": round(sum(parts.values()), 1), "parts": parts}
         prev, prev_setup = so or prev, setup
-    total = sum(v["minutes"] for v in per.values()) + extra
+    total = sum(v["minutes"] for v in per.values())
     return {"minutes": round(total, 1), "per_stub": per,
             "note": "from phnt's per-study estimates and the profile's timing; updated as the survey runs "
                     "(survey_status)"}

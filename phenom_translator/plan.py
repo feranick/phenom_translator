@@ -49,7 +49,7 @@ def focus_s(focus: dict, acq: dict, prof: dict) -> float:
         return 0.2
     if mode == "curve":
         steps = focus.get("steps", 21)
-        return steps * (image_s({"size_px": [512, 512], "frames": 1}, prof) + 0.1)
+        return steps * (image_s({"size_px": [256, 256], "frames": 1}, prof) + 0.1)
     return _t(prof, "autofocus_s")
 
 
@@ -148,10 +148,11 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         nx, ny, ext = montage_grid(s, prof)
         n = nx * ny
         step = ext[0] / max(nx, 1)
-        parts["moves"] = n * move_s(step, prof) + move_s(math.hypot(*ext) / 2, prof)
+        passes = 3 if (s.get("montage") or {}).get("relief") == "topography" else 1
+        parts["moves"] = passes * n * move_s(step, prof) + move_s(math.hypot(*ext) / 2, prof)
         parts["focus"] = _n_focus(focus, n) * focus_s(focus, acq, prof)
         # topography: each tile also as the BSD's NorthSouth and EastWest images
-        parts["images"] = n * image_s(acq, prof) * (3 if (s.get("montage") or {}).get("relief") == "topography" else 1)
+        parts["images"] = passes * n * image_s(acq, prof)
         parts["stitching"] = 0.05 * n
         g = (s.get("montage") or {}).get("eds_grid")
         if g:                                               # a grid on each tile (phase 7 step 5)
@@ -167,9 +168,10 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         c = s.get("calibration") or {}
         t = c.get("target")
         if t == "stage_repeatability":
-            parts["moves"] = 2 * c.get("repeats", 5) * move_s(500.0, prof)
+            off = float(c.get("offset_um", 500.0))
+            parts["moves"] = 2 * c.get("repeats", 5) * move_s(off, prof)
             parts["images"] = (2 * c.get("repeats", 5) + 1) * image_s(acq, prof)
-        elif t == "eds_energy":
+        elif t in ("eds_energy", "light_elements"):
             parts["spectra"] = spectrum_s(eds or {"live_s": 10, "repeats": 3}, prof)
         elif t == "navcam_offset":
             parts["fit"] = 0.1                    # a fit of picked points: nothing moves or is imaged (M9, 2026-12-04)

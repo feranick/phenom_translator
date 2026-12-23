@@ -35,7 +35,9 @@ from pathlib import Path
 # labt's setup helpers (phnt 2026.12.10.4, labt 2026.12.10.6; white paper section 11): the log, the imports check,
 # PATH (this account's or every account's) and the exit code: the same functions ls6t, phnt and dsxt each had. phnt's
 # own steps stay below.
-from lab_translator.winsetup import Log, add_to_path, check_imports, exit_code, path_add, path_remove, remove_from_path  # noqa: E402,F401,E501
+from lab_translator.winsetup import (  # noqa: E402,F401
+    Log, add_to_path, check_imports, check_tk, exit_code, path_add, path_remove, precompile, remove_from_path,
+)
 
 MODULES = ("numpy", "mcp", "phenom_translator", "lab_translator", "cryptography", "segno", "filelock")
 
@@ -155,17 +157,10 @@ def install(python: Path, bindir: Path, add_path: bool, compile_: bool, log: Log
         log(f"comtypes {getattr(comtypes, '__version__', '?')}: Pure UI Automation (PHNT_MODE=ui) available")
     except Exception as exc:  # noqa: BLE001
         log(f"no comtypes ({exc}): PHNT_MODE=ui unavailable")
-    try:
-        import tkinter  # noqa: F401
-        log(f"tkinter {tkinter.TkVersion}: the operator panel (phnt panel) can run")
-    except Exception as exc:  # noqa: BLE001
-        log(f"no tkinter ({exc}): the operator panel cannot run here; the chat asks and stops instead")
+    check_tk(log, what="the operator panel (phnt panel)",
+             without="the chat asks and stops instead")
     if compile_:
-        import compileall
-        import re
-        site = Path(python).parent / "Lib" / "site-packages"
-        log(f"precompiling {site}")
-        compileall.compile_dir(str(site), quiet=1, rx=re.compile(r"[\\/](tests?|testing)[\\/]"), workers=1)
+        precompile(python, log)
     if machine:
         facility_setup(admins or [], log)
     if add_path and not add_to_path(bindir, machine=machine, log=log) and log.warnings:

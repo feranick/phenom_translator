@@ -108,6 +108,47 @@ def normalise_detector(raw: str | None) -> str | None:
     return raw.strip()
 
 
+_ROOT_FIELDS = (
+    ("databarHeight", "databar_height", _int),
+    ("databarLabel", "databar_label", _text),
+    ("samplePosition", "stage_m", _xy),
+    ("workingDistance", "wd_m", lambda e: _unit_val(e, _LEN_SCALE, "mm")),
+    ("integrations", "frames", _int),
+    ("appliedContrast", "contrast", _float),
+    ("appliedBrightness", "brightness", _float),
+    ("samplePressureEstimate", "pressure_pa", _float),
+    ("time", "time", _text),
+    ("applicationID", "application_id", _text),
+    ("./PPI/version", "ppi_version", _text),
+)
+_SCAN_FIELDS = (
+    ("dwellTime", "dwell_s", lambda e: _unit_val(e, _TIME_SCALE, "ns")),
+    ("spotSize", "spot", _float),
+    ("spotPresetName", "spot_preset", _text),
+    ("emissionCurrent", "emission_a", lambda e: _unit_val(e, _CURR_SCALE, "ua")),
+    ("beamShift", "beam_shift_m", _xy),
+    ("scanCenter", "scan_center", _xy),
+    ("scanScale", "scan_scale", _float),
+    ("rotation", "rotation_rad", _float),
+)
+_INST_FIELDS = (
+    ("uniqueID", "instrument_id", _text),
+    ("edition", "edition", _text),
+    ("softwareVersion", "software_version", _text),
+    ("sampleHolder/type", "holder_type", _int),
+    ("sampleHolder/id", "holder_id", _text),
+)
+
+
+def _extract_fields(parent: ET.Element | None, spec, meta: dict) -> None:
+    if parent is None:
+        return
+    for path, key, parse in spec:
+        v = parse(parent.find(path))
+        if v is not None:
+            meta[key] = v
+
+
 def parse_fei_xml(xml_text: str) -> dict:
     """Parse Phenom `<FeiImage>` XML into phnt's standard metadata dict (SI units in keys: pixel_m, stage_m, wd_m)."""
     if not xml_text:
@@ -125,12 +166,7 @@ def parse_fei_xml(xml_text: str) -> dict:
         return {}
 
     meta: dict = {}
-    dh = _int(root.find("databarHeight"))
-    if dh is not None:
-        meta["databar_height"] = dh
-    lbl = _text(root.find("databarLabel"))
-    if lbl is not None:
-        meta["databar_label"] = lbl
+    _extract_fields(root, _ROOT_FIELDS, meta)
 
     ch = root.find("cropHint")
     if ch is not None:
@@ -143,86 +179,19 @@ def parse_fei_xml(xml_text: str) -> dict:
     if px is not None:
         meta["pixel_m"] = [px, py if py is not None else px]
 
-    pos = _xy(root.find("samplePosition"))
-    if pos is not None:
-        meta["stage_m"] = pos
-
-    wd = _unit_val(root.find("workingDistance"), _LEN_SCALE, "mm")
-    if wd is not None:
-        meta["wd_m"] = wd
-
-    integ = _int(root.find("integrations"))
-    if integ is not None:
-        meta["frames"] = integ
-
-    for tag, key in (("appliedContrast", "contrast"), ("appliedBrightness", "brightness"),
-                     ("samplePressureEstimate", "pressure_pa")):
-        v = _float(root.find(tag))
-        if v is not None:
-            meta[key] = v
-
-    ts = _text(root.find("time"))
-    if ts is not None:
-        meta["time"] = ts
-
     scan = root.find("./acquisition/scan")
     if scan is not None:
-        dwell = _unit_val(scan.find("dwellTime"), _TIME_SCALE, "ns")
-        if dwell is not None:
-            meta["dwell_s"] = dwell
-        sp = _float(scan.find("spotSize"))
-        if sp is not None:
-            meta["spot"] = sp
-        sp_name = _text(scan.find("spotPresetName"))
-        if sp_name is not None:
-            meta["spot_preset"] = sp_name
+        _extract_fields(scan, _SCAN_FIELDS, meta)
         hv_v = _unit_val(scan.find("highVoltage"), _VOLT_SCALE, "kv")
         if hv_v is not None:
             meta["high_tension_v"] = hv_v
             meta["kv"] = round(abs(hv_v) / 1000.0, 4)
-        em_a = _unit_val(scan.find("emissionCurrent"), _CURR_SCALE, "ua")
-        if em_a is not None:
-            meta["emission_a"] = em_a
         det_raw = _text(scan.find("detector"))
         if det_raw is not None:
             meta["detector_raw"] = det_raw
             meta["detector"] = normalise_detector(det_raw)
-        bs = _xy(scan.find("beamShift"))
-        if bs is not None:
-            meta["beam_shift_m"] = bs
-        sc = _xy(scan.find("scanCenter"))
-        if sc is not None:
-            meta["scan_center"] = sc
-        ss = _float(scan.find("scanScale"))
-        if ss is not None:
-            meta["scan_scale"] = ss
-        rot = _float(scan.find("rotation"))
-        if rot is not None:
-            meta["rotation_rad"] = rot
 
-    inst = root.find("instrument")
-    if inst is not None:
-        for tag, key in (("uniqueID", "instrument_id"), ("edition", "edition"),
-                         ("softwareVersion", "software_version")):
-            v = _text(inst.find(tag))
-            if v is not None:
-                meta[key] = v
-        sh = inst.find("sampleHolder")
-        if sh is not None:
-            ht = _int(sh.find("type"))
-            hid = _text(sh.find("id"))
-            if ht is not None:
-                meta["holder_type"] = ht
-            if hid is not None:
-                meta["holder_id"] = hid
-
-    app = _text(root.find("applicationID"))
-    if app is not None:
-        meta["application_id"] = app
-    ppi = _text(root.find("./PPI/version"))
-    if ppi is not None:
-        meta["ppi_version"] = ppi
-
+    _extract_fields(root.find("instrument"), _INST_FIELDS, meta)
     return meta
 
 

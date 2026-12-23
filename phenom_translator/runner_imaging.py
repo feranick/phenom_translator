@@ -250,16 +250,7 @@ class _ImagingMixin:
         w, h = acq["size_px"]
         return fw, fw * h / w
 
-    def run_montage(self, name: str, s: dict) -> dict:
-        from . import analysis, plan, render
-        m = s.get("montage") or {}
-        relief_src = m.get("relief", "brightness")
-        if relief_src == "topography" and not (s.get("setup") or {}).get("detector"):
-            if (self.a.viewing_mode().get("detector") or "") in ("Topo", "EastWest", "NorthSouth"):
-                s = {**s, "setup": {**(s.get("setup") or {}), "detector": "All"}}
-        set_, acq = self._prepare(s)
-        # Abort before acquiring a defocused montage if an earlier focus study in this request hit autofocus_false_end_mm
-        # on an instrument without direct_wd recovery (e.g. Phenom Pure UI hitting 3.3 mm, 2026-12-22 mosquito run).
+    def _montage_check_bounds(self, name: str, nx: int, ny: int, tile_xy) -> None:
         if not profile.cap(self.prof, "direct_wd") and getattr(self, "_autofocus_false_end", None):
             fe_info = self._autofocus_false_end
             wd_now_mm = float(self.a.wd()["wd_m"]) * 1e3
@@ -268,6 +259,104 @@ class _ImagingMixin:
                     f"autofocus stopped at the false end ({fe_info['wd_mm']:.2f} mm, from "
                     f"{fe_info['from_wd_mm']:.2f} mm); refocus in the Phenom UI before running montage {name}"
                 )
+        if self.stroke and self.home is not None:
+            xr, yr = self.stroke["x_m"], self.stroke["y_m"]
+            for ci, cj in {(0, 0), (nx - 1, 0), (0, ny - 1), (nx - 1, ny - 1)}:
+                ox, oy = tile_xy(ci, cj)
+                tx, ty = self.home[0] + ox * 1e-6, self.home[1] + oy * 1e-6
+                if not (xr[0] <= tx <= xr[1] and yr[0] <= ty <= yr[1]):
+                    raise RuntimeError(
+                        f"montage corner tile ({ci + 1}, {cj + 1}) at ({tx * 1e3:.3f}, {ty * 1e3:.3f}) mm is outside "
+                        f"the stage's stroke ([{xr[0] * 1e3:.1f}, {xr[1] * 1e3:.1f}] x "
+                        f"[{yr[0] * 1e3:.1f}, {yr[1] * 1e3:.1f}] mm): fewer tiles, a smaller field, or re-centre the sample"
+                    )
+
+    def _montage_contact_sheet(self, name: str, tiles: dict, raw_metrics: dict, at: dict,
+                               nx: int, ny: int, out: dict) -> None:
+        from . import analysis, render
+        choice, labels = [], {}
+        for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
+            n = j * nx + i + 1
+            mt = raw_metrics.get((i, j)) or analysis.tile_metrics(t)
+            labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} N{mt['snr']:.0f} C{mt['contrast']:.2f} "
+                                 f"F{mt['coverage'] * 100:.0f}%")
+            choice.append({"n": n, "tile": [i, j], "offset_um": at[(i, j)], **mt})
+        try:
+            render.png(self.folder / f"{name}_sheet.png", render.contact_sheet(tiles, nx, ny, labels))
+            out["sheet"] = {"png": f"{name}_sheet.png", "tiles": choice,
+                            "legend": "S sharpness, noise discounted (0 noise or blur, ~0.3 some edges, ~1 dense "
+                                      "crisp detail), N signal to noise (under ~10: mostly noise: more frames or "
+                                      "focus), C contrast (0-1), F coverage (bright material, %); offset_um: the "
+                                      "tile's centre from home (a survey: from the stub's centre)"}
+            noisy = [c["n"] for c in choice if not c.get("clipped") and (c["snr"] < 10 or c["sharpness"] < 0.05)]
+            if len(noisy) > len(choice) // 2:
+                out.setdefault("warnings", []).append(
+                    f"tiles {noisy} are mostly noise or blur (N under 10 or S under 0.05): focus at a smaller field "
+                    "and more frames before choosing regions (2026-12-03, the paper at 5.3 kV)")
+        except Exception as e:  # noqa: BLE001 - the mosaic is the result
+            out.setdefault("warnings", []).append(f"no contact sheet: {type(e).__name__}: {e}")
+
+    def _montage_post_outputs(self, name: str, m: dict, m8, used: dict, pos: dict, order, grid, eds_out, topo,
+                              tiles: dict, tile_hw: tuple, nx: int, ny: int, fw: float, px: float, scale: int,
+                              lo: float, hi: float, flat_inv, tile_gains_map, clip_range, full_wh: list,
+                              geo: dict, relief_src: str, out: dict, files: dict) -> None:
+        from . import analysis, render
+        h, w = tile_hw
+        if scale > 1 and m.get("full_res", True):
+            if max(full_wh) <= _runner_mod().FULL_MAX_PX:
+                try:
+                    t1 = time.monotonic()
+                    full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type,
+                                             inv_map=flat_inv, gains=tile_gains_map, clip_range=clip_range)
+                    render.tiff(self.folder / f"{name}_full.tiff", full)
+                    files["full_tiff"] = f"{name}_full.tiff"
+                    out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.monotonic() - t1, 1)}
+                    del full
+                except MemoryError:
+                    out.setdefault("warnings", []).append("no full-resolution mosaic: not enough memory (the tiles "
+                                                          "are saved)")
+            else:
+                out.setdefault("warnings", []).append(
+                    f"no full-resolution mosaic: {full_wh[0]} x {full_wh[1]} px is over {_runner_mod().FULL_MAX_PX} px (the tiles "
+                    "are saved)")
+        layers = None
+        if eds_out:
+            files.update(eds_out["files"])
+        if eds_out and eds_out.get("_values"):
+            try:
+                from . import overlay
+                idx = overlay.montage_index(m8.shape, pos, order, (h, w), scale, grid["xs"], grid["ys"],
+                                            grid["aw"], grid["ah"])
+                gx, gy = len(grid["xs"]), len(grid["ys"])
+                m8_ov = render.to_u8(render.preview(m8, 2048))
+                ov_sum, layers = overlay.write_montage(
+                    self.folder, name, f"{name} ({self.folder.name})", m8_ov, eds_out["_values"], idx,
+                    f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files,
+                    cell_um=fw * grid["aw"] / gx, quant=eds_out.get("_quant"))
+                if ov_sum:
+                    out["overlay"] = ov_sum
+                overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8_ov, eds_out["_counts"], idx,
+                                     f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files)
+            except Exception as e:  # noqa: BLE001 - the maps stand without their picture
+                out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
+        if relief_src != "none":
+            try:
+                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src, layers, tiles=tiles)
+                files.update(rel.pop("files"))
+                for wn in rel.get("warnings", []):
+                    out.setdefault("warnings", []).append(f"relief: {wn}")
+                out["relief"] = rel
+            except Exception as e:  # noqa: BLE001 - the mosaic is the result
+                out.setdefault("warnings", []).append(f"no 3D relief: {type(e).__name__}: {e}")
+
+    def run_montage(self, name: str, s: dict) -> dict:
+        from . import analysis, plan, render
+        m = s.get("montage") or {}
+        relief_src = m.get("relief", "brightness")
+        if relief_src == "topography" and not (s.get("setup") or {}).get("detector"):
+            if (self.a.viewing_mode().get("detector") or "") in ("Topo", "EastWest", "NorthSouth"):
+                s = {**s, "setup": {**(s.get("setup") or {}), "detector": "All"}}
+        set_, acq = self._prepare(s)
         nx, ny, _ = plan.montage_grid(s, self.prof, live_size_px=acq["size_px"])
         w, h = acq["size_px"]
         ui_y_aspect = (float(h) / float(w)) if (w and h) else None
@@ -288,17 +377,7 @@ class _ImagingMixin:
         f = s.get("focus") if "focus" in s else None
         every = int((f or {}).get("every_n", 0))
         order = [(i if j % 2 == 0 else nx - 1 - i, j) for j in range(ny) for i in range(nx)]       # snake
-        if self.stroke and self.home is not None:
-            xr, yr = self.stroke["x_m"], self.stroke["y_m"]
-            for ci, cj in {(0, 0), (nx - 1, 0), (0, ny - 1), (nx - 1, ny - 1)}:
-                ox, oy = _tile_xy(ci, cj)
-                tx, ty = self.home[0] + ox * 1e-6, self.home[1] + oy * 1e-6
-                if not (xr[0] <= tx <= xr[1] and yr[0] <= ty <= yr[1]):
-                    raise RuntimeError(
-                        f"montage corner tile ({ci + 1}, {cj + 1}) at ({tx * 1e3:.3f}, {ty * 1e3:.3f}) mm is outside "
-                        f"the stage's stroke ([{xr[0] * 1e3:.1f}, {xr[1] * 1e3:.1f}] x "
-                        f"[{yr[0] * 1e3:.1f}, {yr[1] * 1e3:.1f}] mm): fewer tiles, a smaller field, or re-centre the sample"
-                    )
+        self._montage_check_bounds(name, nx, ny, _tile_xy)
         topo = {"NorthSouth": {}, "EastWest": {}} if relief_src == "topography" else None
         grid = self._montage_grid_setup(s, acq, m, sx, sy, fw) if m.get("eds_grid") else None
         tiles, at, shots, raw_exposures, raw_metrics = {}, {}, [], {}, {}
@@ -510,29 +589,7 @@ class _ImagingMixin:
         render.tiff(self.folder / f"{name}.tiff", m8)
         pv = render.preview(m8, 2048)
         render.png(self.folder / f"{name}.png", render.scale_bar(pv, px * scale * m8.shape[1] / pv.shape[1]))
-        # the contact sheet: the tiles as laid out, numbered in reading order, each with its numbers, to choose
-        # regions from in one look (phase 5); each tile's stage offset to go back to it
-        choice, labels = [], {}
-        for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
-            n = j * nx + i + 1
-            mt = raw_metrics.get((i, j)) or analysis.tile_metrics(t)
-            labels[(i, j)] = (n, f"S{mt['sharpness']:.2f} N{mt['snr']:.0f} C{mt['contrast']:.2f} "
-                                 f"F{mt['coverage'] * 100:.0f}%")
-            choice.append({"n": n, "tile": [i, j], "offset_um": at[(i, j)], **mt})
-        try:
-            render.png(self.folder / f"{name}_sheet.png", render.contact_sheet(tiles, nx, ny, labels))
-            out["sheet"] = {"png": f"{name}_sheet.png", "tiles": choice,
-                            "legend": "S sharpness, noise discounted (0 noise or blur, ~0.3 some edges, ~1 dense "
-                                      "crisp detail), N signal to noise (under ~10: mostly noise: more frames or "
-                                      "focus), C contrast (0-1), F coverage (bright material, %); offset_um: the "
-                                      "tile's centre from home (a survey: from the stub's centre)"}
-            noisy = [c["n"] for c in choice if not c.get("clipped") and (c["snr"] < 10 or c["sharpness"] < 0.05)]
-            if len(noisy) > len(choice) // 2:
-                out.setdefault("warnings", []).append(
-                    f"tiles {noisy} are mostly noise or blur (N under 10 or S under 0.05): focus at a smaller field "
-                    "and more frames before choosing regions (2026-12-03, the paper at 5.3 kV)")
-        except Exception as e:  # noqa: BLE001 - the mosaic is the result
-            out.setdefault("warnings", []).append(f"no contact sheet: {type(e).__name__}: {e}")
+        self._montage_contact_sheet(name, tiles, raw_metrics, at, nx, ny, out)
         files = {"tiff": f"{name}.tiff", "png": f"{name}.png", "json": f"{name}.json"}
         # where the mosaic lies on the stage: its top-left corner from tile (0, 0)'s centre (read back) and the fitted
         # positions; a point on any copy of it is gone to by its fractions (images.py)
@@ -545,54 +602,10 @@ class _ImagingMixin:
                                round(self.home[1] * 1e3 + tl_um[1] / 1000.0, 5)],
                "extent_um": [round(full_wh[0] * px, 3), round(full_wh[1] * px, 3)]}
         out["geometry"] = geo
-        # the mosaic at the tiles' own resolution, beside the one capped at 4096 px (2026-12-03: the 100-tile penny
-        # mosaic was 9000 px across at full resolution, its single image 3006 px)
-        if scale > 1 and m.get("full_res", True):
-            if max(full_wh) <= _runner_mod().FULL_MAX_PX:
-                try:
-                    t1 = time.monotonic()
-                    full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type,
-                                             inv_map=flat_inv, gains=tile_gains_map, clip_range=clip_range)
-                    render.tiff(self.folder / f"{name}_full.tiff", full)
-                    files["full_tiff"] = f"{name}_full.tiff"
-                    out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.monotonic() - t1, 1)}
-                    del full
-                except MemoryError:
-                    out.setdefault("warnings", []).append("no full-resolution mosaic: not enough memory (the tiles "
-                                                          "are saved)")
-            else:
-                out.setdefault("warnings", []).append(
-                    f"no full-resolution mosaic: {full_wh[0]} x {full_wh[1]} px is over {_runner_mod().FULL_MAX_PX} px (the tiles "
-                    "are saved)")
-        layers = None
-        if eds_out:
-            files.update(eds_out["files"])
-        if eds_out and eds_out.get("_values"):
-            try:
-                from . import overlay
-                idx = overlay.montage_index(m8.shape, pos, order, (h, w), scale, grid["xs"], grid["ys"],
-                                            grid["aw"], grid["ah"])
-                gx, gy = len(grid["xs"]), len(grid["ys"])
-                m8_ov = render.to_u8(render.preview(m8, 2048))
-                ov_sum, layers = overlay.write_montage(
-                    self.folder, name, f"{name} ({self.folder.name})", m8_ov, eds_out["_values"], idx,
-                    f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files,
-                    cell_um=fw * grid["aw"] / gx, quant=eds_out.get("_quant"))
-                if ov_sum:
-                    out["overlay"] = ov_sum
-                overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8_ov, eds_out["_counts"], idx,
-                                     f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files)
-            except Exception as e:  # noqa: BLE001 - the maps stand without their picture
-                out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
-        if relief_src != "none":
-            try:
-                rel = self._relief(name, m8, topo, pos, (h, w), geo["extent_um"], relief_src, layers, tiles=tiles)
-                files.update(rel.pop("files"))
-                for wn in rel.get("warnings", []):
-                    out.setdefault("warnings", []).append(f"relief: {wn}")
-                out["relief"] = rel
-            except Exception as e:  # noqa: BLE001 - the mosaic is the result
-                out.setdefault("warnings", []).append(f"no 3D relief: {type(e).__name__}: {e}")
+        self._montage_post_outputs(
+            name, m, m8, used, pos, order, grid, eds_out, topo, tiles, (h, w), nx, ny, fw, px, scale,
+            lo, hi, flat_inv, tile_gains_map, clip_range, full_wh, geo, relief_src, out, files,
+        )
         side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
                                            "mosaic_pixel_um": round(px * scale, 5)}, "tiles": shots}
         store.write_json(self.folder / f"{name}.json", side)

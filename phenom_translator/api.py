@@ -654,8 +654,6 @@ def end_survey() -> dict:
     act = survey.active()
     if not act:
         return {"ok": False, "error": "no active survey"}
-    if act.get("state") == "awaiting":
-        return {"ok": False, "error": "the survey is not approved yet"}
     who = act.get("user")
     if who and facility.norm(who) != facility.norm(facility.current_user()) and facility.is_user():
         return {"ok": False, "error": f"the active survey is another account's ({who}): {facility.ASK}"}

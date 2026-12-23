@@ -510,9 +510,8 @@ def _xl36() -> dict:
     for n in range(36):
         r, c = divmod(n, 6)
         out[str(n + 1)] = (c - 2.5, 2.5 - r)
-    letters = {0.5: ("a", [0.5, 2.5, 4.5]), 1.5: ("def", [1.5, 2.5, 3.5]), 2.5: ("ghijk", [0.5, 1.5, 2.5, 3.5, 4.5]),
+    letters = {0.5: ("abc", [0.5, 2.5, 4.5]), 1.5: ("def", [1.5, 2.5, 3.5]), 2.5: ("ghijk", [0.5, 1.5, 2.5, 3.5, 4.5]),
                3.5: ("lmn", [1.5, 2.5, 3.5]), 4.5: ("opq", [0.5, 2.5, 4.5])}
-    letters[0.5] = ("abc", [0.5, 2.5, 4.5])
     for r, (codes, cols) in letters.items():
         for code, c in zip(codes, cols):
             out[code] = (c - 2.5, 2.5 - r)
