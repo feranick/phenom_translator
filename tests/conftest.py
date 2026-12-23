@@ -36,6 +36,8 @@ def env(tmp_path, monkeypatch):
     from phenom_translator import lifecycle
     monkeypatch.setattr(lifecycle, "watch_exit", lambda *a, **k: None)
     monkeypatch.setattr(lifecycle, "watch_parents", lambda *a, **k: None)
+    monkeypatch.setattr(lifecycle.LIFE, "watch_exit", lambda *a, **k: None)
+    monkeypatch.setattr(lifecycle.LIFE, "watch_parents", lambda *a, **k: None)
     yield
     adapter._PPI.clear()
     sys.modules.pop("PyPhenom", None)

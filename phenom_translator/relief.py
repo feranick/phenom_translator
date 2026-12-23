@@ -43,8 +43,12 @@ _gray = analysis.gray
 
 
 def _fit(a, n: int) -> np.ndarray:
-    """At most n points on the longer side (block means)."""
-    return np.asarray(render.preview(_gray(a), n), dtype=float)
+    """At most n points on the longer side (block means, without allocating a full-res float64 pre-copy)."""
+    arr = np.asarray(a)
+    f = int(math.ceil(max(arr.shape[0], arr.shape[1]) / n))
+    if f <= 1:
+        return _gray(arr)
+    return analysis.shrink(arr, f)
 
 
 def smooth(a, r: int) -> np.ndarray:
@@ -119,8 +123,16 @@ def detrend(a) -> np.ndarray:
     return a - (c0 + cx * u[None, :] + cy * v[:, None])
 
 
+def _normal_grads(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Precompute smoothed gradients (gy, gx, |grad|) once per normal tile for both EastWest and NorthSouth."""
+    n = np.asarray(normal, dtype=float)
+    gy, gx = np.gradient(ndimage.gaussian_filter(n, 1.0))
+    return gy, gx, np.hypot(gx, gy)
+
+
 def align_slope(slope: np.ndarray, normal: np.ndarray, det: str, *,
-                min_strength: float = 8.0) -> tuple[np.ndarray, tuple[float, float] | None]:
+                min_strength: float = 8.0,
+                normal_grads: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None) -> tuple[np.ndarray, tuple[float, float] | None]:
     """Align a detrended BSD slope tile (`EastWest`/`NorthSouth`) back onto its matching normal tile's frame.
 
     Between multi-tile montage passes, stage backlash or keyboard-step quantization can shift a difference tile
@@ -128,13 +140,18 @@ def align_slope(slope: np.ndarray, normal: np.ndarray, det: str, *,
     and unsigned `|grad|`) and applies the sub-pixel shift when a sharp peak is found (`strength >= min_strength`).
     """
     s = np.asarray(slope, dtype=float)
-    n = np.asarray(normal, dtype=float)
-    if s.shape != n.shape or min(s.shape) < 32:
-        return s, None
-    gy, gx = np.gradient(ndimage.gaussian_filter(n, 1.0))
+    if normal_grads is not None:
+        gy, gx, gmag = normal_grads
+        if s.shape != gy.shape or min(s.shape) < 32:
+            return s, None
+    else:
+        n = np.asarray(normal, dtype=float)
+        if s.shape != n.shape or min(s.shape) < 32:
+            return s, None
+        gy, gx, gmag = _normal_grads(n)
     signed_ref = (-gx) if det == "EastWest" else (gy if det == "NorthSouth" else None)
     best = analysis.phase_corr(signed_ref, s) if signed_ref is not None else None
-    r_mag = analysis.phase_corr(np.hypot(gx, gy), np.abs(s))
+    r_mag = analysis.phase_corr(gmag, np.abs(s))
     if best is None or r_mag["strength"] > best["strength"]:
         best = r_mag
     dx, dy, strength = float(best["dx"]), float(best["dy"]), float(best["strength"])
@@ -187,9 +204,19 @@ def hillshade(z, extent_um, exaggeration: float = 0.08, az_deg: float = 315.0, a
     return np.clip((-gu * lx - gv * ly + lz) / nrm, 0.0, 1.0)
 
 
+def _texture_u8(texture, max_px: int = 1536) -> np.ndarray:
+    arr = np.asarray(texture)
+    if arr.ndim == 2 and arr.dtype == np.uint8 and max(arr.shape) <= max_px:
+        return arr
+    g = render.to_u8(render.preview(arr, max_px))
+    if g.ndim == 3:
+        g = g[..., :3].mean(axis=-1).astype(np.uint8)
+    return g
+
+
 def shaded(texture, z, extent_um, max_px: int = 1536) -> np.ndarray:
     """The mosaic (8-bit grey) multiplied by its relief's shading: a picture of the 3D view from above."""
-    t = render.to_u8(render.preview(_gray(texture), max_px)).astype(float)
+    t = _texture_u8(texture, max_px).astype(float)
     # gentle: the heights' small bumps (noise, for brightness heights) are not to emboss the picture
     sh = _resample(hillshade(smooth(z, 2), extent_um, exaggeration=0.03), t.shape)
     sh = sh / max(float(np.median(sh)), 1e-6)
@@ -200,7 +227,7 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "", layers:
     """The viewer: one HTML page, the mosaic and the heights inside it. layers (overlay.layers): up to four element
     maps (each 0-1, the grid's own size), their colours and where the grid lies on the texture (rect: u0, v0, u1, v1),
     packed into one RGBA texture (an element a channel) that the shader colours as overlay.compose does."""
-    t = render.to_u8(render.preview(_gray(texture), 1536))
+    t = _texture_u8(texture, 1536)
     png = base64.b64encode(render.png_bytes(t)).decode("ascii")
     zg = _fit(z, GRID) if max(z.shape) > GRID else np.asarray(z, float)
     zh, zw = zg.shape
@@ -330,17 +357,19 @@ const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferDa
 const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([128,128,128,255]));
 for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,v);
-const im=new Image();im.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)};im.src=TEX;
+let raf=0;function needDraw(){if(!raf)raf=requestAnimationFrame(draw)}
+const im=new Image();im.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im);needDraw()};im.src=TEX;
 const U={m:gl.getUniformLocation(pr,'m'),L:gl.getUniformLocation(pr,'L'),mode:gl.getUniformLocation(pr,'mode')};
 const G=n=>gl.getUniformLocation(pr,n);gl.uniform1i(G('t'),0);gl.uniform1i(G('e'),1);gl.uniform1i(G('has'),0);gl.uniform1i(G('pick'),0);
 const LY=C.layers;
+const LR0=LY?Uint8Array.from(atob(LB),c=>c.charCodeAt(0)):null;
 function layers(){if(!LY)return;const on=[0,0,0,0];document.querySelectorAll('[data-l]').forEach(b=>{on[+b.dataset.l]=b.checked?1:0});
 gl.uniform4f(G('on'),on[0],on[1],on[2],on[3]);const o=+$('op').value/100;$('opo').textContent=Math.round(o*100)+' %';gl.uniform1f(G('op'),o);
 gl.uniform1i(G('mixc'),$('lmix').getAttribute('aria-pressed')==='true'?1:0);
 const fl=$('lsm').getAttribute('aria-pressed')==='true'?gl.LINEAR:gl.NEAREST;gl.activeTexture(gl.TEXTURE1);
-gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,fl);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,fl);gl.activeTexture(gl.TEXTURE0)}
-if(LY){const lr=Uint8Array.from(atob(LB),c=>c.charCodeAt(0)),te=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,te);
-gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,LY.nx,LY.ny,0,gl.RGBA,gl.UNSIGNED_BYTE,lr);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,fl);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,fl);gl.activeTexture(gl.TEXTURE0);needDraw()}
+if(LY){const te=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,te);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,LY.nx,LY.ny,0,gl.RGBA,gl.UNSIGNED_BYTE,LR0);
 const fl=LY.nearest?gl.NEAREST:gl.LINEAR;
 for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,fl],[gl.TEXTURE_MAG_FILTER,fl]])gl.texParameteri(gl.TEXTURE_2D,k,v);
 gl.activeTexture(gl.TEXTURE0);gl.uniform1i(G('has'),1);gl.uniform4f(G('rect'),...LY.rect);
@@ -352,7 +381,6 @@ document.querySelectorAll('[data-l]').forEach(b=>b.onchange=layers);$('op').onin
 const PT=LY&&LY.points?LY.points:null,OUT=[...document.querySelectorAll('.el output')],R0=OUT.map(o=>o.textContent);
 let unit='counts',pickAt=null,WT=null,AT=null,NP=0;
 const IX=PT&&LY.index?new Uint16Array(Uint8Array.from(atob(LY.index),c=>c.charCodeAt(0)).buffer):null;
-const LR0=LY?Uint8Array.from(atob(LB),c=>c.charCodeAt(0)):null;
 function qtl(a,p){const s=Float64Array.from(a).sort();if(!s.length)return 0;const x=(s.length-1)*p,i=Math.floor(x);return s[i]+(s[Math.min(i+1,s.length-1)]-s[i])*(x-i)}
 function fmt(x){return x===0?'0':Math.abs(x)>=100?x.toFixed(0):Math.abs(x)>=10?x.toFixed(1):x.toFixed(2)}
 if(PT){const E=PT.elements,els=Object.keys(E);NP=E[els[0]].v.length;WT={};AT={};
@@ -372,7 +400,7 @@ LY.names.forEach((e,k)=>{const a=WT[e]||new Float64Array(NP),lo=qtl(a,.02),hi=qt
 for(let x=0;x<LY.nx*LY.ny;x++){const p=IX?IX[x]:x;if(p>=NP)continue;pk[x*4+k]=Math.round(255*Math.min(1,Math.max(0,(a[p]-lo)/d)))}});upload(pk)}
 else{upload(LR0);LY.names.forEach((e,k)=>{const r=LY.ranges_num&&LY.ranges_num[e];
 OUT[k].textContent=u==='pct'?'0-100 %':u==='cps'&&r?fmt(r[0]/live)+'-'+fmt(r[1]/live)+' /s':R0[k]})}
-if(last>=0)readout(last)}
+if(last>=0)readout(last);needDraw()}
 let last=-1;
 function readout(p){last=p;if(!PT||p<0||p>=NP){tag.textContent='';return}
 const E=PT.elements,live=PT.live_s||1;let s;
@@ -396,7 +424,7 @@ const u=(px[0]+px[1]/255)/255,v=(px[2]+px[3]/255)/255;if(u>1||v>1){readout(-1);r
 const r=LY.rect,qx=(u-r[0])/(r[2]-r[0]),qy=(v-r[1])/(r[3]-r[1]);if(qx<0||qx>1||qy<0||qy>1){readout(-1);return}
 const x=Math.min(LY.nx-1,Math.floor(qx*LY.nx)),y=Math.min(LY.ny-1,Math.floor(qy*LY.ny)),t=y*LY.nx+x;readout(IX?(IX[t]<65535?IX[t]:-1):t)}
 if(PT){document.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>setUnit(b.dataset.u));
-cv.addEventListener('pointermove',e=>{if(!drag){const b=cv.getBoundingClientRect();pickAt=[e.clientX-b.left,e.clientY-b.top]}});
+cv.addEventListener('pointermove',e=>{if(!drag){const b=cv.getBoundingClientRect();pickAt=[e.clientX-b.left,e.clientY-b.top];needDraw()}});
 cv.addEventListener('pointerleave',()=>readout(-1))}
 gl.enable(gl.DEPTH_TEST);
 let dark=C.dark_high,mode=0;
@@ -411,7 +439,7 @@ const dx=C.w_mm/(N-1),dz=C.h_mm/(M-1);
 for(let j=0;j<M;j++)for(let i=0;i<N;i++){const k=j*N+i,l=pos[(j*N+Math.max(i-1,0))*3+1],rr=pos[(j*N+Math.min(i+1,N-1))*3+1],
 u=pos[(Math.max(j-1,0)*N+i)*3+1],d=pos[(Math.min(j+1,M-1)*N+i)*3+1];
 let nx=-(rr-l)/(2*dx),nz=-(d-u)/(2*dz),ny=1,s=Math.hypot(nx,ny,nz);nrm[k*3]=nx/s;nrm[k*3+1]=ny/s;nrm[k*3+2]=nz/s}
-for(const [b_,a_] of [[bp,pos],[bn,nrm],[bh,hv]]){gl.bindBuffer(gl.ARRAY_BUFFER,b_);gl.bufferSubData(gl.ARRAY_BUFFER,0,a_)}}
+for(const [b_,a_] of [[bp,pos],[bn,nrm],[bh,hv]]){gl.bindBuffer(gl.ARRAY_BUFFER,b_);gl.bufferSubData(gl.ARRAY_BUFFER,0,a_)}needDraw()}
 let yaw=.6,pitch=.75,dist=Math.max(C.w_mm,C.h_mm)*1.9,cx=0,cz=0,spin=false;
 function mat(){const w=cv.clientWidth,h=cv.clientHeight,a=w/h,f=1/Math.tan(.3),n=dist*.02,F=dist*10;
 const P=[f/a,0,0,0,0,f,0,0,0,0,(F+n)/(n-F),-1,0,0,2*F*n/(n-F),0];
@@ -421,30 +449,31 @@ const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;
 const V=[xx,yx,zx,0,xy,yy,zy,0,xz,yz,zz,0,-(xx*ex+xy*ey+xz*ez),-(yx*ex+yy*ey+yz*ez),-(zx*ex+zy*ey+zz*ez),1];
 const R=new Array(16).fill(0);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)R[j*4+i]+=P[k*4+i]*V[j*4+k];return R}
 function light(){const az=+$('az').value*Math.PI/180,el=+$('el').value*Math.PI/180;$('azo').textContent=$('az').value+'°';$('elo').textContent=$('el').value+'°';
-gl.uniform3f(U.L,Math.sin(az)*Math.cos(el),Math.sin(el),-Math.cos(az)*Math.cos(el))}
-function draw(){const d=Math.min(devicePixelRatio,2),w=Math.round(cv.clientWidth*d),h=Math.round(cv.clientHeight*d);
+gl.uniform3f(U.L,Math.sin(az)*Math.cos(el),Math.sin(el),-Math.cos(az)*Math.cos(el));needDraw()}
+function draw(){raf=0;const d=Math.min(devicePixelRatio,2),w=Math.round(cv.clientWidth*d),h=Math.round(cv.clientHeight*d);
 if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}gl.viewport(0,0,w,h);gl.clearColor(.043,.047,.055,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
 if(spin)yaw+=.004;gl.uniformMatrix4fv(U.m,false,new Float32Array(mat()));gl.uniform1i(U.mode,mode);
 if(pickAt&&PT){pickPass(w,h);gl.viewport(0,0,w,h);gl.clearColor(.043,.047,.055,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)}
-gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);requestAnimationFrame(draw)}
+gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);if(spin)needDraw()}
 let drag=null;const pts=new Map();
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);drag={x:e.clientX,y:e.clientY,pan:e.button===2||e.shiftKey}});
 cv.addEventListener('pointerup',e=>{pts.delete(e.pointerId);drag=null});
 cv.addEventListener('pointermove',e=>{if(!drag)return;const p=pts.get(e.pointerId);
-if(pts.size===2&&p){const o=[...pts.entries()].find(([k])=>k!==e.pointerId)[1],d0=Math.hypot(p[0]-o[0],p[1]-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);dist*=d0/Math.max(d1,1);pts.set(e.pointerId,[e.clientX,e.clientY]);return}
+if(pts.size===2&&p){const o=[...pts.entries()].find(([k])=>k!==e.pointerId)[1],d0=Math.hypot(p[0]-o[0],p[1]-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);dist*=d0/Math.max(d1,1);pts.set(e.pointerId,[e.clientX,e.clientY]);needDraw();return}
 const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;if(p)pts.set(e.pointerId,[e.clientX,e.clientY]);
-if(drag.pan){const s=dist/cv.clientHeight;cx-=(dx*Math.cos(yaw)+dy*Math.sin(yaw)*0)*s;cz+=dx*Math.sin(yaw)*s;cz-=dy*Math.cos(yaw)*s;cx-=dy*Math.sin(yaw)*s}
-else{yaw-=dx*.006;pitch=Math.min(1.55,Math.max(.05,pitch+dy*.006))}});
-cv.addEventListener('wheel',e=>{e.preventDefault();dist*=Math.exp(e.deltaY*.001)},{passive:false});
+if(drag.pan){const s=dist/cv.clientHeight;cx-=dx*Math.cos(yaw)*s;cz+=dx*Math.sin(yaw)*s;cz-=dy*Math.cos(yaw)*s;cx-=dy*Math.sin(yaw)*s}
+else{yaw-=dx*.006;pitch=Math.min(1.55,Math.max(.05,pitch+dy*.006))}needDraw()});
+cv.addEventListener('wheel',e=>{e.preventDefault();dist*=Math.exp(e.deltaY*.001);needDraw()},{passive:false});
+window.addEventListener('resize',needDraw);
 $('ex').oninput=build;$('sm').oninput=build;$('az').oninput=light;$('el').oninput=light;
 $('up').onclick=()=>{dark=!dark;$('up').setAttribute('aria-pressed',dark);build()};
-document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{mode=+b.dataset.c;document.querySelectorAll('[data-c]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{mode=+b.dataset.c;document.querySelectorAll('[data-c]').forEach(x=>x.setAttribute('aria-pressed',x===b));needDraw()});
 const D=Math.max(C.w_mm,C.h_mm);
-$('vo').onclick=()=>{yaw=.6;pitch=.75;dist=D*1.9;cx=cz=0};$('vt').onclick=()=>{yaw=0;pitch=1.55;dist=D*2;cx=cz=0};$('vl').onclick=()=>{yaw=0;pitch=.2;dist=D*1.8;cx=cz=0};
-$('sp').onclick=()=>{spin=!spin;$('sp').setAttribute('aria-pressed',spin)};
+$('vo').onclick=()=>{yaw=.6;pitch=.75;dist=D*1.9;cx=cz=0;needDraw()};$('vt').onclick=()=>{yaw=0;pitch=1.55;dist=D*2;cx=cz=0;needDraw()};$('vl').onclick=()=>{yaw=0;pitch=.2;dist=D*1.8;cx=cz=0;needDraw()};
+$('sp').onclick=()=>{spin=!spin;$('sp').setAttribute('aria-pressed',spin);needDraw()};
 tag.textContent=C.w_mm.toFixed(2)+' x '+C.h_mm.toFixed(2)+' mm';
-$('up').setAttribute('aria-pressed',dark);build();light();draw();
+$('up').setAttribute('aria-pressed',dark);build();light();needDraw();
 }
 </script></body></html>
 """

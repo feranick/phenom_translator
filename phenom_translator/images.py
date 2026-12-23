@@ -186,6 +186,7 @@ def find_holes(img, mm_per_px: float, hole_d_mm: float = HOLE_D_MM, max_n: int =
     how much darker the disk is than the ring round it; the grooves and labels give weaker ones, which the socket
     match leaves out."""
     import numpy as np
+    from scipy import ndimage
     g = np.asarray(img, float)
     if g.ndim == 3:
         g = g[..., :3].mean(axis=2)
@@ -195,7 +196,7 @@ def find_holes(img, mm_per_px: float, hole_d_mm: float = HOLE_D_MM, max_n: int =
     n_top = min(int(10 * r * r), flat.size)
     top = np.partition(flat, flat.size - n_top)[-n_top:]
     thr = max(8.0, 0.35 * float(np.median(top)))
-    ys, xs = np.nonzero(score > thr)
+    ys, xs = np.nonzero((score > thr) & (score == ndimage.maximum_filter(score, size=3)))
     taken, sep2 = [], (3.0 * r) ** 2
     for i in np.argsort(-score[ys, xs]):
         x, y = int(xs[i]), int(ys[i])

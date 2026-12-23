@@ -12,6 +12,7 @@ stage position from an image position flips y.
 """
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
@@ -25,8 +26,11 @@ def gray(a) -> np.ndarray:
 
 # ---------------------------------------------------------------------------------------------- phase correlation
 
-def _window(h, w):
-    return np.outer(np.hanning(h), np.hanning(w))
+@functools.lru_cache(maxsize=32)
+def _window(h: int, w: int) -> np.ndarray:
+    win = np.outer(np.hanning(h), np.hanning(w))
+    win.flags.writeable = False
+    return win
 
 
 def _upsampled_dft_rfft(R_half: np.ndarray, h: int, w: int, region: int, upsample: int,
@@ -44,10 +48,14 @@ def _upsampled_dft_rfft(R_half: np.ndarray, h: int, w: int, region: int, upsampl
     w_x[0] = 1.0
     if w % 2 == 0:
         w_x[-1] = 1.0
-    Rw = R_half * w_x[None, :]
-    tmp_r = np.dot(ker_y.real.T, Rw.real) - np.dot(ker_y.imag.T, Rw.imag)
-    tmp_i = np.dot(ker_y.real.T, Rw.imag) + np.dot(ker_y.imag.T, Rw.real)
-    return np.dot(tmp_r, ker_x.real) - np.dot(tmp_i, ker_x.imag)
+    ker_x *= w_x[:, None]
+    R_r = np.ascontiguousarray(R_half.real)
+    R_i = np.ascontiguousarray(R_half.imag)
+    ky_r = np.ascontiguousarray(ker_y.real.T)
+    ky_i = np.ascontiguousarray(ker_y.imag.T)
+    tmp_r = np.dot(ky_r, R_r) - np.dot(ky_i, R_i)
+    tmp_i = np.dot(ky_r, R_i) + np.dot(ky_i, R_r)
+    return np.dot(tmp_r, np.ascontiguousarray(ker_x.real)) - np.dot(tmp_i, np.ascontiguousarray(ker_x.imag))
 
 
 def phase_corr(a, b) -> dict:
@@ -70,8 +78,6 @@ def phase_corr(a, b) -> dict:
     sy = float(iy - h if iy > h // 2 else iy)
     sx = float(ix - w if ix > w // 2 else ix)
     up = 20
-    sy = round(sy * up) / up
-    sx = round(sx * up) / up
     region = int(math.ceil(up * 1.5))
     off = region // 2
     cc = _upsampled_dft_rfft(R, h, w, region, up, (off - sy * up, off - sx * up))
@@ -83,7 +89,7 @@ def phase_corr(a, b) -> dict:
 
 def _bin(a, f):
     h, w = a.shape
-    return a[:(h // f) * f, :(w // f) * f].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
+    return a[:(h // f) * f, :(w // f) * f].reshape(h // f, f, w // f, f).mean(axis=(1, 3), dtype=np.float64)
 
 
 def _cross_spectrum(a, b, p):
@@ -123,9 +129,9 @@ def drift_shift(a, b, max_px: int = 256) -> dict:
     is blurred 4 binned pixels (found over the whole field), then refined with a 1.5 pixel blur within 3 pixels of
     that. Returns {dx, dy, strength, bin}: shifts in the original pixels; strength: the peak's height over the
     surface away from it (unrelated images ~4-11; a match higher)."""
-    a, b = gray(a), gray(b)
-    f = max(1, int(math.ceil(max(a.shape) / max_px)))
-    a, b = _bin(a, f), _bin(b, f)
+    a_arr, b_arr = np.asarray(a), np.asarray(b)
+    f = max(1, int(math.ceil(max(a_arr.shape[:2]) / max_px)))
+    a, b = shrink(a_arr, f), shrink(b_arr, f)
     hh, ww = a.shape
     R, f2 = _cross_spectrum(a, b, 0.5)
     r = np.fft.irfft2(R * np.exp(-2 * (math.pi * 4.0) ** 2 * f2), s=(hh, ww))
@@ -156,6 +162,63 @@ def drift_shift(a, b, max_px: int = 256) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------ stitching
+
+def _bridges(n: int, edges: list[tuple[int, int, int]]) -> set[int]:
+    """Iterative Tarjan bridge-finding in O(n + |E|): returns the set of edge IDs whose removal disconnects their
+    endpoints (an edge is checked by the remaining measured overlaps iff its ID is NOT a bridge)."""
+    adj: list[list[tuple[int, int]]] = [[] for _ in range(n)]
+    for eid, u, v in edges:
+        adj[u].append((v, eid))
+        adj[v].append((u, eid))
+    disc = [-1] * n
+    low = [0] * n
+    bridges: set[int] = set()
+    timer = 0
+    for start in range(n):
+        if disc[start] >= 0:
+            continue
+        disc[start] = low[start] = timer
+        timer += 1
+        stack = [[start, -1, 0]]
+        while stack:
+            frame = stack[-1]
+            u, peid, ei = frame[0], frame[1], frame[2]
+            if ei < len(adj[u]):
+                v, eid = adj[u][ei]
+                frame[2] = ei + 1
+                if eid == peid:
+                    continue
+                if disc[v] == -1:
+                    disc[v] = low[v] = timer
+                    timer += 1
+                    stack.append([v, eid, 0])
+                else:
+                    if disc[v] < low[u]:
+                        low[u] = disc[v]
+            else:
+                stack.pop()
+                if peid >= 0:
+                    p = stack[-1][0]
+                    if low[u] < low[p]:
+                        low[p] = low[u]
+                    if low[u] > disc[p]:
+                        bridges.add(peid)
+    return bridges
+
+
+def _slice_tile(img, y0: int, y1: int, x0: int, x1: int, *, inv_map=None, gain: float = 1.0,
+                clip_range: tuple[float, float] | None = None, dtype=np.float64) -> np.ndarray:
+    """Slice a tile region first, then convert only that region to 2D float and apply optional shading/gain/clip."""
+    sub = np.asarray(img)[y0:y1, x0:x1]
+    g = sub.mean(axis=-1, dtype=dtype) if sub.ndim == 3 else np.asarray(sub, dtype=dtype)
+    if inv_map is not None:
+        g = g * inv_map[y0:y1, x0:x1]
+    if gain != 1.0:
+        g = g * gain
+    if clip_range is not None:
+        g = np.clip(g, clip_range[0], clip_range[1])
+    return g
+
 
 def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.0,
            blend_max_px: int | None = None, max_shift_px: float | None = None, flat: bool = True,
@@ -237,33 +300,17 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
         a_, b_ = pos_[tuple(p["a"])], pos_[tuple(p["b"])]
         return math.hypot(b_[0] - a_[0] - p["used"][0], b_[1] - a_[1] - p["used"][1])
 
-    # each measured overlap judged against the positions the others give (leave one out): a false match cannot
-    # pull the fit towards itself and hide, nor make a good neighbour look wrong
-    def linked(skip):
-        # whether the two tiles of pairs[skip] stay joined through the other measured overlaps
-        root = list(range(n))
-        def find(k):
-            while root[k] != k:
-                root[k] = root[root[k]]
-                k = root[k]
-            return k
-        for i, p in enumerate(pairs):
-            if p["measured"] and i != skip:
-                ia, ib = pair_ij[i]
-                root[find(ia)] = find(ib)
-        ia, ib = pair_ij[skip]
-        return find(ia) == find(ib)
-
     P, Ginv = solve_system()
     for _ in range(len(pairs)):
-        # only an overlap the others can check: one that is a tile's last measured link is checked against the
-        # stage alone, by max_shift_px when measured. Exact leave-one-out residual via leverage h_ii = m_i^T G^-1 m_i:
-        # r_(-i) = r_i / (1 - h_ii) (Sherman-Morrison), O(n^3 + P) per iteration instead of O(P^2 n^3).
+        # only an overlap the others can check (i.e. not a bridge in the measured-edge graph): exact leave-one-out
+        # residual via leverage h_ii = m_i^T G^-1 m_i: r_(-i) = r_i / (1 - h_ii) (Sherman-Morrison), O(n^3 + P).
+        meas_edges = [(i, pair_ij[i][0], pair_ij[i][1]) for i, p in enumerate(pairs) if p["measured"]]
+        bridges = _bridges(n, meas_edges)
         devs = []
-        for i, p in enumerate(pairs):
-            if not p["measured"] or not linked(i):
+        for i, ia, ib in meas_edges:
+            if i in bridges:
                 continue
-            ia, ib = pair_ij[i]
+            p = pairs[i]
             h_ii = float(Ginv[ia, ia] + Ginv[ib, ib] - 2.0 * Ginv[ia, ib])
             dx_ = float(P[ib, 0] - P[ia, 0] - p["used"][0])
             dy_ = float(P[ib, 1] - P[ia, 1] - p["used"][1])
@@ -288,48 +335,83 @@ def stitch(tiles: dict, nominal: dict, tile_hw: tuple, min_strength: float = 12.
     ys = [p[1] for p in pos.values()]
     full = max(max(xs) - min(xs) + w, max(ys) - min(ys) + h)
     f = max(1, math.ceil(full / blend_max_px)) if blend_max_px else 1
+    # Evaluate flat-field shading and gain-matching lazily on overlap strips so full-res float64 tile dicts are
+    # never duplicated in memory (5x -> 1x peak RAM on large 4K/8K montages).
+    base_seam = seam_mismatch(tiles, pos, (h, w)) if (flat or len(tiles) >= 2) else 0.0
+    flat_inv = None
     flat_used = False
     if flat:
-        ft = flatten(tiles)
-        if ft is not tiles:
-            before, after = seam_mismatch(tiles, pos, (h, w)), seam_mismatch(ft, pos, (h, w))
+        cand_inv = flatten_map(tiles)
+        if cand_inv is not None:
+            after = seam_mismatch(tiles, pos, (h, w), inv_map=cand_inv)
             # kept only when the overlaps (the same sample seen by two tiles) agree better: a sample whose texture
             # repeats from tile to tile would otherwise pass for shading
-            if after < 0.7 * before:
-                tiles, flat_used = ft, True
+            if after < 0.7 * base_seam:
+                flat_inv, flat_used, base_seam = cand_inv, True, after
     # each tile's own brightness matched to its neighbours' where they overlap (2026-12-03: the 100-tile penny
     # mosaic showed tile-sized bright and dark patches after the flat field). Guard against runaway ramps when
     # intra-tile shading/charging biases every row overlap in one direction (2026-12-22, shale 3D: gains 0..148.9
     # clipped the top half solid white when seam_mismatch ran on unclipped floats).
     gains = None
+    applied_gains = None
+    applied_clip = None
     if len(tiles) >= 2:
-        gm = gain_match(tiles, pos, (h, w))
+        gm = gain_match(tiles, pos, (h, w), inv_map=flat_inv)
         if gm:
             g_lo, g_hi = min(gm.values()), max(gm.values())
             if g_lo >= 0.4 and g_hi <= 2.5:
-                lo_t = float(min(np.asarray(v, dtype=float).min() for v in tiles.values()))
-                hi_t = float(max(np.asarray(v, dtype=float).max() for v in tiles.values()))
-                gt = {k: np.asarray(v, dtype=float) * gm[k] for k, v in tiles.items()}
-                gt_clipped = {k: np.clip(v, lo_t, hi_t) for k, v in gt.items()} if hi_t > lo_t else gt
-                sat_before = float(np.mean([(np.asarray(v, dtype=float) >= hi_t).mean() for v in tiles.values()])) if hi_t > lo_t else 0.0
-                sat_after = float(np.mean([(v >= hi_t).mean() for v in gt.values()])) if hi_t > lo_t else 0.0
-                before, after = seam_mismatch(tiles, pos, (h, w)), seam_mismatch(gt_clipped, pos, (h, w))
-                if after < 0.9 * before and (sat_after - sat_before) <= 0.05:
-                    tiles = gt_clipped
+                lo_t, hi_t = float("inf"), float("-inf")
+                for v in tiles.values():
+                    if flat_inv is not None:
+                        tv = _slice_tile(v, 0, h, 0, w, inv_map=flat_inv, dtype=np.float32)
+                        lo_t = min(lo_t, float(tv.min()))
+                        hi_t = max(hi_t, float(tv.max()))
+                    else:
+                        arr = np.asarray(v)
+                        tv = arr.mean(axis=-1, dtype=np.float32) if arr.ndim == 3 else arr
+                        lo_t = min(lo_t, float(tv.min()))
+                        hi_t = max(hi_t, float(tv.max()))
+                clip_r = (lo_t, hi_t) if hi_t > lo_t else None
+                sat_before = 0.0
+                sat_after = 0.0
+                if hi_t > lo_t:
+                    n_t = len(tiles)
+                    for k, v in tiles.items():
+                        tv = _slice_tile(v, 0, h, 0, w, inv_map=flat_inv, dtype=np.float32) if flat_inv is not None else (
+                            np.asarray(v).mean(axis=-1, dtype=np.float32) if np.asarray(v).ndim == 3 else np.asarray(v)
+                        )
+                        sat_before += float((tv >= hi_t).mean()) / n_t
+                        gk = gm[k]
+                        sat_after += float((tv >= (hi_t / max(gk, 1e-12))).mean()) / n_t
+                after = seam_mismatch(tiles, pos, (h, w), inv_map=flat_inv, gains=gm, clip_range=clip_r)
+                if after < 0.9 * base_seam and (sat_after - sat_before) <= 0.05:
+                    applied_gains = gm
+                    applied_clip = clip_r
                     gains = [round(g_lo, 3), round(g_hi, 3)]
     if f > 1:
-        small = {k: shrink(v, f) for k, v in tiles.items()}
+        small = {}
+        for k, v in tiles.items():
+            if flat_inv is None and applied_gains is None:
+                small[k] = shrink(v, f)
+            else:
+                tv = _slice_tile(v, 0, h, 0, w, inv_map=flat_inv,
+                                 gain=applied_gains[k] if applied_gains else 1.0,
+                                 clip_range=applied_clip, dtype=np.float32)
+                small[k] = _bin(tv, f)
         mosaic = blend(small, {k: (v[0] / f, v[1] / f) for k, v in pos.items()}, small[keys[0]].shape)
     else:
-        mosaic = blend(tiles, pos, (h, w))
+        mosaic = blend(tiles, pos, (h, w), inv_map=flat_inv, gains=applied_gains, clip_range=applied_clip)
     return {"mosaic_scale": f, "flat_field": flat_used, "gains": gains, "tiles": tiles, "pos": pos,
-            "rejected_pairs": sum(1 for p in pairs if p.get("rejected")), "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
+            "flat_inv": flat_inv, "tile_gains_map": applied_gains, "clip_range": applied_clip,
+            "rejected_pairs": sum(1 for p in pairs if p.get("rejected")),
+            "positions": {f"{k[0]},{k[1]}": [round(v[0], 2), round(v[1], 2)] for k, v in pos.items()},
             "pairs": pairs, "mosaic": mosaic,
             "residual_px": round(max((r for r, p in zip(res, pairs) if p["measured"]), default=0.0), 3),
             "measured_pairs": sum(1 for p in pairs if p["measured"]), "all_pairs": len(pairs)}
 
 
-def gain_match(tiles: dict, pos: dict, tile_hw: tuple, *, max_pair_ratio: float = 3.0) -> dict:
+def gain_match(tiles: dict, pos: dict, tile_hw: tuple, *, max_pair_ratio: float = 3.0,
+               inv_map: np.ndarray | None = None) -> dict:
     """A brightness gain per tile that makes neighbouring tiles agree where they overlap: the log of each overlap's
     mean ratio, solved by least squares for all tiles together (their geometric mean held at 1). Skips near-black
     overlaps (< 2% of peak) and extreme ratio outliers (> max_pair_ratio) so dark/charging strips cannot inject
@@ -337,7 +419,10 @@ def gain_match(tiles: dict, pos: dict, tile_hw: tuple, *, max_pair_ratio: float 
     h, w = tile_hw
     keys = sorted(tiles)
     idx = {k: n for n, k in enumerate(keys)}
-    peak = max((float(gray(t).max()) for t in tiles.values()), default=0.0)
+    if inv_map is not None:
+        peak = max((float(_slice_tile(t, 0, h, 0, w, inv_map=inv_map, dtype=np.float32).max()) for t in tiles.values()), default=0.0)
+    else:
+        peak = max((float(np.asarray(t).max()) for t in tiles.values()), default=0.0)
     floor = max(1e-9, 0.02 * peak)
     rows, rhs = [], []
     touched = [False] * len(keys)
@@ -350,8 +435,10 @@ def gain_match(tiles: dict, pos: dict, tile_hw: tuple, *, max_pair_ratio: float 
             y0, y1 = max(0, dy), min(h, h + dy)
             if x1 - x0 < 8 or y1 - y0 < 8:
                 continue
-            ma = float(gray(tiles[k])[y0:y1, x0:x1].mean())
-            mb = float(gray(tiles[nb])[y0 - dy:y1 - dy, x0 - dx:x1 - dx].mean())
+            sa = _slice_tile(tiles[k], y0, y1, x0, x1, inv_map=inv_map, dtype=np.float64)
+            sb = _slice_tile(tiles[nb], y0 - dy, y1 - dy, x0 - dx, x1 - dx, inv_map=inv_map, dtype=np.float64)
+            ma = float(sa.mean())
+            mb = float(sb.mean())
             if ma < floor or mb < floor:
                 continue
             ratio = mb / ma
@@ -378,7 +465,8 @@ def gain_match(tiles: dict, pos: dict, tile_hw: tuple, *, max_pair_ratio: float 
 
 
 def blend_to(tiles: dict, pos: dict, tile_hw: tuple, lo: float, hi: float, dtype=np.uint16,
-             rows: int = 1024) -> np.ndarray:
+             rows: int = 1024, *, inv_map: np.ndarray | None = None,
+             gains: dict | None = None, clip_range: tuple[float, float] | None = None) -> np.ndarray:
     """The mosaic at the tiles' own resolution, as blend() makes it, scaled lo..hi to the range of dtype; built a
     band of rows at a time, so that the memory needed is the output and one band (a 100-tile mosaic of 1024 px
     tiles is about 9000 px square)."""
@@ -403,10 +491,12 @@ def blend_to(tiles: dict, pos: dict, tile_hw: tuple, lo: float, hi: float, dtype
             a0, a1 = max(y, s0), min(y + h, s1)
             if a0 >= a1:
                 continue
-            g = np.asarray(img, dtype=np.float32)
-            g = g.mean(axis=-1) if g.ndim == 3 else g
-            r_ = ramp[a0 - y:a1 - y]
-            acc[a0 - s0:a1 - s0, x:x + w] += g[a0 - y:a1 - y] * r_
+            r0, r1 = a0 - y, a1 - y
+            g = _slice_tile(img, r0, r1, 0, w, inv_map=inv_map,
+                            gain=gains[k] if gains else 1.0,
+                            clip_range=clip_range, dtype=np.float32)
+            r_ = ramp[r0:r1]
+            acc[a0 - s0:a1 - s0, x:x + w] += g * r_
             ws[a0 - s0:a1 - s0, x:x + w] += r_
         band = acc / np.maximum(ws, 1e-9)
         out[s0:s1] = np.clip((band - lo) / span * top, 0, top).astype(dtype)
@@ -425,7 +515,8 @@ def _crop_pair(a, b, sx, sy):
     return a[ay:ay + h, ax:ax + w], b[by:by + h, bx:bx + w]
 
 
-def seam_mismatch(tiles: dict, pos: dict, tile_hw: tuple) -> float:
+def seam_mismatch(tiles: dict, pos: dict, tile_hw: tuple, *, inv_map: np.ndarray | None = None,
+                  gains: dict | None = None, clip_range: tuple[float, float] | None = None) -> float:
     """How much neighbouring tiles disagree in brightness where they overlap (the same sample seen twice): the ratio
     of the two tiles' profiles across the overlap (column means for neighbours side by side, row means for those one
     above the other), as the mean of |log ratio| plus its spread (a seam's step, and the gradient that radial shading
@@ -441,8 +532,10 @@ def seam_mismatch(tiles: dict, pos: dict, tile_hw: tuple) -> float:
             y0, y1 = max(0, dy), min(h, h + dy)
             if x1 - x0 < 8 or y1 - y0 < 8:
                 continue
-            a = gray(tiles[k])[y0:y1, x0:x1]
-            b = gray(tiles[nb])[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+            a = _slice_tile(tiles[k], y0, y1, x0, x1, inv_map=inv_map,
+                            gain=gains[k] if gains else 1.0, clip_range=clip_range, dtype=np.float64)
+            b = _slice_tile(tiles[nb], y0 - dy, y1 - dy, x0 - dx, x1 - dx, inv_map=inv_map,
+                            gain=gains[nb] if gains else 1.0, clip_range=clip_range, dtype=np.float64)
             ax_ = 0 if nb[0] != k[0] else 1           # side by side: profile along x (column means)
             pa, pb = np.maximum(a.mean(axis=ax_), 1e-9), np.maximum(b.mean(axis=ax_), 1e-9)
             r = np.log(pa / pb)
@@ -450,22 +543,18 @@ def seam_mismatch(tiles: dict, pos: dict, tile_hw: tuple) -> float:
     return float(np.mean(out)) if out else 0.0
 
 
-def flatten(tiles: dict) -> dict:
-    """The detector's shading taken out: each tile's brightness normalised, their mean over all tiles smoothed into
-    a shading map (the sample's own features average out over tiles), and every tile divided by it. Few tiles or
-    a flat shading: unchanged."""
+def flatten_map(tiles: dict) -> np.ndarray | None:
+    """Estimate the inverse shading map (float32) across tiles without duplicating full-res tiles in memory.
+    Returns None when there are fewer than 4 tiles, mismatched shapes, or shading is already flat (< 2%)."""
     if len(tiles) < 4:
-        return tiles
-    g = {k: gray(v) for k, v in tiles.items()}
-    shape = next(iter(g.values())).shape
-    if any(v.shape != shape for v in g.values()):
-        return tiles
-    # Shrink before stacking/median: the cubic fit runs on a ~64 x 64 grid, so stacking full-res float64 tiles
-    # would allocate hundreds of MB only to average them down immediately.
+        return None
+    shape = np.asarray(next(iter(tiles.values()))).shape[:2]
+    if any(np.asarray(v).shape[:2] != shape for v in tiles.values()):
+        return None
     f = max(1, min(shape) // 64)
     small_norm = []
-    for v in g.values():
-        sv = shrink(v, f) if f > 1 else v
+    for v in tiles.values():
+        sv = shrink(v, f)
         small_norm.append(sv / max(float(sv.mean()), 1e-9))
     small = np.median(np.stack(small_norm), axis=0) if len(small_norm) <= 64 else np.mean(np.stack(small_norm), axis=0)
     hs, ws = small.shape
@@ -481,17 +570,32 @@ def flatten(tiles: dict) -> dict:
         shade += c * (V ** j)[:, None] * (U ** i)[None, :]
     shade /= float(shade.mean())
     if float(shade.max() - shade.min()) < 0.02:
+        return None
+    return (1.0 / np.clip(shade, 0.2, None)).astype(np.float32)
+
+
+def flatten(tiles: dict) -> dict:
+    """The detector's shading taken out: each tile's brightness normalised, their mean over all tiles smoothed into
+    a shading map (the sample's own features average out over tiles), and every tile divided by it. Few tiles or
+    a flat shading: unchanged."""
+    inv = flatten_map(tiles)
+    if inv is None:
         return tiles
-    inv = 1.0 / np.clip(shade, 0.2, None)
-    return {k: v * inv for k, v in g.items()}
+    return {k: gray(v) * inv for k, v in tiles.items()}
 
 
 def shrink(a, f: int) -> np.ndarray:
     """An image f times smaller (block means)."""
-    return _bin(gray(a), f)
+    arr = np.asarray(a)
+    if arr.ndim == 3:
+        arr = arr.mean(axis=-1, dtype=np.float64)
+    if f <= 1:
+        return np.asarray(arr, dtype=np.float64)
+    return _bin(arr, f)
 
 
-def blend(tiles: dict, pos: dict, tile_hw: tuple) -> np.ndarray:
+def blend(tiles: dict, pos: dict, tile_hw: tuple, *, inv_map: np.ndarray | None = None,
+          gains: dict | None = None, clip_range: tuple[float, float] | None = None) -> np.ndarray:
     """The tiles placed at their positions, overlaps feathered (weights falling to the tile edges)."""
     h, w = tile_hw
     xs = [p[0] for p in pos.values()]
@@ -505,8 +609,9 @@ def blend(tiles: dict, pos: dict, tile_hw: tuple) -> np.ndarray:
                     np.minimum(np.arange(w) + 1, np.arange(w)[::-1] + 1)).astype(np.float32)
     for k, img in tiles.items():
         x, y = int(round(pos[k][0] - x0)), int(round(pos[k][1] - y0))
-        g = np.asarray(img, dtype=np.float32)
-        g = g.mean(axis=-1) if g.ndim == 3 else g
+        g = _slice_tile(img, 0, h, 0, w, inv_map=inv_map,
+                        gain=gains[k] if gains else 1.0,
+                        clip_range=clip_range, dtype=np.float32)
         acc[y:y + h, x:x + w] += g * ramp
         wsum[y:y + h, x:x + w] += ramp
     out = acc / np.maximum(wsum, 1e-9)
@@ -582,7 +687,6 @@ def separate(mask: np.ndarray, min_diameter_px: float) -> tuple[np.ndarray, int]
     scratch across the field stays one region (and touches the edge). Regions with no marker keep their own label.
     2026-12-09 at the XL: baking soda as a packed layer, its grains touching, counted 69 'particles' on 17 % of
     the image (the crystals cover most of it); scikit-image's watershed, as the common recipe."""
-    from scipy import ndimage
     from skimage.morphology import h_maxima
     from skimage.segmentation import watershed
     comp, nc = ndimage.label(mask)
@@ -611,9 +715,17 @@ def separate(mask: np.ndarray, min_diameter_px: float) -> tuple[np.ndarray, int]
     out = np.where(rest, 0, ws)
     rl, nr = ndimage.label(rest)
     out = np.where(rl > 0, rl + nm, out)
-    _, inv = np.unique(out, return_inverse=True)       # consecutive labels, 0 the background
-    out = inv.reshape(out.shape)
-    return out.astype(np.int64), int(out.max())
+    max_lbl = int(out.max())
+    if max_lbl > 0:
+        present = np.bincount(out.ravel(), minlength=max_lbl + 1) > 0
+        present[0] = False
+        lut = np.zeros(max_lbl + 1, dtype=np.int64)
+        n_lbl = int(present.sum())
+        lut[present] = np.arange(1, n_lbl + 1, dtype=np.int64)
+        out = lut[out]
+    else:
+        n_lbl = 0
+    return out.astype(np.int64, copy=False), n_lbl
 
 
 BLOB_MIN = 0.35
@@ -733,6 +845,17 @@ def exposure(img) -> dict | None:
     return {"saturated": round(float(np.mean(g >= top)), 4), "black": round(float(np.mean(g <= 0)), 4)}
 
 
+def _hist_median(d: np.ndarray, nbins: int) -> float:
+    cnt = np.bincount(d.ravel(), minlength=nbins)
+    cdf = np.cumsum(cnt)
+    n = int(cdf[-1])
+    if n == 0:
+        return 0.0
+    m1 = int(np.searchsorted(cdf, (n - 1) // 2 + 1))
+    m2 = int(np.searchsorted(cdf, n // 2 + 1))
+    return 0.5 * (m1 + m2)
+
+
 def tile_metrics(img) -> dict:
     """Numbers that help choose among tiles (phase 5's contact sheet), each discounting the pixel noise (2026-12-03:
     the noise of an unfocused paper overview at 5.3 kV scored as sharp as crisp tiles):
@@ -740,31 +863,46 @@ def tile_metrics(img) -> dict:
     taken out (0 noise or blur; ~0.3 some edges; ~1 dense crisp detail); snr: the contrast against the binned noise
     (under ~10: mostly noise); contrast ((p99 - p1) of the binned tile / the full scale); coverage (the fraction above
     Otsu's threshold: bright material on a dark substrate)."""
-    integer = np.asarray(img).dtype.kind in "ui"
-    a = gray(img).astype(float)
-    if a.size == 0 or min(a.shape) < 16:
+    raw = np.asarray(img)
+    integer = raw.dtype.kind in "ui"
+    if raw.size == 0 or raw.ndim < 2 or min(raw.shape[:2]) < 16:
         return {"sharpness": 0.0, "snr": 0.0, "contrast": 0.0, "coverage": 0.0}
-    full = 255.0 if a.max() <= 255 else 65535.0
+    fast_u = integer and raw.ndim == 2 and raw.dtype in (np.uint8, np.uint16)
+    a = raw if fast_u else gray(raw)
+    a_max = float(a.max())
+    a_min = float(a.min())
+    full = 255.0 if a_max <= 255 else 65535.0
     # analysis.gray() returns float64 even for uint8/uint16 tiles; whole-count arrays > 1 still have 1-count rounding
     # and hard 0/full clipping, so apply the same quantization floor and clipping guard (2026.12.22.6).
-    is_counts = integer or (a.max() > 1.0 and bool(np.all(a == np.floor(a))))
+    is_counts = integer or (a_max > 1.0 and bool(np.all(a == np.floor(a))))
     k = 4
     h, w = a.shape
-    b = a[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean(axis=(1, 3))
+    hk, wk = h // k * k, w // k * k
+    if h // k >= 2 and w // k >= 2:
+        # Single scan of a: even/odd line bins give both binned noise and exact 4x4 block mean b = 0.5 * (ev + od)
+        ev = a[0:hk:2, :wk].reshape(h // k, k // 2, w // k, k).mean(axis=(1, 3), dtype=np.float64)
+        od = a[1:hk:2, :wk].reshape(h // k, k // 2, w // k, k).mean(axis=(1, 3), dtype=np.float64)
+        b = 0.5 * (ev + od)
+    else:
+        ev = od = None
+        b = a[:hk, :wk].reshape(h // k, k, w // k, k).mean(axis=(1, 3), dtype=np.float64)
     # the noise from neighbours on both axes, the larger: along a scan line neighbours share noise (M11 at the XL,
     # 2026-12-04: pure noise at WD 3.3 mm, correlated 0.27 along the line, scored sharpness 1.7, sharper than the
     # carbon it left; between lines it is independent)
-    sig = 1.4826 * max(float(np.median(np.abs(np.diff(a, axis=1)))),
-                       float(np.median(np.abs(np.diff(a, axis=0))))) / math.sqrt(2.0)
+    if fast_u:
+        nbins = 256 if a.dtype == np.uint8 else 65536
+        dx = np.maximum(a[:, 1:], a[:, :-1]) - np.minimum(a[:, 1:], a[:, :-1])
+        dy = np.maximum(a[1:, :], a[:-1, :]) - np.minimum(a[1:, :], a[:-1, :])
+        med_d = max(_hist_median(dx, nbins), _hist_median(dy, nbins))
+    else:
+        med_d = max(float(np.median(np.abs(np.diff(a, axis=1)))),
+                    float(np.median(np.abs(np.diff(a, axis=0)))))
+    sig = 1.4826 * med_d / math.sqrt(2.0)
     if is_counts:
         # at least the rounding to whole counts (2026-12-03: 8-frame W images, most neighbours equal: noise 0, snr 1e11)
         sig = max(sig, 1.0 / math.sqrt(12.0))
     sb = sig / k
-    if h // k >= 2 and w // k >= 2:
-        # the binned noise measured: the bins of the even lines against those of the odd lines (the same detail,
-        # independent noise): along-the-line correlation leaves more noise in a bin than sig / k
-        ev = a[0:h // k * k:2, :w // k * k].reshape(h // k, k // 2, w // k, k).mean(axis=(1, 3))
-        od = a[1:h // k * k:2, :w // k * k].reshape(h // k, k // 2, w // k, k).mean(axis=(1, 3))
+    if ev is not None:
         sb = max(sb, 1.4826 * float(np.median(np.abs(ev - od))) / 2.0)
     lo, hi = np.percentile(b, [1, 99])
     spread = max(float(hi - lo), 1e-9)
@@ -775,7 +913,7 @@ def tile_metrics(img) -> dict:
     # check at the Phenom's false end was 62 % white; with most neighbours equal there the noise read as none and the
     # noise as detail: 0.91); scored 0, the share said
     if integer:
-        clipped = float(max((a >= a.max()).mean(), (a <= a.min()).mean()))
+        clipped = float(max((a >= a_max).mean(), (a <= a_min).mean()))
     elif is_counts:
         clipped = float(max((a >= full).mean(), (a <= 0.0).mean()))
     else:
@@ -794,12 +932,12 @@ def tile_metrics(img) -> dict:
 def outline(img, lab: np.ndarray, keep: set) -> np.ndarray:
     """An RGB copy of the image with the kept particles' outlines in colour."""
     a = gray(img)
-    a = (a - a.min()) / max(float(np.ptp(a)), 1e-9)
-    rgb = np.stack([a, a, a], axis=-1)
+    g8 = np.clip((a - a.min()) / max(float(np.ptp(a)), 1e-9) * 255.0, 0, 255).astype(np.uint8)
+    rgb = np.stack([g8, g8, g8], axis=-1)
     m = np.isin(lab, list(keep)) if keep else np.zeros(lab.shape, bool)
     edge = m & ~(np.roll(m, 1, 0) & np.roll(m, -1, 0) & np.roll(m, 1, 1) & np.roll(m, -1, 1))
-    rgb[edge] = [1.0, 0.35, 0.0]
-    return (rgb * 255).astype(np.uint8)
+    rgb[edge] = [255, 89, 0]
+    return rgb
 
 
 # ----------------------------------------------------------------------------------------------------- grid period

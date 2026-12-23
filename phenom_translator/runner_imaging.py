@@ -399,7 +399,9 @@ class _ImagingMixin:
                     raw_exposures[(i, j)] = ex_t
                 if mt is not None:
                     raw_metrics[(i, j)] = mt
-                tiles[(i, j)] = analysis.gray(res["array"])
+                arr_t = np.asarray(res["array"])
+                # Keep native 2D uint8/uint16 tiles in memory (8x/4x less RAM than float64 on large montages)
+                tiles[(i, j)] = arr_t if (arr_t.ndim == 2 and arr_t.dtype in (np.uint8, np.uint16)) else analysis.gray(arr_t)
                 if n == 0 and ny > 1 and not grid:
                     ah, aw = res["array"].shape[:2]
                     if aw > 0 and ah > 0 and (ah / aw) < (fh / fw) - 0.015:
@@ -499,6 +501,9 @@ class _ImagingMixin:
         mosaic = st.pop("mosaic")
         scale = st.pop("mosaic_scale")
         used, pos = st.pop("tiles"), st.pop("pos")
+        flat_inv = st.pop("flat_inv", None)
+        tile_gains_map = st.pop("tile_gains_map", None)
+        clip_range = st.pop("clip_range", None)
         lo, hi = float(min(t.min() for t in tiles.values())), float(max(t.max() for t in tiles.values()))
         m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if hi <= 255 else \
             np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535).astype(np.uint16)
@@ -546,7 +551,8 @@ class _ImagingMixin:
             if max(full_wh) <= _runner_mod().FULL_MAX_PX:
                 try:
                     t1 = time.monotonic()
-                    full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type)
+                    full = analysis.blend_to(used, pos, (h, w), lo, hi, m8.dtype.type,
+                                             inv_map=flat_inv, gains=tile_gains_map, clip_range=clip_range)
                     render.tiff(self.folder / f"{name}_full.tiff", full)
                     files["full_tiff"] = f"{name}_full.tiff"
                     out["full_res"] = {"px": full_wh, "pixel_um": round(px, 5), "seconds": round(time.monotonic() - t1, 1)}
@@ -567,13 +573,14 @@ class _ImagingMixin:
                 idx = overlay.montage_index(m8.shape, pos, order, (h, w), scale, grid["xs"], grid["ys"],
                                             grid["aw"], grid["ah"])
                 gx, gy = len(grid["xs"]), len(grid["ys"])
+                m8_ov = render.to_u8(render.preview(m8, 2048))
                 ov_sum, layers = overlay.write_montage(
-                    self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_values"], idx,
+                    self.folder, name, f"{name} ({self.folder.name})", m8_ov, eds_out["_values"], idx,
                     f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files,
                     cell_um=fw * grid["aw"] / gx, quant=eds_out.get("_quant"))
                 if ov_sum:
                     out["overlay"] = ov_sum
-                overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8, eds_out["_counts"], idx,
+                overlay.write_counts(self.folder, name, f"{name} ({self.folder.name})", m8_ov, eds_out["_counts"], idx,
                                      f"{nx} x {ny} tiles of {gx} x {gy} points", geo["extent_um"], files)
             except Exception as e:  # noqa: BLE001 - the maps stand without their picture
                 out.setdefault("warnings", []).append(f"no element overlay: {type(e).__name__}: {e}")
@@ -748,7 +755,20 @@ class _ImagingMixin:
                 except Exception as e:  # noqa: BLE001 - kept in memory for the relief
                     self.log(f"{tn}: TIFF not saved ({type(e).__name__}: {e})")
                 if res.get("array") is not None:
-                    got[(i, j)] = analysis.gray(res["array"])
+                    arr_d = np.asarray(res["array"])
+                    # Keep native 2D uint8/uint16 (and pre-shrink 4K/8K topo tiles on capture so large 3D runs
+                    # never hold full-res float64 copies of both slope passes before _relief downsamples to <=1024 px)
+                    s_cap = topo.get("_shrink")
+                    if s_cap is None:
+                        s_cap = max(1, int(max(arr_d.shape[:2]) // 1536))
+                        if s_cap > 1:
+                            topo["_shrink"] = s_cap
+                    if s_cap and s_cap > 1:
+                        got[(i, j)] = analysis.shrink(arr_d, s_cap).astype(np.float32)
+                    elif arr_d.ndim == 2 and arr_d.dtype in (np.uint8, np.uint16):
+                        got[(i, j)] = arr_d
+                    else:
+                        got[(i, j)] = analysis.gray(arr_d).astype(np.float32)
                 k += 1
                 self.state(point=len(order) + k, points=3 * len(order))
         return t_img
@@ -767,17 +787,25 @@ class _ImagingMixin:
                 raise RuntimeError("the NorthSouth or EastWest images of some tiles were not readable")
             xs = [p_[0] for p_ in pos.values()]
             ys = [p_[1] for p_ in pos.values()]
-            f = max(1, math.ceil(max(max(xs) - min(xs) + w, max(ys) - min(ys) + h) / 1024))
-            sp = {k: (v[0] / f, v[1] / f) for k, v in pos.items()}
+            s_cap = int(topo.get("_shrink") or 1)
+            f_raw = max(1, math.ceil(max(max(xs) - min(xs) + w, max(ys) - min(ys) + h) / 1024))
+            f_rem = max(1, math.ceil(f_raw / s_cap))
+            f_eff = s_cap * f_rem
+            sp = {k: (v[0] / f_eff, v[1] / f_eff) for k, v in pos.items()}
+            # Precompute shrunk normal tile gradients once per tile (shared across EastWest & NorthSouth alignment)
+            norm_grads = {}
+            if tiles:
+                for k, tv in tiles.items():
+                    norm_grads[k] = relief._normal_grads(analysis.shrink(tv, f_eff))
             mos = {}
             for det in dets:
                 # each tile's own offset and tilt taken out (its contrast, and the detector's view across the
                 # field), and aligned back to its matching normal tile so multi-pass stage scatter leaves no seams
                 small = {}
                 for k, v in topo[det].items():
-                    sk = relief.detrend(analysis.shrink(v, f))
-                    if tiles and k in tiles:
-                        sk, _ = relief.align_slope(sk, analysis.shrink(tiles[k], f), det)
+                    sk = relief.detrend(analysis.shrink(v, f_rem))
+                    if k in norm_grads:
+                        sk, _ = relief.align_slope(sk, None, det, normal_grads=norm_grads[k])
                     small[k] = sk
                 mos[det] = analysis.blend(small, sp, next(iter(small.values())).shape)
                 pv_det = render.to_u8(render.preview(mos[det], 1536))
@@ -817,7 +845,8 @@ class _ImagingMixin:
         np.save(self.folder / f"{name}_heights.npy", z)                  # for phnt overlay (2026.12.05.5)
         files["heights_npy"] = f"{name}_heights.npy"
         render.png(self.folder / f"{name}_height.png", render.scale_bar(relief.height_image(z), extent_um[0] / z.shape[1]))
-        pv = relief.shaded(m8, z, extent_um)
+        tex_1536 = relief._texture_u8(m8, 1536)
+        pv = relief.shaded(tex_1536, z, extent_um)
         render.png(self.folder / f"{name}_relief.png", render.scale_bar(pv, extent_um[0] / pv.shape[1]))
         note = None
         if layers:
@@ -828,7 +857,7 @@ class _ImagingMixin:
                      "quantification.")
                     + (" " + extra["one_direction"][0].upper() + extra["one_direction"][1:] + "."
                        if extra.get("one_direction") else ""))
-        html = relief.page(m8, z, extent_um, f"{name} ({self.folder.name})", source, note=note, layers=layers)
+        html = relief.page(tex_1536, z, extent_um, f"{name} ({self.folder.name})", source, note=note, layers=layers)
         (self.folder / f"{name}_3d.html").write_text(html, encoding="utf-8")
         files.update(relief_png=f"{name}_relief.png", height_png=f"{name}_height.png", html=f"{name}_3d.html")
         return {"source": source, "files": files, **extra,

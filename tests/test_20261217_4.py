@@ -175,9 +175,24 @@ def test_phnt_view_is_a_command():
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY") and os.name != "nt", reason="no display")
-def test_phnt_view_checks_and_opens(capsys):                      # pragma: no cover - needs a display
-    assert cli.main(["view", "--check"]) == 0 and "can run" in capsys.readouterr().out
-    assert cli.main(["view", "--close-after", "1"]) == 0
+def test_phnt_view_checks_and_opens():                             # pragma: no cover - needs a display
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = str(Path(__file__).resolve().parents[1])
+
+    def _run_cli(*argv: str) -> subprocess.CompletedProcess:
+        code = (
+            f"import sys; sys.path.insert(0, {root!r}); "
+            f"from phenom_translator import cli; sys.exit(cli.main({list(argv)!r}))"
+        )
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ))
+
+    chk = _run_cli("view", "--check")
+    assert chk.returncode == 0 and "can run" in chk.stdout, (chk.returncode, chk.stdout, chk.stderr)
+    opn = _run_cli("view", "--close-after", "1")
+    assert opn.returncode == 0, (opn.returncode, opn.stdout, opn.stderr)
     assert not (config.out_dir() / V.RECORD).exists()             # its record gone with it
 
 

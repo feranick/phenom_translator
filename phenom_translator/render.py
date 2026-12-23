@@ -39,7 +39,7 @@ def preview(a, max_px: int = 1024) -> np.ndarray:
     if n <= 1:
         return a
     h, w = (a.shape[0] // n) * n, (a.shape[1] // n) * n
-    b = a[:h, :w].astype(np.float64).reshape(h // n, n, w // n, n, *a.shape[2:]).mean(axis=(1, 3))
+    b = a[:h, :w].reshape(h // n, n, w // n, n, *a.shape[2:]).mean(axis=(1, 3), dtype=np.float64)
     return b.astype(a.dtype) if a.dtype.kind in "ui" else b
 
 

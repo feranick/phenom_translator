@@ -360,15 +360,26 @@ def background(y, e, mn_fwhm_ev: float = 130.0, width: float = 1.5) -> np.ndarra
     quiet = r < 3.0 * np.sqrt(bg + 1.0)
     half = np.maximum(2, np.round(2.0 * fwhm(e, mn_fwhm_ev) / disp)).astype(int)
     grid = np.arange(0, n, 4)
-    med = []
-    for i in grid:
-        a, b = max(0, i - half[i]), min(n, i + half[i] + 1)
-        q = r[a:b][quiet[a:b]]
-        med.append(float(np.median(q)) if q.size >= 3 else 0.0)
-    med = np.array(med)
+    if grid.size:
+        H = int(half[grid].max())
+        r_quiet = np.where(quiet, r, np.nan)
+        pad = np.pad(r_quiet, H, mode="constant", constant_values=np.nan)
+        W = np.lib.stride_tricks.sliding_window_view(pad, 2 * H + 1)[grid]
+        offs = np.abs(np.arange(-H, H + 1))
+        win = np.where(offs[None, :] <= half[grid][:, None], W, np.nan)
+        s = np.sort(win, axis=1)
+        cnt = np.isfinite(s).sum(axis=1)
+        med = np.zeros(grid.size, dtype=float)
+        ok = cnt >= 3
+        if np.any(ok):
+            rows = np.flatnonzero(ok)
+            c = cnt[ok]
+            med[ok] = 0.5 * (s[rows, (c - 1) // 2] + s[rows, c // 2])
+    else:
+        med = np.zeros(0, dtype=float)
     # the lift is the noise's bias, a fraction of its spread: capped there so that crowded peaks (L lines of the
     # transition metals) do not lift the background into themselves
-    return bg + np.clip(np.interp(np.arange(n), grid, med), 0.0, 1.5 * np.sqrt(bg + 1.0))
+    return bg + np.clip(np.interp(np.arange(n), grid, med), 0.0, 1.5 * np.sqrt(bg + 1.0)) if grid.size else bg
 
 
 def peaks(spec: dict, bg=None, z_min: float = 6.0, e_min: float = 200.0, corr=None) -> list:
@@ -387,15 +398,20 @@ def peaks(spec: dict, bg=None, z_min: float = 6.0, e_min: float = 200.0, corr=No
     half = np.maximum(1, np.round(0.6 * fwhm(e, mn) / disp)).astype(int)
     cn, cy = np.concatenate([[0.0], np.cumsum(net)]), np.concatenate([[0.0], np.cumsum(y)])
     n = len(y)
+    if n < 3:
+        return []
     lo, hi = np.clip(np.arange(n) - half, 0, n), np.clip(np.arange(n) + half + 1, 0, n)
     S = cn[hi] - cn[lo]
     N = cy[hi] - cy[lo]
     zz = S / np.sqrt(N + 1.0)
+    cand = (e >= e_min) & (e <= e_max) & (zz >= z_min)
+    cand[0] = False
+    cand[-1] = False
+    cand[1:-1] &= (S[1:-1] >= S[:-2]) & (S[1:-1] >= S[2:])
     out = []
-    for i in range(1, n - 1):
-        if e[i] < e_min or e[i] > e_max or zz[i] < z_min:
-            continue
-        h = half[i]
+    for i in np.flatnonzero(cand):
+        i = int(i)
+        h = int(half[i])
         a, b = max(0, i - h), min(n, i + h + 1)
         if S[i] < S[a:b].max():
             continue
@@ -403,13 +419,24 @@ def peaks(spec: dict, bg=None, z_min: float = 6.0, e_min: float = 200.0, corr=No
         c = float(e[i])
         for _ in range(2):
             w = 0.5 * float(fwhm(c, mn))
-            sel = (e >= c - w) & (e <= c + w)
-            wt = np.clip(net[sel], 0, None)
-            if wt.sum() > 0:
-                c = float((e[sel] * wt).sum() / wt.sum())
+            if disp > 0:
+                lo_i = int(np.searchsorted(e, c - w, side="left"))
+                hi_i = int(np.searchsorted(e, c + w, side="right"))
+                e_sl, net_sl = e[lo_i:hi_i], net[lo_i:hi_i]
+            else:
+                sel = (e >= c - w) & (e <= c + w)
+                e_sl, net_sl = e[sel], net[sel]
+            wt = np.clip(net_sl, 0.0, None)
+            ws = float(wt.sum())
+            if ws > 0:
+                c = float(np.dot(e_sl, wt) / ws)
         f = float(fwhm(c, mn))
-        sel = (e >= c - 1.2 * f) & (e <= c + 1.2 * f)
-        area = float(net[sel].sum())
+        if disp > 0:
+            lo_a = int(np.searchsorted(e, c - 1.2 * f, side="left"))
+            hi_a = int(np.searchsorted(e, c + 1.2 * f, side="right"))
+            area = float(net[lo_a:hi_a].sum())
+        else:
+            area = float(net[(e >= c - 1.2 * f) & (e <= c + 1.2 * f)].sum())
         if area <= 0:
             continue
         out.append({"energy_ev": round(float(_correct(c, corr)), 1), "area": round(area, 1),
@@ -613,19 +640,46 @@ def _basis(e: np.ndarray, ev_per_ch: float, kv: float, mn: float, elements, corr
     return fams, sel, cols_T
 
 
+def _nnls_from_gram(H: np.ndarray, g: np.ndarray, A_b) -> np.ndarray:
+    """Solve min_{x>=0} ||Ax - b||^2 via K x K normal equations H = A^T A, g = A^T b.
+    Uses Cholesky H = L L^T for both the KKT-exact unconstrained fast path (when x >= 0) and K x K nnls(L^T, L^-1 g),
+    falling back to full nnls(A, b) whenever H is singular or poorly conditioned."""
+    k = H.shape[0]
+    if k == 0:
+        return np.zeros(0, dtype=float)
+    try:
+        L = np.linalg.cholesky(H)
+        diag = np.diag(L)
+        dmax = float(diag.max())
+        if dmax > 0.0 and float(diag.min()) > 1e-6 * dmax:
+            c = np.linalg.solve(L, g)
+            x = np.linalg.solve(L.T, c)
+            if np.all(x >= 0.0) and np.all(np.isfinite(x)):
+                return x
+            coef, _ = nnls(L.T, c, maxiter=50 * max(k, 1))
+            return coef
+    except np.linalg.LinAlgError:
+        pass
+    A, b = A_b() if callable(A_b) else A_b
+    coef, _ = nnls(A, b, maxiter=50 * max(k, 1))
+    return coef
+
+
 def _nnls_active(G: np.ndarray, t: np.ndarray, wts: np.ndarray, *, need_cov: bool = True):
     """Weighted non-negative linear least squares (scipy.optimize.nnls, Lawson-Hanson: the exact solution; until
     2026.12.08.7 negative families were dropped and the rest refitted). The covariance is the unconstrained one of
     the families left above zero."""
     ncols = G.shape[1]
     A = G * wts[:, None]
-    coef, _ = nnls(A, t * wts, maxiter=50 * max(ncols, 1))
+    b = t * wts
+    H = np.dot(A.T, A)                                  # np.dot avoids Apple Silicon Accelerate matmul FPU flags
+    g = np.dot(A.T, b)
+    coef = _nnls_from_gram(H, g, (A, b))
     active = [k for k in range(ncols) if coef[k] > 0]
     cov = None
     if need_cov and active:
-        Aa = A[:, active]
         try:
-            cov = np.linalg.inv(np.dot(Aa.T, Aa))       # np.dot avoids Apple Silicon Accelerate matmul FPU flags
+            cov = np.linalg.inv(H[np.ix_(active, active)])
         except np.linalg.LinAlgError:
             cov = None
     return coef, active, cov
@@ -650,7 +704,11 @@ def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0, _col_cac
     G = cols_T[sel]
     t = (y - bg)[sel]
     wts = 1.0 / np.sqrt(np.maximum(y[sel], 1.0))
-    coef, active, cov = _nnls_active(G, t, wts, need_cov=True)
+    active_ch = G.max(axis=1) > 1e-12
+    if np.any(active_ch):
+        coef, active, cov = _nnls_active(G[active_ch], t[active_ch], wts[active_ch], need_cov=True)
+    else:
+        coef, active, cov = np.zeros(G.shape[1], dtype=float), [], None
     model = bg + np.dot(cols_T, coef)                   # np.dot avoids Apple Silicon Accelerate matmul FPU flags
     r = ((y - model)[sel] * wts) ** 2
     res["model"] = model
@@ -667,7 +725,9 @@ def fit(spec: dict, elements, bg=None, corr=None, e_min: float = 200.0, _col_cac
 
 def fit_batch(cube: dict, total: dict, elements, bg_sum, corr=None, e_min: float = 200.0) -> dict:
     """Fit many grid/montage point spectra sharing the same energy axis, kV, and element list: builds the Gaussian
-    basis once and skips per-point covariance and model reconstruction. Returns {element: {key: max_family_net}}."""
+    basis once, forms K x K normal equations in batched BLAS calls, takes the KKT-exact unconstrained fast path
+    whenever all coefficients are >= 0, and solves K x K Cholesky-reduced NNLS otherwise. Returns
+    {element: {key: max_family_net}}."""
     names = list(elements)
     out = {el: {} for el in names}
     if not cube or not names:
@@ -689,23 +749,55 @@ def fit_batch(cube: dict, total: dict, elements, bg_sum, corr=None, e_min: float
             for el in names:
                 out[el][key] = 0.0
         return out
-    G = G[active_ch]
+    G = np.ascontiguousarray(G[active_ch], dtype=float)
+    m_ch, n_fam = G.shape
+    G_pairs = np.ascontiguousarray((G[:, :, None] * G[:, None, :]).reshape(m_ch, n_fam * n_fam))
     bg_sel = np.asarray(bg_sum, dtype=float)[sel_idx]
     tot_counts = max(float(np.asarray(total["counts"], dtype=float).sum()), 1.0)
     fam_els = [el for el, _, _ in fams]
-    for key, c in cube.items():
-        y = np.asarray(c, dtype=float)
-        y_sel = y[sel_idx]
-        scale = float(y.sum()) / tot_counts
-        wts = 1.0 / np.sqrt(np.maximum(y_sel, 1.0))
-        coef, _, _ = _nnls_active(G, y_sel - bg_sel * scale, wts, need_cov=False)
-        best: dict[str, float] = {}
-        for el, val in zip(fam_els, coef):
-            v = round(float(val), 1)
-            if v > best.get(el, 0.0):
-                best[el] = v
-        for el in names:
-            out[el][key] = best.get(el, 0.0)
+    keys = list(cube.keys())
+    chunk = 256
+    for start in range(0, len(keys), chunk):
+        ckeys = keys[start:start + chunk]
+        B = len(ckeys)
+        Y = np.empty((B, m_ch), dtype=float)
+        scales = np.empty(B, dtype=float)
+        for r, key in enumerate(ckeys):
+            y = np.asarray(cube[key], dtype=float)
+            Y[r] = y[sel_idx]
+            scales[r] = float(y.sum()) / tot_counts
+        W2 = 1.0 / np.maximum(Y, 1.0)
+        T = Y - scales[:, None] * bg_sel[None, :]
+        # np.dot avoids Apple Silicon Accelerate matmul FPU flags
+        H_all = np.dot(W2, G_pairs).reshape(B, n_fam, n_fam)
+        g_all = np.dot(T * W2, G)
+        try:
+            L_all = np.linalg.cholesky(H_all)
+            diag_all = np.diagonal(L_all, axis1=1, axis2=2)
+            dmax_all = diag_all.max(axis=1)
+            well_cond = (dmax_all > 0.0) & (diag_all.min(axis=1) > 1e-6 * dmax_all)
+            c_all = np.linalg.solve(L_all, g_all[..., None])[..., 0]
+            x_all = np.linalg.solve(np.swapaxes(L_all, 1, 2), c_all[..., None])[..., 0]
+        except np.linalg.LinAlgError:
+            L_all = c_all = x_all = None
+            well_cond = np.zeros(B, dtype=bool)
+        for r, key in enumerate(ckeys):
+            if well_cond[r]:
+                xr = x_all[r]
+                if np.all(xr >= 0.0) and np.all(np.isfinite(xr)):
+                    coef = xr
+                else:
+                    coef, _ = nnls(L_all[r].T, c_all[r], maxiter=50 * max(n_fam, 1))
+            else:
+                w = np.sqrt(W2[r])
+                coef = _nnls_from_gram(H_all[r], g_all[r], (G * w[:, None], T[r] * w))
+            best: dict[str, float] = {}
+            for el, val in zip(fam_els, coef):
+                v = round(float(val), 1)
+                if v > best.get(el, 0.0):
+                    best[el] = v
+            for el in names:
+                out[el][key] = best.get(el, 0.0)
     return out
 
 
@@ -1214,26 +1306,33 @@ def _locate(y, e, ref, lines, mn, span: float = 50.0):
     f = float(fwhm(ref, mn))
     sel = (e >= ref - 1.5 * f - span) & (e <= ref + 1.5 * f + span)
     ee, yy = e[sel], y[sel]
+    if ee.size == 0:
+        return ref
     wt = 1.0 / np.sqrt(np.maximum(yy, 1.0))
     ywt = yy * wt
     c1 = wt
     c2 = (ee - ref) * wt
     ls = [(x, w, float(fwhm(x, mn)) / 2.3548) for _, x, w in lines if abs(x - ref) <= 2.0 * f]
+    # Orthonormalize constant linear-background subspace span(c1, c2) once so all candidate shifts evaluate via a
+    # single vectorized orthogonal projection instead of calling lstsq 58 times per line.
+    n1 = float(np.linalg.norm(c1))
+    q1 = c1 / n1 if n1 > 0.0 else c1
+    v2 = c2 - float(np.dot(q1, c2)) * q1
+    n2 = float(np.linalg.norm(v2))
+    Q = np.column_stack([q1, v2 / n2]) if n2 > 1e-12 else q1[:, None]
+    y_perp = ywt - np.dot(Q, np.dot(Q.T, ywt))
+    y_perp_norm2 = float(np.dot(y_perp, y_perp))
 
     def _eval(shifts):
-        chi = np.empty(len(shifts), dtype=float)
-        A = np.empty((len(ee), 3), dtype=float)
-        A[:, 1] = c1
-        A[:, 2] = c2
-        for idx, d in enumerate(shifts):
-            g = np.zeros_like(ee)
-            for x, w, s in ls:
-                g += w * np.exp(-0.5 * ((ee - (x + d)) / s) ** 2)
-            A[:, 0] = g * wt
-            coef, *_ = np.linalg.lstsq(A, ywt, rcond=None)
-            r = ywt - A @ coef
-            chi[idx] = float(r @ r)
-        return chi
+        G_mat = np.zeros((len(shifts), ee.size), dtype=float)
+        for x, w, s in ls:
+            G_mat += w * np.exp(-0.5 * ((ee[None, :] - (x + shifts[:, None])) / s) ** 2)
+        G_mat *= wt[None, :]
+        G_perp = G_mat - np.dot(np.dot(G_mat, Q), Q.T)
+        dot_gy = np.dot(G_perp, y_perp)
+        norm2_g = np.sum(G_perp * G_perp, axis=1)
+        proj = np.where(norm2_g > 1e-30, (dot_gy * dot_gy) / np.maximum(norm2_g, 1e-30), 0.0)
+        return np.maximum(0.0, y_perp_norm2 - proj)
 
     coarse = np.arange(-span, span + 0.25, 2.5)
     c0 = float(coarse[int(np.argmin(_eval(coarse)))])
