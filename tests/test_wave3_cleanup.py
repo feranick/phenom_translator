@@ -81,10 +81,12 @@ def test_plan_estimates_accuracy_for_curve_topo_and_light_elements():
                                          "eds": {"live_s": 5, "repeats": 2}}, prof)
     assert "spectra" in e_le["parts_s"] and "images" not in e_le["parts_s"] and "moves" not in e_le["parts_s"]
 
-    # stage_repeatability respects custom offset_um
-    e_small = plan.estimate("calibration", {"kind": "calibration", "calibration": {"target": "stage_repeatability", "repeats": 5, "offset_um": 100}}, prof)
-    e_large = plan.estimate("calibration", {"kind": "calibration", "calibration": {"target": "stage_repeatability", "repeats": 5, "offset_um": 2000}}, prof)
-    assert e_large["parts_s"]["moves"] > e_small["parts_s"]["moves"]
+    # stage_repeatability respects the study's distance_um (2026.12.22.12: .11 read offset_um, not a field)
+    def rep(**c):
+        return plan.estimate("calibration", {"kind": "calibration", "calibration": {
+            "target": "stage_repeatability", "repeats": 5, **c}}, prof)["parts_s"]["moves"]
+    assert rep(distance_um=2000) > rep(distance_um=100)
+    assert rep() == rep(distance_um=1000.0)                      # the default the format and the runner use
 
 
 def test_runner_sed_share_and_cli_parser(monkeypatch):

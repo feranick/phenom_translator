@@ -186,6 +186,7 @@ class FakeUiBackend:
         self.calls.append(("set_hfw", {"hfw_m": hfw_m}))
         if self.state["operational_mode"] != "LiveSem":
             raise RuntimeError("not in LiveSem")
+        # Pure HFW range roughly 3 um .. 2500 um (depends slightly on WD)
         lo, hi = 3e-6, 2500e-6
         if not lo <= hfw_m <= hi:
             raise RuntimeError(f"HFW {hfw_m * 1e6:.1f} um out of range ({lo * 1e6:.1f}-{hi * 1e6:.1f} um)")
@@ -232,21 +233,28 @@ class FakeUiBackend:
         self._last_fei_size_px = [int(w), int(h)]
         px_m = self.state["hfw_m"] / float(w)
         px_um = px_m * 1e6
+        # Continuous world-coordinate sample texture (shifted by physical stage with stage_angle_deg rotation!)
+        # so real analysis.stitch() phase correlation and calibration:grid stage-axis checks work end-to-end.
         rng = np.random.default_rng(1000 + self._seq)
         yy, xx = np.mgrid[0:h, 0:w]
         ux = (xx - w / 2.0) * px_um
-        uy = -(yy - h / 2.0) * px_um
+        uy = -(yy - h / 2.0) * px_um  # stage +y is up in the image
         th = math.radians(self.stage_angle_deg)
         ct, st_ = math.cos(th), math.sin(th)
         sx_um, sy_um = self._phys_m[0] * 1e6, self._phys_m[1] * 1e6
+        # Rotate stage displacement into image coordinates
         wx = ux + (sx_um * ct - sy_um * st_)
         wy = uy + (sx_um * st_ + sy_um * ct)
+        # Non-periodic multi-scale features (strong unique phase correlation peak for stitch/repeatability)
+        # plus bright circular particles for particle segmentation
         base = (
             65.0
             + 20.0 * np.sin(2 * np.pi * wx / 173.0) * np.cos(2 * np.pi * wy / 137.0)
             + 16.0 * np.sin(2 * np.pi * (wx * 0.71 + wy * 0.70) / 89.0)
             + 14.0 * np.cos(2 * np.pi * (wx * 0.43 - wy * 0.90) / 53.0)
         )
+        # Deterministic scatter of smooth raised dome particles in sample coordinates
+        # (separate smooth height surface `height` so EastWest/NorthSouth render true physical slopes!)
         height = 10.0 * np.sin(2 * np.pi * wx / 240.0) * np.cos(2 * np.pi * wy / 190.0)
         for px0, py0, rad in (
             (180.0, -110.0, 26.0), (490.0, -240.0, 32.0), (260.0, -290.0, 22.0),
@@ -259,6 +267,8 @@ class FakeUiBackend:
             height[mask] += 40.0 * np.sqrt(np.maximum(0.0, 1.0 - r2[mask] / (rad ** 2)))
         det_now = self.state["detector"]
         if det_now in ("Topo", "EastWest", "NorthSouth"):
+            # Physical Pure BSD dial slope (verified 2026-12-21 on BRKRSPC-SEM2):
+            #   0° = NorthSouth (+dz/dv, top lit), 45° = top-left lit, 90° = left lit (+dz/du), 270° = EastWest (-dz/du)
             gy, gx = np.gradient(height)
             ang = self.state.get("topo_angle_deg")
             if ang is None:
@@ -273,6 +283,7 @@ class FakeUiBackend:
         databar = np.full((dh, w), 20, dtype=np.uint8)
         full = np.vstack([img, databar])
 
+        # Closed-loop FeiImage anchor update (same logic as WinPureBackend)
         fx, fy = self._phys_m[0], self._phys_m[1]
         if self._has_fei_anchor:
             self.state["stage_m"] = [fx, fy]

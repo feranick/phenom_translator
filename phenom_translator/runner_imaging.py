@@ -251,6 +251,8 @@ class _ImagingMixin:
         return fw, fw * h / w
 
     def _montage_check_bounds(self, name: str, nx: int, ny: int, tile_xy) -> None:
+        # Abort before acquiring a defocused montage if an earlier focus study in this request hit autofocus_false_end_mm
+        # on an instrument without direct_wd recovery (e.g. Phenom Pure UI hitting 3.3 mm, 2026-12-22 mosquito run).
         if not profile.cap(self.prof, "direct_wd") and getattr(self, "_autofocus_false_end", None):
             fe_info = self._autofocus_false_end
             wd_now_mm = float(self.a.wd()["wd_m"]) * 1e3
@@ -274,6 +276,8 @@ class _ImagingMixin:
     def _montage_contact_sheet(self, name: str, tiles: dict, raw_metrics: dict, at: dict,
                                nx: int, ny: int, out: dict) -> None:
         from . import analysis, render
+        # the contact sheet: the tiles as laid out, numbered in reading order, each with its numbers, to choose
+        # regions from in one look (phase 5); each tile's stage offset to go back to it
         choice, labels = [], {}
         for (i, j), t in sorted(tiles.items(), key=lambda kv_: (kv_[0][1], kv_[0][0])):
             n = j * nx + i + 1
@@ -302,6 +306,8 @@ class _ImagingMixin:
                               geo: dict, relief_src: str, out: dict, files: dict) -> None:
         from . import analysis, render
         h, w = tile_hw
+        # the mosaic at the tiles' own resolution, beside the one capped at 4096 px (2026-12-03: the 100-tile penny
+        # mosaic was 9000 px across at full resolution, its single image 3006 px)
         if scale > 1 and m.get("full_res", True):
             if max(full_wh) <= _runner_mod().FULL_MAX_PX:
                 try:

@@ -516,6 +516,7 @@ def _check_capabilities(kind, s, setup, acq, eds, mgrid, prof, errors):
 
 def _check_beam_and_acquire(kind, setup, acq, sensitive, prof, errors, warnings):
     lim, rng = prof["limits"], prof["ranges"]
+    # beam settings against the caps a person set
     if "topo" in setup:
         pure_ui = not profile_mod.cap(prof, "sed") and "Topo" in _detectors(prof)
         if pure_ui:
@@ -541,12 +542,14 @@ def _check_beam_and_acquire(kind, setup, acq, sensitive, prof, errors, warnings)
     if sensitive and "kv" not in setup:
         warnings.append(f"sensitive sample without setup.kv: the instrument's kV is used if within "
                         f"limits.kv_max_sensitive ({lim['kv_max_sensitive']} kV), otherwise the study stops")
+    # one image's time: a STOP may have to wait for an image being acquired (Q24)
     if kind in ("image", "montage", "series", "calibration", "particles") and acq:
         t = plan.image_s({**acq, "size_px": acq.get("size_px") or [1024, 1024]}, prof)
         cap = lim.get("image_s_max", 120.0)
         if t > cap:
             errors.append(f"one image takes about {t:.0f} s, above limits.image_s_max = {cap:g} s (a STOP may wait "
                           "for it): fewer frames, a smaller size or a shorter dwell")
+    # image geometry
     if "hfw_um" in acq and "pixel_um" in acq:
         errors.append("acquire: give hfw_um or pixel_um, not both")
     size = acq.get("size_px") or BLOCKS["acquire"]["size_px"].default
@@ -725,8 +728,10 @@ def _cross_checks(kind, s, prof, errors, warnings):
         warnings.append("no eds block: defaults apply (2 s live, one spectrum per point)")
         eds = {}
     size = _check_beam_and_acquire(kind, setup, acq, sensitive, prof, errors, warnings)
+    # EDS
     if eds is not None:
         _check_eds_block(kind, s, setup, acq, eds, mgrid, sensitive, size, prof, errors, warnings)
+    # kind-specific
     if kind == "move":
         _check_move(s, lim, errors)
     elif kind == "montage":

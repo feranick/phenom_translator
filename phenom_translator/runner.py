@@ -1472,7 +1472,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def _capture_as_found(self) -> None:
         self.found = self.a.as_found()
         self.results["as_found"] = self.found
-        # under the NavCam the stage reads one fixed position, not the sample's (J5, 2026-12-01)
+        # under the NavCam the stage reads one fixed position, not the sample's (J5, 2026-12-01: (0.007,
+        # -0.014) mm there, (-0.107, 7.661) mm under the SEM for the same spot): the start is taken under the SEM
         self.home = list(self.found.get("stage_m") or [0.0, 0.0]) if self.found.get("device") != "NavCam" else None
         self._cb_detector = self.found.get("detector")
         if self.found.get("device") == "Sem" and self.found.get("stage_m"):
@@ -1541,12 +1542,16 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def _handle_stop(self, e: Stop) -> str:
         p = self._partial
         if p and p["name"] not in self.results.get("studies", {}):
+            # J4: a points study stopped part way keeps the points it finished: ok for what it saved
+            # (2026.12.10.5: counted as stopped, not failed; ok when at least one point was saved)
             pts = list(p["points"])
             self.results.setdefault("studies", {})[p["name"]] = {
                 "ok": bool(pts), "kind": p["kind"], "stopped": True, "setup": p["setup"],
                 "points": pts, "points_done": len(pts), "of": p["of"],
                 "files": {"png": [x["files"].get("png") for x in pts if (x.get("files") or {}).get("png")]}}
         elif self._current and self._current[0] not in self.results.get("studies", {}):
+            # stopped before its first point (during the switch, the focus...): it still says so, and what it
+            # saved meanwhile (a focus check's image), instead of vanishing from the results (2026.12.10.5)
             name, kind, t0 = self._current
             self.results.setdefault("studies", {})[name] = {
                 "ok": False, "kind": kind, "stopped": True, "points_done": 0, "of": self._planned(name),
@@ -1554,6 +1559,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         final = ("refused" if isinstance(e, Refused) else
                  "not_confirmed" if "answered No" in str(e) or "no answer" in str(e) else "stopped")
         if final == "stopped":
+            # the studies a STOP kept from starting say so, as in labt's template (2026.12.12.1): a request's
+            # results list all its studies, and the panel's "stopped" counts them
             done = self.results.setdefault("studies", {})
             for name in study_order(self.studies):
                 if name not in done:
@@ -1579,6 +1586,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self.watch_end()
         self.results["exclusive"] = exclusive
         self.results["watchdog"] = dict(self._watch_info)
+        # the watchdog reads the mode: without its connection the time is not known (None), not 0
         self.results["beam_on_s"] = round(self.beam_on_s, 1) if self._watch_info["reads"] else None
         self.results["seconds"] = round(time.monotonic() - self._started_mono, 1)
         self.results["acquisition_s"] = {k: round(v, 1) for k, v in self.acq_s.items()}
@@ -1593,13 +1601,13 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     r["session_ended_during_run"] = sed
         store.write_json(self.folder / "results.json", self.results)
         try:
-            (self.folder / "partial_results.json").unlink()
+            (self.folder / "partial_results.json").unlink()        # only for a runner that is ended
         except OSError:
             pass
         from . import facility
         facility.record_usage(facility.request_usage(self.folder, self.req, self.results, final))
         if self.survey_id and self.a is not None:
-            try:
+            try:                       # the Phenom's standby timer restarted for the next request (long runs)
                 self.a.keep_awake()
             except Exception:  # noqa: BLE001
                 pass
@@ -1629,7 +1637,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         final = "failed"
         exclusive = False
         try:
-            self.state(state="starting", pid=os.getpid(), pid_started=started_at())
+            self.state(state="starting", pid=os.getpid(), pid_started=started_at())   # a reused pid told apart
             self.a = adapter.get()
             if self.req.get("survey_new"):
                 final = self.approve_survey()
@@ -1645,11 +1653,15 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             policy = confirm_policy()
             self.results["confirm_policy"] = policy
             if self.survey_id:
+                # inside an approved survey: the operator's Yes was given once for it (run_studies checked this
+                # request against it)
                 self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": f"survey {self.survey_id}"}]
             elif policy == "request":
                 self.confirm(names)
             woke = names[0] if self.studies[names[0]].get("kind") == "wake" else None
             if woke:
+                # before anything is read: in Standby the settings do not read (GetHFWRange fails)
+                # always asked (tier 3), with PHNT_CONFIRM=never too, when there is something to wake
                 if (policy == "study" or (policy == "never" and self._waking)) and not self.survey_id:
                     self.confirm([woke])
                 self.state(state="running", study=woke, index=1, of=len(names), question=None)

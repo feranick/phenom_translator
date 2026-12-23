@@ -168,8 +168,8 @@ def estimate(kind: str, s: dict, prof: dict) -> dict:
         c = s.get("calibration") or {}
         t = c.get("target")
         if t == "stage_repeatability":
-            off = float(c.get("offset_um", 500.0))
-            parts["moves"] = 2 * c.get("repeats", 5) * move_s(off, prof)
+            dist = float(c.get("distance_um", 1000.0))     # the study's own field and default (format, runner)
+            parts["moves"] = 2 * c.get("repeats", 5) * move_s(dist, prof)
             parts["images"] = (2 * c.get("repeats", 5) + 1) * image_s(acq, prof)
         elif t in ("eds_energy", "light_elements"):
             parts["spectra"] = spectrum_s(eds or {"live_s": 10, "repeats": 3}, prof)
