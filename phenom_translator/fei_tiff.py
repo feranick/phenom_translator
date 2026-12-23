@@ -263,19 +263,20 @@ def read_fei_tiff(path: str | Path, *, crop: bool = True, meta: dict | None = No
     import numpy as np
 
     p = Path(path)
+    is_tiff = p.suffix.lower() in (".tif", ".tiff")
     xml_text = None
     arr = None
     try:
         from PIL import Image
         with Image.open(str(p)) as im:
-            if meta is None:
+            if is_tiff and meta is None:
                 raw = getattr(im, "tag_v2", None)
                 if raw is not None and FEI_TAG in raw:
                     xml_text = _decode_tag(raw.get(FEI_TAG))
             arr = np.asarray(im)
     except Exception:  # noqa: BLE001
         arr = None
-    if arr is None or (meta is None and not xml_text):
+    if is_tiff and (arr is None or (meta is None and not xml_text)):
         import tifffile
         with tifffile.TiffFile(str(p)) as tf:
             page = tf.pages[0]
@@ -290,6 +291,8 @@ def read_fei_tiff(path: str | Path, *, crop: bool = True, meta: dict | None = No
                     from PIL import Image
                     with Image.open(str(p)) as im:
                         arr = np.asarray(im)
+    if arr is None:
+        raise ValueError(f"could not decode image {p}")
     parsed = dict(meta) if meta is not None else (parse_fei_xml(xml_text) if xml_text else {})
     full_shape = list(arr.shape)
     out_arr = crop_databar(arr, parsed) if crop else arr

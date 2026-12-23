@@ -134,6 +134,26 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         ctx.publish(pub)
         return res
 
+    def v_acquire_navcam(ctx):
+        since = time.time()
+        clear_abort(folder)
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "AcquireNavCamImage", "busy": "acquiring"})
+        res = backend.acquire_navcam(
+            abort_check=lambda: abort_requested(folder, since) is not None,
+            publish=ctx.publish,
+            timeout_s=max(15.0, ctx.remaining()),
+        )
+        base = backend.cached_state() if hasattr(backend, "cached_state") else None
+        pub = dict(base) if isinstance(base, dict) else {}
+        pub.update({
+            "instrument_mode": "Operational",
+            "operational_mode": "LiveNavCam",
+            "sem_mode": "Blank",
+            "busy": None,
+        })
+        ctx.publish(pub)
+        return res
+
     def v_select_sem(ctx):
         since = time.time()
         clear_abort(folder)
@@ -224,6 +244,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         "auto_contrast": B.Verb(v_auto_contrast, allowance_s=20.0, tier=1, doc="click SemContrastBrightnessButton"),
         "autofocus": B.Verb(v_autofocus, allowance_s=45.0, tier=1, doc="click SemFocusButton and wait"),
         "acquire_sem": B.Verb(v_acquire_sem, allowance_s=180.0, tier=1, doc="click AcquireButton and locate new TIFF"),
+        "acquire_navcam": B.Verb(v_acquire_navcam, allowance_s=60.0, tier=1, doc="click AcquireButton in LiveNavCam and locate new image"),
         "select_sem": B.Verb(v_select_sem, allowance_s=120.0, tier=2, doc="click MoveToSemButton and wait for LiveSem"),
         "select_navcam": B.Verb(v_select_navcam, allowance_s=120.0, tier=2, doc="right-click SemEjectButton -> Move to NavCam and wait for LiveNavCam"),
         "activate": B.Verb(v_activate, allowance_s=240.0, tier=3, doc="wake Pure from Standby via verified Start imaging button -> LiveNavCam"),
@@ -249,14 +270,40 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+class _UiBridge(B.Bridge):
+    """Bridge subclass that keeps the Windows desktop awake while serving and restores power policy on exit."""
+
+    def __init__(self, *args, backend=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._backend = backend
+
+    def serve(self, poll: float = 0.1, stop: threading.Event | None = None) -> None:
+        start_ka = getattr(self._backend, "start_keep_awake", None)
+        stop_ka = getattr(self._backend, "stop_keep_awake", None)
+        if callable(start_ka):
+            try:
+                start_ka()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            super().serve(poll=poll, stop=stop)
+        finally:
+            if callable(stop_ka):
+                try:
+                    stop_ka()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 def make_bridge(folder: str | Path | None = None, *, backend=None, gallery_dir: str | Path | None = None,
                 fake: bool = False, kind: str = "console") -> B.Bridge:
     bdir = Path(folder) if folder else config.ui_bridge_dir()
     bk = backend if backend is not None else make_backend(gallery_dir, fake=fake)
-    return B.Bridge(
+    return _UiBridge(
         "phnt",
         _make_verbs(bk, bdir),
         bdir,
+        backend=bk,
         version=__version__,
         protocol=PROTOCOL,
         info=bk.info,

@@ -328,6 +328,61 @@ class FakeUiBackend:
             "fei_stage_m": [fx, fy],
         }
 
+    def acquire_navcam(self, *, abort_check=None, publish=None, timeout_s: float = 45.0) -> dict:
+        import numpy as np
+        import tifffile
+
+        self.calls.append(("acquire_navcam", {}))
+        if self.state["instrument_mode"] != "Operational" or self.state["operational_mode"] != "LiveNavCam":
+            raise RuntimeError(
+                f"cannot acquire NavCam image in {self.state['instrument_mode']} / {self.state['operational_mode']}"
+            )
+        t0 = time.monotonic()
+        end = t0 + min(self.acquire_delay_s, 0.05)
+        if publish:
+            publish({"instrument_mode": "Operational", "operational_mode": "AcquireNavCamImage",
+                     "busy": "acquiring", "countdown": "0:01"})
+        while time.monotonic() < end:
+            if abort_check and abort_check():
+                raise RuntimeError("NavCam acquisition cancelled")
+            time.sleep(0.01)
+
+        self._seq += 1
+        w, h = 960, 540
+        hfw_m = 0.012
+        px_m = hfw_m / float(w)
+        yy, xx = np.mgrid[0:h, 0:w]
+        r2 = ((xx - w / 2.0) ** 2 + (yy - h / 2.0) ** 2)
+        img = np.full((h, w, 3), [35, 32, 30], dtype=np.uint8)
+        stub = r2 <= (0.40 * h) ** 2
+        img[stub] = [165, 118, 84]
+        dh = 32
+        databar = np.full((dh, w, 3), 20, dtype=np.uint8)
+        full = np.vstack([img, databar])
+        xml = fei_tiff.build_fei_xml({
+            "width": w,
+            "height": h,
+            "databar_height": dh,
+            "crop_hint": [0, 0, w, h],
+            "databar_label": self.state["label"],
+            "pixel_m": [px_m, px_m],
+            "stage_m": [0.0, 0.0],
+            "wd_m": self.state["wd_m"],
+            "kv": 0.0,
+            "frames": 1,
+            "detector": "NavCam",
+        })
+        out_path = self.gallery_dir / f"{self.state['label']}_navcam{self._seq:02d}.tiff"
+        tifffile.imwrite(str(out_path), full, photometric="rgb", extratags=[(fei_tiff.FEI_TAG, "s", 0, xml, True)])
+        return {
+            "image_path": str(out_path),
+            "tiff_path": str(out_path),
+            "seconds": round(time.monotonic() - t0, 3),
+            "meta": {"device": "NavCam", "hfw_m": hfw_m, "wd_m": self.state["wd_m"], "mag": 58.0,
+                     "pixel_m": [px_m, px_m], "crop_hint": [0, 0, w, h], "databar_height": dh,
+                     "databar_label": self.state["label"]},
+        }
+
     def move_stage(self, x_m: float, y_m: float, *, y_aspect: float | None = None,
                    y_sign: int = ui_map.DEFAULT_Y_SIGN, settle_s: float = 0.0,
                    hfw_range_um: tuple[float, float] = (3.0, 2500.0), allow_hfw_zoom: bool = True,

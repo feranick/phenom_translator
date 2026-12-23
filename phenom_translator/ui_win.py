@@ -49,6 +49,15 @@ WS_EX_TOPMOST = 0x00000008
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
+ES_CONTINUOUS = 0x80000000
+DESKTOP_READOBJECTS = 0x0001
+UOI_NAME = 2
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TOKEN_QUERY = 0x0008
+TOKEN_ELEVATION = 20
+ERROR_ACCESS_DENIED = 5
 _ARROW_VK = {"left": VK_LEFT, "right": VK_RIGHT, "up": VK_UP, "down": VK_DOWN}
 
 
@@ -120,6 +129,10 @@ class _INPUT(ctypes.Structure):
     _fields_ = [("type", ctypes.c_uint32), ("u", _INPUT_UNION)]
 
 
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
 class AbortError(RuntimeError):
     """Raised when an operation was stopped via the bridge abort flag."""
 
@@ -130,10 +143,38 @@ class Win32Input:
     def __init__(self):
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
         self.kernel32.GetCurrentThreadId.argtypes = []
         self.kernel32.GetCurrentThreadId.restype = wt.DWORD
+        self.kernel32.GetCurrentProcess.argtypes = []
+        self.kernel32.GetCurrentProcess.restype = wt.HANDLE
+        self.kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        self.kernel32.OpenProcess.restype = wt.HANDLE
+        self.kernel32.CloseHandle.argtypes = [wt.HANDLE]
+        self.kernel32.CloseHandle.restype = wt.BOOL
+        self.kernel32.GetTickCount.argtypes = []
+        self.kernel32.GetTickCount.restype = wt.DWORD
+        self.kernel32.SetThreadExecutionState.argtypes = [wt.DWORD]
+        self.kernel32.SetThreadExecutionState.restype = wt.DWORD
+        self.advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+        self.advapi32.OpenProcessToken.restype = wt.BOOL
+        self.advapi32.GetTokenInformation.argtypes = [
+            wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD),
+        ]
+        self.advapi32.GetTokenInformation.restype = wt.BOOL
         self.user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
         self.user32.SendInput.restype = ctypes.c_uint
+        self.user32.GetLastInputInfo.argtypes = [ctypes.POINTER(_LASTINPUTINFO)]
+        self.user32.GetLastInputInfo.restype = wt.BOOL
+        self.user32.OpenInputDesktop.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        self.user32.OpenInputDesktop.restype = wt.HANDLE
+        self.user32.CloseDesktop.argtypes = [wt.HANDLE]
+        self.user32.CloseDesktop.restype = wt.BOOL
+        self.user32.GetUserObjectInformationW.argtypes = [
+            wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD),
+        ]
+        self.user32.GetUserObjectInformationW.restype = wt.BOOL
+        self._last_target_pid: int | None = None
         self.user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
         self.user32.MapVirtualKeyW.restype = ctypes.c_uint
         self.user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
@@ -256,7 +297,128 @@ class Win32Input:
                 break
         if cache is not None:
             cache[key] = dict(chosen)
+        self._last_target_pid = int(chosen["pid"])
         return chosen
+
+    def is_desktop_locked(self) -> tuple[bool, str]:
+        """Whether the active Windows input desktop is locked (Winlogon), showing a screensaver, or disconnected RDP."""
+        try:
+            h = self.user32.OpenInputDesktop(0, False, DESKTOP_READOBJECTS)
+        except Exception:  # noqa: BLE001
+            return False, "Unknown"
+        if not h:
+            return True, "locked"
+        try:
+            buf = ctypes.create_unicode_buffer(128)
+            needed = wt.DWORD(0)
+            ok = bool(self.user32.GetUserObjectInformationW(h, UOI_NAME, buf, ctypes.sizeof(buf), ctypes.byref(needed)))
+            name = buf.value.strip() if ok else ""
+            if name and name.lower() != "default":
+                return True, name
+            return False, name or "Default"
+        except Exception:  # noqa: BLE001
+            return False, "Default"
+        finally:
+            try:
+                self.user32.CloseDesktop(h)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _token_elevated(self, pid: int | None = None) -> tuple[bool | None, int]:
+        """Return (elevated_or_None, win32_error) for the current process (pid=None) or target pid."""
+        hproc = None
+        close_proc = False
+        htok = wt.HANDLE()
+        try:
+            if pid is None:
+                hproc = self.kernel32.GetCurrentProcess()
+            else:
+                hproc = self.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+                if not hproc:
+                    return None, int(ctypes.get_last_error())
+                close_proc = True
+            if not self.advapi32.OpenProcessToken(hproc, TOKEN_QUERY, ctypes.byref(htok)):
+                return None, int(ctypes.get_last_error())
+            elev = wt.DWORD(0)
+            ret = wt.DWORD(0)
+            if not self.advapi32.GetTokenInformation(
+                htok, TOKEN_ELEVATION, ctypes.byref(elev), ctypes.sizeof(elev), ctypes.byref(ret)
+            ):
+                return None, int(ctypes.get_last_error())
+            return bool(elev.value), 0
+        except Exception:  # noqa: BLE001
+            return None, 0
+        finally:
+            if getattr(htok, "value", None):
+                try:
+                    self.kernel32.CloseHandle(htok)
+                except Exception:  # noqa: BLE001
+                    pass
+            if close_proc and hproc:
+                try:
+                    self.kernel32.CloseHandle(hproc)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def uipi_mismatch(self, target_pid: int | None) -> bool:
+        """True when PhenomUserInterface runs elevated (Administrator) while the bridge is non-elevated (UIPI blocks SendInput)."""
+        if not target_pid:
+            return False
+        self_elev, _ = self._token_elevated(None)
+        if self_elev is not False:
+            return False
+        tgt_elev, err = self._token_elevated(int(target_pid))
+        return bool(tgt_elev is True or err == ERROR_ACCESS_DENIED)
+
+    def diagnose_access_denied(self, target_pid: int | None = None) -> str:
+        """Explain a Win32 error 5 (ERROR_ACCESS_DENIED) from SendInput / SetCursorPos in plain actionable words."""
+        locked, desk = self.is_desktop_locked()
+        if locked:
+            detail = f" ({desk})" if desk and desk.lower() != "locked" else ""
+            return (
+                f"the Windows desktop on the Pure PC is locked, showing a screensaver, or in a disconnected RDP "
+                f"session{detail} — unlock the Pure PC desktop and retry"
+            )
+        pid = target_pid if target_pid is not None else getattr(self, "_last_target_pid", None)
+        if pid and self.uipi_mismatch(pid):
+            return (
+                "PhenomUserInterface is running elevated (Administrator) while the phnt bridge is not (UIPI blocks "
+                "SendInput) — restart both at the same privilege level"
+            )
+        return (
+            "access denied — check that the Pure PC desktop is unlocked and PhenomUserInterface is not running "
+            "elevated (Administrator)"
+        )
+
+    def set_execution_state(self, flags: int) -> int:
+        try:
+            return int(self.kernel32.SetThreadExecutionState(int(flags)))
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def idle_seconds(self) -> float | None:
+        try:
+            lii = _LASTINPUTINFO()
+            lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+            if not self.user32.GetLastInputInfo(ctypes.byref(lii)):
+                return None
+            now_ms = int(self.kernel32.GetTickCount())
+            elapsed_ms = (now_ms - int(lii.dwTime)) & 0xFFFFFFFF
+            return elapsed_ms / 1000.0
+        except Exception:  # noqa: BLE001
+            return None
+
+    def nudge_idle(self) -> bool:
+        """Send a 0-pixel relative MOUSEEVENTF_MOVE (cursor stays untouched, resets Windows idle-lock timer)."""
+        try:
+            inp = _INPUT()
+            inp.type = INPUT_MOUSE
+            inp.u.mi.dx = 0
+            inp.u.mi.dy = 0
+            inp.u.mi.dwFlags = MOUSEEVENTF_MOVE
+            return int(self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))) == 1
+        except Exception:  # noqa: BLE001
+            return False
 
     def focus_window(self, hwnd: int) -> bool:
         if self.user32.IsIconic(hwnd):
@@ -294,15 +456,16 @@ class Win32Input:
         inp.u.ki.dwFlags = flags
         return inp
 
-    def send_key(self, vk: int, extended: bool = False) -> int:
+    def send_key(self, vk: int, extended: bool = False, *, target_pid: int | None = None) -> int:
         arr = (_INPUT * 2)(self._key_input(vk, False, extended), self._key_input(vk, True, extended))
         sent = int(self.user32.SendInput(2, arr, ctypes.sizeof(_INPUT)))
         if sent != 2:
             err = ctypes.get_last_error()
-            raise RuntimeError(f"SendInput key 0x{vk:x} returned {sent}/2 (win32 error {err})")
+            why = f": {self.diagnose_access_denied(target_pid)}" if err == ERROR_ACCESS_DENIED else ""
+            raise RuntimeError(f"SendInput key 0x{vk:x} returned {sent}/2 (win32 error {err}){why}")
         return sent
 
-    def send_ctrl_key(self, vk: int, extended: bool = False) -> int:
+    def send_ctrl_key(self, vk: int, extended: bool = False, *, target_pid: int | None = None) -> int:
         arr = (_INPUT * 4)(
             self._key_input(VK_CONTROL, False, False),
             self._key_input(vk, False, extended),
@@ -312,18 +475,28 @@ class Win32Input:
         sent = int(self.user32.SendInput(4, arr, ctypes.sizeof(_INPUT)))
         if sent != 4:
             err = ctypes.get_last_error()
-            raise RuntimeError(f"SendInput Ctrl+0x{vk:x} returned {sent}/4 (win32 error {err})")
+            why = f": {self.diagnose_access_denied(target_pid)}" if err == ERROR_ACCESS_DENIED else ""
+            raise RuntimeError(f"SendInput Ctrl+0x{vk:x} returned {sent}/4 (win32 error {err}){why}")
         return sent
 
     def _prepare_point(self, x: int, y: int, *, expected_pid: int | None = None,
                        target_hwnd: int | None = None, action: str = "click") -> dict:
         _ensure_thread_dpi_aware()
+        if expected_pid is not None:
+            self._last_target_pid = int(expected_pid)
         prev = wt.POINT()
         had_prev = bool(self.user32.GetCursorPos(ctypes.byref(prev)))
         lowered: tuple[int, bool] | None = None
         try:
             def _probe_point() -> tuple[wt.POINT, int, int]:
-                self.user32.SetCursorPos(int(x), int(y))
+                ok_set = bool(self.user32.SetCursorPos(int(x), int(y)))
+                if not ok_set:
+                    err = ctypes.get_last_error()
+                    if err == ERROR_ACCESS_DENIED:
+                        raise RuntimeError(
+                            f"SetCursorPos({x},{y}) failed (win32 error {err}): "
+                            f"{self.diagnose_access_denied(expected_pid)}"
+                        )
                 time.sleep(0.015)
                 c = wt.POINT()
                 self.user32.GetCursorPos(ctypes.byref(c))
@@ -399,7 +572,13 @@ class Win32Input:
             inp = _INPUT()
             inp.type = INPUT_MOUSE
             inp.u.mi.dwFlags = MOUSEEVENTF_MOVE
-            self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+            if int(self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))) != 1:
+                err = ctypes.get_last_error()
+                if err == ERROR_ACCESS_DENIED:
+                    raise RuntimeError(
+                        f"SendInput mouse hover at ({x},{y}) failed (win32 error {err}): "
+                        f"{self.diagnose_access_denied(expected_pid)}"
+                    )
             return st
         except Exception:
             self._restore_point(st)
@@ -440,10 +619,88 @@ class Win32Input:
                 info["target_pid"] = int(expected_pid)
                 info["hit_target"] = int(pt_pid) == int(expected_pid)
             if total != 3:
-                raise RuntimeError(f"SendInput mouse {button}-click at ({x},{y}) returned {total}/3 (win32 error {err})")
+                why = f": {self.diagnose_access_denied(expected_pid)}" if err == ERROR_ACCESS_DENIED else ""
+                raise RuntimeError(f"SendInput mouse {button}-click at ({x},{y}) returned {total}/3 (win32 error {err}){why}")
             return info
         finally:
             self._restore_point(st, restore_cursor=restore_cursor)
+
+
+class DesktopKeepAwake:
+    """Keep the Windows desktop awake and unlocked while the Pure UI bridge is serving.
+
+    Runs on a dedicated daemon thread because `ES_CONTINUOUS` is thread-scoped:
+      1. `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` prevents display sleep,
+         system sleep, and screensaver activation (released cleanly on `stop()` with `ES_CONTINUOUS`).
+      2. When unlocked and idle for >= `idle_nudge_s`, sends a 0-pixel relative `MOUSEEVENTF_MOVE` (`dx=0, dy=0`) so
+         Windows' `GetLastInputInfo()` inactivity timer (including domain GPO idle-lock) never expires while a session
+         is open. Opt out with `PHNT_KEEP_AWAKE=0`.
+    """
+
+    def __init__(self, win: Win32Input, *, every_s: float = 30.0, idle_nudge_s: float = 25.0):
+        self.win = win
+        self.every_s = max(1.0, float(every_s))
+        self.idle_nudge_s = max(0.0, float(idle_nudge_s))
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def enabled() -> bool:
+        return os.environ.get("PHNT_KEEP_AWAKE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+    def tick(self) -> None:
+        self.win.set_execution_state(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
+        locked, _ = self.win.is_desktop_locked()
+        if locked:
+            return
+        idle = self.win.idle_seconds()
+        if idle is None or idle >= self.idle_nudge_s:
+            self.win.nudge_idle()
+
+    def pulse(self) -> None:
+        if not self.enabled():
+            return
+        self.win.set_execution_state(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
+        locked, _ = self.win.is_desktop_locked()
+        if not locked:
+            idle = self.win.idle_seconds()
+            if idle is None or idle >= self.idle_nudge_s:
+                self.win.nudge_idle()
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set():
+                try:
+                    self.tick()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._stop.wait(self.every_s)
+        finally:
+            try:
+                self.win.set_execution_state(ES_CONTINUOUS)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def start(self) -> bool:
+        if not self.enabled():
+            return False
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return True
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, name="phnt-keep-awake", daemon=True)
+            self._thread.start()
+            return True
+
+    def stop(self, timeout: float = 2.0) -> None:
+        with self._lock:
+            t = self._thread
+            self._stop.set()
+        if t is not None and t.is_alive():
+            t.join(timeout=timeout)
+        with self._lock:
+            self._thread = None
 
 
 # ---- COM UI Automation reader ---------------------------------------------------------------------------------------
@@ -666,13 +923,16 @@ class UIAReader:
 
 
 # ---- High-level Pure UI backend -------------------------------------------------------------------------------------
-def _list_tiffs(folder: Path) -> dict[str, tuple[int, int]]:
+_GALLERY_IMAGE_EXTS = (".tif", ".tiff", ".png", ".jpg", ".jpeg")
+
+
+def _list_gallery_images(folder: Path, exts: tuple[str, ...] = _GALLERY_IMAGE_EXTS) -> dict[str, tuple[int, int]]:
     out: dict[str, tuple[int, int]] = {}
     try:
         with os.scandir(folder) as it:
             for e in it:
                 low = e.name.lower()
-                if not (low.endswith(".tif") or low.endswith(".tiff")):
+                if not any(low.endswith(ext) for ext in exts):
                     continue
                 try:
                     if not e.is_file():
@@ -684,6 +944,10 @@ def _list_tiffs(folder: Path) -> dict[str, tuple[int, int]]:
     except OSError:
         return out
     return out
+
+
+def _list_tiffs(folder: Path) -> dict[str, tuple[int, int]]:
+    return _list_gallery_images(folder, exts=(".tif", ".tiff"))
 
 
 class WinPureBackend:
@@ -714,6 +978,25 @@ class WinPureBackend:
         self._last_state: dict | None = None
         self._last_state_at: float = float("-inf")
         self._acquire_btn_cache: tuple[int, list[int] | None, list[int]] | None = None
+        self._keep_awake = DesktopKeepAwake(self.win)
+
+    def start_keep_awake(self) -> bool:
+        return self._keep_awake.start()
+
+    def stop_keep_awake(self) -> None:
+        self._keep_awake.stop()
+
+    def keep_awake(self) -> None:
+        self._keep_awake.pulse()
+
+    def _desktop_locked(self) -> bool:
+        fn = getattr(self.win, "is_desktop_locked", None)
+        if fn is None:
+            return False
+        try:
+            return bool(fn()[0])
+        except Exception:  # noqa: BLE001
+            return False
 
     TRUST_STATE_S = 10.0   # set_presets(trust_cached=True): this backend's own reading, at most this old
 
@@ -802,11 +1085,12 @@ class WinPureBackend:
 
     def info(self) -> dict:
         w = self.win.find_window(self.process_name)
+        locked = self._desktop_locked()
         if not w:
             return {"running": False, "reachable": False, "why": f"{self.process_name} is not open in this desktop session",
-                    "gallery_dir": str(self.gallery_dir)}
+                    "gallery_dir": str(self.gallery_dir), **({"desktop_locked": True} if locked else {})}
         return {"running": True, "reachable": True, "pid": w["pid"], "title": w["title"],
-                "minimized": w["minimized"], "gallery_dir": str(self.gallery_dir)}
+                "minimized": w["minimized"], "gallery_dir": str(self.gallery_dir), "desktop_locked": locked}
 
     def _snapshot(self) -> tuple[dict, list[dict], list]:
         w = self._window()
@@ -821,6 +1105,7 @@ class WinPureBackend:
         st["window_title"] = w.get("title", "")
         st["pid"] = w["pid"]
         st["gallery_dir"] = str(self.gallery_dir)
+        st["desktop_locked"] = self._desktop_locked()
         st["stage_m"] = list(self._pos_m)
         st["stage_mode"] = "FeiImage" if self._has_fei_anchor else "KeySteps"
         if self._last_beam_shift_m is not None:
@@ -1340,7 +1625,7 @@ class WinPureBackend:
         """Set the Databar sample label (filename prefix for Phenom UI TIFFs and burnt-in databar text)."""
         want = ui_map.sanitize_label(label)
         st0 = self.read_state()
-        if not want or st0.get("operational_mode") != "LiveSem":
+        if not want or st0.get("operational_mode") not in ("LiveSem", "LiveNavCam"):
             return st0
         if ui_map.norm_space(st0.get("label")) == want:
             return st0
@@ -1720,6 +2005,130 @@ class WinPureBackend:
             "seconds": round(time.monotonic() - t0, 2),
             "stage_m": list(self._pos_m),
             "fei_stage_m": list(self._last_fei_pos_m) if self._last_fei_pos_m else None,
+            "meta": meta or None,
+        }
+
+    def acquire_navcam(self, *, abort_check=None, publish=None, timeout_s: float = 45.0) -> dict:
+        """Capture an optical NavCam image via LiveNavCam's AcquireButton (full UIA lookup, never SEM fast cache)."""
+        w, nodes, _ = self._snap_fresh(0.0)
+        st0 = self._parse_state(w, nodes)
+        if st0["instrument_mode"] != "Operational" or st0["operational_mode"] != "LiveNavCam":
+            raise RuntimeError(
+                f"cannot acquire NavCam image in {st0['instrument_mode']} / {st0['operational_mode']}"
+            )
+        if st0.get("drawer_open"):
+            self._invalidate_snap()
+            self.win.focus_window(w["hwnd"])
+            self.win.send_key(VK_ESCAPE)
+            time.sleep(0.2)
+
+        w, btn, btn_nodes = self._find_toolbar_button("AcquireButton", use_cache=False)
+        st_btn = ui_map.parse_snapshot(btn_nodes)
+        if st_btn.get("operational_mode") != "LiveNavCam":
+            raise RuntimeError(
+                f"expected LiveNavCam before clicking AcquireButton, saw "
+                f"{st_btn.get('instrument_mode')}/{st_btn.get('operational_mode')}"
+            )
+
+        before = _list_gallery_images(self.gallery_dir)
+        t_wall = time.time()
+        t0 = time.monotonic()
+        self._click_node(w, btn, allow_offscreen_rect=True)
+
+        uia = self._get_uia()
+        seen_busy = False
+        quiet = 0
+        last_pub = 0.0
+        found: Path | None = None
+        idle_file_deadline = min(float(timeout_s), 15.0)
+
+        def _scan_new() -> Path | None:
+            after = _list_gallery_images(self.gallery_dir)
+            new_paths = [
+                (Path(k), mtime_ns)
+                for k, (mtime_ns, sz) in after.items()
+                if (k not in before or before[k] != (mtime_ns, sz)) and mtime_ns >= int((t_wall - 2.0) * 1e9)
+            ]
+            if not new_paths:
+                return None
+            new_paths.sort(key=lambda pair: pair[1], reverse=True)
+            cand = new_paths[0][0]
+            try:
+                sz1 = cand.stat().st_size
+                time.sleep(0.15)
+                sz2 = cand.stat().st_size
+            except OSError:
+                return None
+            return cand if (sz1 > 0 and sz1 == sz2) else None
+
+        while time.monotonic() - t0 < timeout_s:
+            time.sleep(0.15)
+            p = uia.fast_busy_poll(w["hwnd"])
+            if abort_check and abort_check():
+                r = p.get("cancel_rect") or uia.find_cancel_rect(w["hwnd"])
+                if r:
+                    self.win.focus_window(w["hwnd"])
+                    try:
+                        self.win.click_screen(r[0] + r[2] // 2, r[1] + r[3] // 2,
+                                              expected_pid=w["pid"], target_hwnd=w["hwnd"])
+                    except Exception:  # noqa: BLE001
+                        self.win.send_key(VK_ESCAPE)
+                else:
+                    self.win.focus_window(w["hwnd"])
+                    self.win.send_key(VK_ESCAPE)
+                raise AbortError("NavCam acquisition cancelled")
+            busy_now = (p.get("busy") == "acquiring") or (not p.get("acquire_visible"))
+            if busy_now:
+                seen_busy = True
+                quiet = 0
+                now = time.monotonic()
+                if publish and now - last_pub >= 1.0:
+                    publish({
+                        "instrument_mode": "Operational",
+                        "operational_mode": "AcquireNavCamImage",
+                        "busy": "acquiring",
+                        "countdown": p.get("countdown"),
+                    })
+                    last_pub = now
+                continue
+            quiet += 1
+            if (not seen_busy) or quiet >= 2:
+                found = _scan_new()
+                if found is not None:
+                    break
+            if seen_busy and quiet >= 2:
+                break
+            if not seen_busy and time.monotonic() - t0 >= idle_file_deadline:
+                break
+
+        if found is None and seen_busy:
+            scan_t0 = time.monotonic()
+            while time.monotonic() - scan_t0 < 10.0:
+                found = _scan_new()
+                if found is not None:
+                    break
+                time.sleep(0.2)
+        if found is None:
+            raise RuntimeError(f"NavCam acquire finished but no new image appeared in {self.gallery_dir}")
+
+        meta: dict = {"device": "NavCam"}
+        for src_k, dst_k in (("hfw_m", "hfw_m"), ("wd_m", "wd_m"), ("mag", "mag"), ("label", "databar_label")):
+            if st_btn.get(src_k) is not None:
+                meta[dst_k] = st_btn[src_k]
+            elif st0.get(src_k) is not None:
+                meta[dst_k] = st0[src_k]
+        if found.suffix.lower() in (".tif", ".tiff"):
+            try:
+                fei_m = fei_tiff.read_fei_meta(found)
+                if fei_m:
+                    # Preserve Databar hfw_m/wd_m fallback if the NavCam TIFF lacks them; do NOT touch SEM _pos_m
+                    meta = {**meta, **fei_m}
+            except Exception:  # noqa: BLE001
+                pass
+        return {
+            "image_path": str(found),
+            "tiff_path": str(found),
+            "seconds": round(time.monotonic() - t0, 2),
             "meta": meta or None,
         }
 

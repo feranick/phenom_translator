@@ -71,7 +71,7 @@ def test_pure_profile_capability_gating():
     assert sf["kinds"]["move"].get("available", True) is True
     assert sf["kinds"]["montage"].get("available", True) is True
     assert sf["kinds"]["eds_point"]["available"] is False
-    assert sf["kinds"]["navcam"]["available"] is False
+    assert sf["kinds"]["navcam"].get("available", True) is True
     assert sf["kinds"]["wake"].get("available", True) is True
     assert sf["kinds"]["standby"].get("available", True) is True
     assert sf["blocks"]["setup"]["detector"]["choices"] == ["All", "Topo", "EastWest", "NorthSouth"]
@@ -98,6 +98,7 @@ def test_pure_profile_capability_gating():
                     "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
         "9_rep": {"kind": "calibration", "calibration": {"target": "stage_repeatability", "distance_um": 500, "repeats": 2},
                   "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
+        "9b_nav": {"kind": "navcam"},
     }
     res_ok = fmt.validate(ok_studies, pure)
     for k, r in res_ok.items():
@@ -107,7 +108,7 @@ def test_pure_profile_capability_gating():
     bad_cases = {
         "eds": {"kind": "eds_point", "eds": {"live_s": 2}},
         "move_far": {"kind": "move", "move": {"x_um": 9000}},
-        "nav": {"kind": "navcam"},
+        "nav_ov": {"kind": "navcam", "navcam": {"overview": True}},
         "cr": {"kind": "image", "setup": {"charge_reduction": "Low"}},
         "wd": {"kind": "image", "setup": {"wd_mm": 7.0}},
         "sed": {"kind": "image", "setup": {"detector": "Sed"}},
@@ -119,16 +120,18 @@ def test_pure_profile_capability_gating():
     for k, r in res_bad.items():
         assert not r["ok"], f"{k} should have been refused on Pure UI profile"
 
-    # Explicit capabilities flags still gate stage moves, wake, and NavCam select
+    # Explicit capabilities flags still gate stage moves, wake, NavCam select, and NavCam capture
     u1_only = copy.deepcopy(pure)
     u1_only["capabilities"]["stage_moves"] = False
     u1_only["capabilities"]["wake"] = False
     u1_only["capabilities"]["navcam_select"] = False
+    u1_only["capabilities"]["navcam_capture"] = False
     res_u1 = fmt.validate({
         "1_w": {"kind": "wake"},
         "2_m": {"kind": "move", "move": {"x_um": 100}},
         "3_g": {"kind": "montage", "montage": {"tiles": [2, 2]}},
         "4_n": {"kind": "select", "select": {"device": "NavCam"}},
+        "5_nc": {"kind": "navcam"},
     }, u1_only)
     assert all(not r["ok"] for r in res_u1.values())
 
@@ -1004,3 +1007,223 @@ def test_pure_montage_sets_label_cleans_pictures_and_zips_tiles(pure_env):
     for k in ("tiff", "png", "relief_png", "height_png", "html"):
         assert (req_dir / m["files"][k]).exists(), k
     assert (req_dir / m["sheet"]["png"]).exists()
+
+
+def test_pure_navcam_capture_end_to_end_and_non_tiff_gallery(pure_env, tmp_path):
+    """Pure UI kind='navcam' captures an RGB optical image from LiveNavCam, moves it out of gallery_dir,
+    sets/restores label, skips XL socket_fit_error on Single Mount, and also handles non-TIFF (.png) NavCam saves."""
+    from PIL import Image
+    import numpy as np
+
+    bk = pure_env["backend"]
+    bk.state["operational_mode"] = "LiveNavCam"
+    bk.state["sem_mode"] = "Blank"
+    bk.state["label"] = "old-sample"
+
+    req_dir = pure_env["out"] / "req_pure_navcam"
+    req_dir.mkdir(parents=True)
+    store.write_json(req_dir / "request.json", {
+        "request": req_dir.name, "mode": "ui",
+        "studies": {
+            "1_nav": {"kind": "navcam", "sample": {"name": "lincoln penny"}},
+        },
+    })
+    assert runner.Run(req_dir).run() == 0
+    res = store.read_json(req_dir / "results.json")
+    assert res["state"] == "done"
+    nav = res["studies"]["1_nav"]
+    assert nav["ok"] is True
+    assert "socket_fit_error" not in nav
+    assert (req_dir / nav["files"]["tiff"]).exists()
+    assert (req_dir / nav["files"]["png"]).exists()
+    assert nav["meta"]["device"] == "NavCam"
+    assert nav["meta"]["hfw_m"] == pytest.approx(0.012)
+    assert nav["meta"]["pixel_m"][0] == pytest.approx(0.012 / 960.0)
+    # RGB preview written cleanly
+    with Image.open(req_dir / nav["files"]["png"]) as im:
+        assert im.mode == "RGB"
+    # Label updated for capture and restored, and gallery_dir left empty
+    assert "lincoln_penny" in [a["label"] for fn, a in bk.calls if fn == "set_label"]
+    assert bk.state["label"] == "old-sample"
+    assert list(pure_env["gallery_dir"].glob("*")) == []
+
+    # Non-TIFF (.png) file saved into gallery_dir (in case Pure NavCam writes PNG/JPG) loads and saves as RGB TIFF
+    png_src = pure_env["gallery_dir"] / "navcam_shot.png"
+    Image.fromarray(np.full((120, 160, 3), [180, 120, 80], dtype=np.uint8), "RGB").save(png_src)
+    loaded = fei_tiff.read_fei_tiff(png_src, crop=True, meta={"device": "NavCam", "hfw_m": 0.012})
+    assert loaded["array"].shape == (120, 160, 3)
+    ad = ui_adapter.UiAdapter(pure_env["bridge_dir"])
+    ad._gallery_tiffs.append(png_src)
+    dst_tif = tmp_path / "converted.tiff"
+    ad.save(loaded, dst_tif)
+    assert dst_tif.exists() and not png_src.exists()
+    with Image.open(dst_tif) as im:
+        assert im.size == (160, 120) and im.mode == "RGB"
+
+
+def test_win_pure_acquire_navcam_full_lookup_and_no_sem_stage_pollution(tmp_path):
+    """WinPureBackend.acquire_navcam uses full UIA lookup (use_cache=False), handles instant PNG/TIFF saves
+    without TimedProgressIndicator, refuses LiveSem, and never mutates SEM _pos_m."""
+    from pathlib import Path
+    from PIL import Image
+    import numpy as np
+    from phenom_translator import ui_win
+
+    gdir = tmp_path / "Pictures"
+    gdir.mkdir()
+    nav_nodes = [
+        {"type": "Pane", "class_base": "LiveToolbar", "offscreen": False, "rect": [0, 0, 50, 400]},
+        {"type": "Button", "class_base": "MoveToSemButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+        {"type": "Button", "class_base": "AcquireButton", "offscreen": False, "rect": [0, 110, 50, 50]},
+        {"type": "Button", "class_base": "NavCamFocusButton", "offscreen": False, "rect": [0, 210, 50, 50]},
+        {"type": "Pane", "class_base": "Databar", "offscreen": False},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": "58"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": " ×"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": "12"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": " mm"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": "6.755"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": " mm"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": "penny"},
+        {"type": "Edit", "class_base": "TextField", "ancestry": "Databar", "value": ""},
+    ]
+
+    class _FakeWin:
+        def find_window(self, *_a, **_k):
+            return {"hwnd": 100, "pid": 4242, "title": "Phenom User Interface", "minimized": False}
+        def focus_window(self, _hwnd):
+            return True
+        def is_desktop_locked(self):
+            return False, "Default"
+        def click_screen(self, x, y, **_k):
+            # Simulate Phenom UI writing an instant NavCam PNG without showing TimedProgressIndicator
+            Image.fromarray(np.full((60, 80, 3), 128, dtype=np.uint8), "RGB").save(gdir / "penny01.png")
+            return {"x": x, "y": y}
+
+    class _FakeUia:
+        def snapshot(self, _hwnd):
+            return nav_nodes, [None] * len(nav_nodes)
+        def fast_busy_poll(self, _hwnd):
+            return {"busy": None, "acquire_visible": True, "acquire_rect": None, "cancel_rect": None, "countdown": None}
+
+    bk = ui_win.WinPureBackend.__new__(ui_win.WinPureBackend)
+    bk.gallery_dir = gdir
+    bk.process_name = "PhenomUserInterface"
+    bk.win = _FakeWin()
+    bk._uia_local = type("_L", (), {"reader": _FakeUia()})()
+    bk._pos_m = [0.00123, -0.00045]
+    bk._has_fei_anchor = False
+    bk._fei_offset_m = None
+    bk._last_fei_pos_m = None
+    bk._last_beam_shift_m = None
+    bk._last_fei_size_px = None
+    bk._last_snap = None
+    bk._last_state = None
+    bk._last_state_at = float("-inf")
+    bk._acquire_btn_cache = None
+
+    use_cache_flags = []
+    orig_find = ui_win.WinPureBackend._find_toolbar_button
+    def _spy_find(self, cls, **kw):
+        use_cache_flags.append((cls, kw.get("use_cache")))
+        return orig_find(self, cls, **kw)
+    bk._find_toolbar_button = _spy_find.__get__(bk, ui_win.WinPureBackend)
+
+    out = bk.acquire_navcam(timeout_s=5.0)
+    assert use_cache_flags == [("AcquireButton", False)]
+    assert Path(out["image_path"]).name == "penny01.png"
+    assert out["meta"]["device"] == "NavCam"
+    assert out["meta"]["hfw_m"] == pytest.approx(0.012)
+    assert out["meta"]["wd_m"] == pytest.approx(0.006755)
+    assert bk._pos_m == [0.00123, -0.00045]
+
+    # Refuses when in LiveSem
+    sem_nodes = [
+        {"type": "Button", "class_base": "SemFocusButton", "offscreen": False, "rect": [0, 210, 50, 50]},
+        {"type": "Button", "class_base": "AcquireButton", "offscreen": False, "rect": [0, 110, 50, 50]},
+    ]
+    bk._uia_local.reader.snapshot = lambda _hwnd: (sem_nodes, [None] * len(sem_nodes))
+    with pytest.raises(RuntimeError, match="LiveSem"):
+        bk.acquire_navcam(timeout_s=2.0)
+
+
+def test_win32_error_5_diagnosis_desktop_keep_awake_and_locked_warning(pure_env, monkeypatch):
+    """Win32 error 5 diagnoses locked desktop vs UIPI elevation mismatch; DesktopKeepAwake holds display awake,
+    nudges idle only when unlocked+idle, and restores ES_CONTINUOUS on stop; status() warns when locked."""
+    from phenom_translator import ui_win
+
+    # 1) Win32Input.diagnose_access_denied() distinguishes locked desktop vs UIPI mismatch
+    w = ui_win.Win32Input.__new__(ui_win.Win32Input)
+    w._last_target_pid = 9999
+    w.is_desktop_locked = lambda: (True, "Winlogon")
+    w.uipi_mismatch = lambda _pid: False
+    msg_locked = w.diagnose_access_denied(9999)
+    assert "locked" in msg_locked.lower() and "Winlogon" in msg_locked
+
+    w.is_desktop_locked = lambda: (False, "Default")
+    w.uipi_mismatch = lambda _pid: True
+    msg_uipi = w.diagnose_access_denied(9999)
+    assert "Administrator" in msg_uipi and "UIPI" in msg_uipi
+
+    # 2) DesktopKeepAwake sets ES_CONTINUOUS|DISPLAY|SYSTEM, nudges only when unlocked and idle >= threshold,
+    #    and releases ES_CONTINUOUS cleanly on stop()
+    events: list[tuple] = []
+    state = {"locked": False, "idle": 5.0}
+
+    class _StubWin:
+        def set_execution_state(self, flags: int) -> int:
+            events.append(("es", flags))
+            return flags
+        def is_desktop_locked(self):
+            return state["locked"], "Winlogon" if state["locked"] else "Default"
+        def idle_seconds(self):
+            return state["idle"]
+        def nudge_idle(self):
+            events.append(("nudge",))
+            return True
+
+    ka = ui_win.DesktopKeepAwake(_StubWin(), every_s=10.0, idle_nudge_s=25.0)
+    ka.tick()  # active user (5 s idle) -> sets execution state, does NOT nudge
+    assert events == [("es", ui_win.ES_CONTINUOUS | ui_win.ES_DISPLAY_REQUIRED | ui_win.ES_SYSTEM_REQUIRED)]
+
+    events.clear()
+    state["idle"] = 30.0
+    ka.tick()  # idle unlocked -> sets execution state AND nudges
+    assert ("nudge",) in events
+
+    events.clear()
+    state["locked"] = True
+    ka.tick()  # locked -> does NOT nudge
+    assert ("nudge",) not in events
+
+    # Thread lifecycle via start()/stop() releases ES_CONTINUOUS on exit
+    events.clear()
+    state["locked"] = False
+    state["idle"] = 40.0
+    assert ka.start() is True
+    time.sleep(0.08)
+    ka.stop()
+    assert events[-1] == ("es", ui_win.ES_CONTINUOUS)
+
+    # PHNT_KEEP_AWAKE=0 disables keep-awake cleanly
+    monkeypatch.setenv("PHNT_KEEP_AWAKE", "0")
+    assert ka.start() is False
+    monkeypatch.delenv("PHNT_KEEP_AWAKE", raising=False)
+
+    # 3) _UiBridge.serve() starts/stops backend keep-awake automatically
+    ka_calls: list[str] = []
+    bk = pure_env["backend"]
+    bk.start_keep_awake = lambda: ka_calls.append("start")
+    bk.stop_keep_awake = lambda: ka_calls.append("stop")
+    bdir2 = pure_env["bridge_dir"].parent / "bridge_ka_test"
+    br2 = ui_bridge.make_bridge(bdir2, backend=bk, kind="session")
+    t2 = br2.serve_in_background(poll=0.02)
+    time.sleep(0.08)
+    br2.stop_and_wait(timeout=3.0)
+    t2.join(timeout=2.0)
+    assert ka_calls == ["start", "stop"]
+
+    # 4) UiAdapter.status() reports a clear warning when desktop_locked is True
+    bk.state["desktop_locked"] = True
+    st = api.instrument("status")
+    assert any("desktop on the Pure PC is locked" in w_txt for w_txt in (st.get("warnings") or []))
+    bk.state.pop("desktop_locked", None)

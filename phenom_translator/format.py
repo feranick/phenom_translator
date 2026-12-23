@@ -519,6 +519,11 @@ def _check_capabilities(kind, s, setup, acq, eds, mgrid, prof, errors):
         profile_mod.cap(prof, "navcam_select") or profile_mod.cap(prof, "navcam_capture")
     ):
         errors.append("select.device NavCam is not available on this instrument profile (only Sem from NavCam)")
+    if kind == "navcam":
+        if (s.get("navcam") or {}).get("overview") and not profile_mod.cap(prof, "navcam_overview"):
+            errors.append("navcam.overview is not available on this instrument profile (capabilities.navcam_overview): omit overview to take a live NavCam image")
+        elif not (s.get("navcam") or {}).get("overview") and not profile_mod.cap(prof, "navcam_capture"):
+            errors.append("live NavCam capture is not enabled on this instrument profile (capabilities.navcam_capture)")
     if kind == "montage" and (s.get("montage") or {}).get("relief") == "topography" and "EastWest" not in _detectors(prof):
         errors.append("montage.relief 'topography' requires NorthSouth/EastWest BSD segment detectors (not available in Pure UI mode; use setup.detector 'Topo' instead)")
     if kind == "calibration":

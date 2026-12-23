@@ -1,5 +1,5 @@
 """phenom-translator (phnt): SEM studies (JSON) -> Thermo Scientific Phenom XL (PyPhenom) or Phenom Pure (Windows UI Automation), with checked results."""
-__version__ = "2026.12.23.3"
+__version__ = "2026.12.23.4"
 
 
 def _installing() -> bool:

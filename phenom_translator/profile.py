@@ -136,7 +136,7 @@ PURE_UI_OVERRIDES = {
     "capabilities": {
         "eds": False,
         "stage_moves": True,
-        "navcam_capture": False,
+        "navcam_capture": True,
         "navcam_overview": False,
         "navcam_select": True,
         "charge_reduction": False,

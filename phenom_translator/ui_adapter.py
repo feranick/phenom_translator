@@ -26,7 +26,7 @@ _PURE_SPOT_RANGE = [3.3, 4.3]
 
 
 _LONG_VERBS = (
-    "acquire_sem", "autofocus", "select_sem", "select_navcam", "activate", "standby",
+    "acquire_sem", "acquire_navcam", "autofocus", "select_sem", "select_navcam", "activate", "standby",
     "set_presets", "set_topo_dial", "move_stage", "set_hfw", "auto_contrast",
 )
 
@@ -148,8 +148,14 @@ class UiAdapter(Adapter):
         return self._call("status", timeout_s=15.0)
 
     def status(self, skip: dict | None = None) -> dict:
-        self._state(fresh=True)
-        return super().status(skip)
+        st = self._state(fresh=True)
+        out = super().status(skip)
+        if st.get("desktop_locked"):
+            out.setdefault("warnings", []).append(
+                "Windows desktop on the Pure PC is locked or showing a screensaver: UI clicks/keystrokes will fail "
+                "(win32 error 5) until the PC desktop is unlocked"
+            )
+        return out
 
     def quick(self, skip: dict | None = None) -> dict:
         hb_inst = self._fresh_heartbeat_state(max_age_s=2.0)
@@ -404,6 +410,26 @@ class UiAdapter(Adapter):
             self._last_tiff_meta = dict(out["meta"])
         return out
 
+    def acquire_navcam(self, size_px=None, frames: int = 1) -> dict:
+        args = {"size_px": list(size_px) if size_px else None, "frames": int(frames)}
+        res = self._call("acquire_navcam", args, timeout_s=60.0)
+        img_path = res.get("image_path") or res.get("tiff_path")
+        if not img_path:
+            raise AdapterError("Pure UI bridge returned no image path after NavCam acquisition")
+        p = Path(img_path)
+        with self._gallery_lock:
+            if p not in self._gallery_tiffs:
+                self._gallery_tiffs.append(p)
+        out = self._read_tiff_settled(img_path, res.get("meta"))
+        out["kind"] = "navcam"
+        meta = dict(out.get("meta") or {})
+        arr = out.get("array")
+        if not meta.get("pixel_m") and meta.get("hfw_m") and arr is not None and getattr(arr, "ndim", 0) >= 2 and arr.shape[1] > 0:
+            px = float(meta["hfw_m"]) / float(arr.shape[1])
+            meta["pixel_m"] = [px, px]
+        out["meta"] = meta
+        return out
+
     TIFF_READ_RETRY_S = 2.0
 
     def _read_tiff_settled(self, tiff_path, meta) -> dict:
@@ -419,33 +445,44 @@ class UiAdapter(Adapter):
                 time.sleep(0.2)
 
     def save(self, acq: dict, path) -> str:
+        from . import render
+
         dst = Path(path)
         dst.parent.mkdir(parents=True, exist_ok=True)
         src = acq.get("tiff_path")
         if src and Path(src).exists():
             src_p = Path(src)
-            if src_p.resolve() != dst.resolve():
-                moved = False
-                for _ in range(3):
-                    try:
-                        shutil.move(str(src_p), str(dst))
-                        moved = True
-                        break
-                    except PermissionError:
-                        time.sleep(0.15)
-                    except OSError:
-                        break
-                if not moved:
-                    shutil.copy2(src_p, dst)
-                else:
+            if src_p.suffix.lower() in (".tif", ".tiff"):
+                if src_p.resolve() != dst.resolve():
+                    moved = False
+                    for _ in range(3):
+                        try:
+                            shutil.move(str(src_p), str(dst))
+                            moved = True
+                            break
+                        except PermissionError:
+                            time.sleep(0.15)
+                        except OSError:
+                            break
+                    if not moved:
+                        shutil.copy2(src_p, dst)
+                    else:
+                        with self._gallery_lock:
+                            self._gallery_tiffs = [p for p in self._gallery_tiffs if p != src_p]
+                        acq["tiff_path"] = str(dst)
+                return str(dst)
+            if acq.get("array") is not None:
+                render.tiff(dst, acq["array"])
+                try:
+                    src_p.unlink()
                     with self._gallery_lock:
                         self._gallery_tiffs = [p for p in self._gallery_tiffs if p != src_p]
-                    acq["tiff_path"] = str(dst)
-            return str(dst)
+                except OSError:
+                    pass
+                acq["tiff_path"] = str(dst)
+                return str(dst)
         if acq.get("array") is not None:
-            import tifffile
-
-            tifffile.imwrite(str(dst), acq["array"])
+            render.tiff(dst, acq["array"])
             return str(dst)
         raise AdapterError("no TIFF or image array to save")
 
@@ -568,9 +605,6 @@ class UiAdapter(Adapter):
 
     def set_image_shift(self, x_m: float, y_m: float) -> None:
         self._unsupported("beam image shift")
-
-    def acquire_navcam(self, size_px, frames: int = 1) -> dict:
-        self._unsupported("NavCam image capture")
 
     def navcam_overview(self) -> dict:
         self._unsupported("NavCam overview")

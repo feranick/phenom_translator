@@ -146,6 +146,15 @@ class _ImagingMixin:
         else:
             self.need_device("NavCam")
             self.a.keep_awake()
+            if hasattr(self.a, "set_label"):
+                raw_lbl = (s.get("sample") or {}).get("name") or name
+                if raw_lbl:
+                    try:
+                        got_lbl = self.a.set_label(str(raw_lbl))
+                        if got_lbl:
+                            self.changed.add("label")
+                    except Exception as e:  # noqa: BLE001 - label is best-effort, never fail acquisition
+                        self.log(f"label: {type(e).__name__}: {e}")
             res = self.a.acquire_navcam(nc.get("size_px") or [912, 912], int(nc.get("frames", 1)))
         self.check()
         dt = round(time.monotonic() - t0, 2)
@@ -153,19 +162,20 @@ class _ImagingMixin:
         out = {"ok": True, "kind": "navcam", "files": files, "seconds": dt, "meta": res.get("meta")}
         if not nc.get("overview") and res.get("array") is not None:
             # 2026.12.07.12: the holder's socket holes on it map it to the stage, so a point picked on it can be
-            # gone to (move.image); its side file keeps the geometry
+            # gone to (move.image); its side file keeps the geometry (skip when this holder has no socket map, e.g. Pure Single Mount)
             from . import images
-            try:
-                g = images.socket_geometry(res["array"], res.get("meta"), images._sockets(self.prof))
-                side = self.folder / f"{name}.json"
-                store.write_json(side, {**store.read_json(side), "geometry": g})
-                out["socket_fit"] = {k: g[k] for k in ("sockets_used", "rms_mm", "residual_mm")}
-                if g["residual_mm"] > 1.0:
-                    out["warning"] = (f"a socket is {g['residual_mm']} mm off the fit: a move from this image may be "
-                                      "that far off")
-            except Exception as e:  # noqa: BLE001 - the image is the result; the mapping is extra
-                out["socket_fit_error"] = (f"{e}: points on this image cannot be gone to (move.image); the NavCam "
-                                           "overview, once calibrated, or an SEM image can")
+            if (profile.holder(self.prof) or {}).get("sockets"):
+                try:
+                    g = images.socket_geometry(res["array"], res.get("meta"), images._sockets(self.prof))
+                    side = self.folder / f"{name}.json"
+                    store.write_json(side, {**store.read_json(side), "geometry": g})
+                    out["socket_fit"] = {k: g[k] for k in ("sockets_used", "rms_mm", "residual_mm")}
+                    if g["residual_mm"] > 1.0:
+                        out["warning"] = (f"a socket is {g['residual_mm']} mm off the fit: a move from this image may be "
+                                          "that far off")
+                except Exception as e:  # noqa: BLE001 - the image is the result; the mapping is extra
+                    out["socket_fit_error"] = (f"{e}: points on this image cannot be gone to (move.image); the NavCam "
+                                               "overview, once calibrated, or an SEM image can")
         return out
 
     def run_move(self, name: str, s: dict) -> dict:
