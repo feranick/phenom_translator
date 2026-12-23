@@ -29,6 +29,8 @@ INPUT_KEYBOARD = 1
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 
@@ -313,8 +315,8 @@ class Win32Input:
             raise RuntimeError(f"SendInput Ctrl+0x{vk:x} returned {sent}/4 (win32 error {err})")
         return sent
 
-    def click_screen(self, x: int, y: int, *, expected_pid: int | None = None,
-                     target_hwnd: int | None = None) -> dict:
+    def _prepare_point(self, x: int, y: int, *, expected_pid: int | None = None,
+                       target_hwnd: int | None = None, action: str = "click") -> dict:
         _ensure_thread_dpi_aware()
         prev = wt.POINT()
         had_prev = bool(self.user32.GetCursorPos(ctypes.byref(prev)))
@@ -333,7 +335,7 @@ class Win32Input:
 
             cur, hpt, pt_pid = _probe_point()
             # If our own `phnt session` window (which defaults to "Always on top") covers the button,
-            # temporarily lower it during this click and restore its topmost state right after.
+            # temporarily lower it during this interaction and restore its topmost state right after.
             if expected_pid is not None and pt_pid != int(expected_pid) and pt_pid == os.getpid() and hpt:
                 hroot = int(self.user32.GetAncestor(hpt, GA_ROOT) or hpt)
                 was_top = bool(int(self.user32.GetWindowLongW(hroot, GWL_EXSTYLE)) & WS_EX_TOPMOST)
@@ -354,9 +356,64 @@ class Win32Input:
                 hroot = int(self.user32.GetAncestor(hpt, GA_ROOT) or hpt) if hpt else 0
                 cov = self._window_title(hroot) if hroot else ""
                 raise RuntimeError(
-                    f"cannot click Phenom UI at ({x},{y}): point is covered by window {cov!r} (pid={pt_pid}, "
+                    f"cannot {action} Phenom UI at ({x},{y}): point is covered by window {cov!r} (pid={pt_pid}, "
                     f"expected pid={expected_pid}); move or unpin covering windows and retry"
                 )
+            return {
+                "prev": (int(prev.x), int(prev.y)) if had_prev else None,
+                "lowered": lowered,
+                "cur": cur,
+                "pt_pid": int(pt_pid),
+            }
+        except Exception:
+            self._restore_point({"prev": (int(prev.x), int(prev.y)) if had_prev else None, "lowered": lowered})
+            raise
+
+    def _restore_point(self, state: dict | None, *, restore_cursor: bool = True) -> None:
+        if not state:
+            return
+        prev = state.get("prev")
+        if restore_cursor and prev is not None:
+            time.sleep(0.01)
+            self.user32.SetCursorPos(int(prev[0]), int(prev[1]))
+        lowered = state.get("lowered")
+        if lowered is not None and lowered[1]:
+            time.sleep(0.05)
+            self.user32.SetWindowPos(
+                ctypes.c_void_p(lowered[0]),
+                ctypes.c_void_p(-1),  # HWND_TOPMOST
+                0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+
+    def hover_screen(self, x: int, y: int, *, expected_pid: int | None = None,
+                     target_hwnd: int | None = None) -> dict:
+        """Move cursor onto `(x, y)` (with a 2 px nudge + MOUSEEVENTF_MOVE so Qt starts its ToolTip timer).
+        Call `release_hover(state)` in a `finally:` block to restore the cursor and any lowered topmost window."""
+        st = self._prepare_point(x, y, expected_pid=expected_pid, target_hwnd=target_hwnd, action="hover")
+        try:
+            jx = max(0, int(x) - 2) if int(x) >= 2 else int(x) + 2
+            self.user32.SetCursorPos(jx, int(y))
+            time.sleep(0.04)
+            self.user32.SetCursorPos(int(x), int(y))
+            inp = _INPUT()
+            inp.type = INPUT_MOUSE
+            inp.u.mi.dwFlags = MOUSEEVENTF_MOVE
+            self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+            return st
+        except Exception:
+            self._restore_point(st)
+            raise
+
+    def release_hover(self, state: dict | None) -> None:
+        self._restore_point(state, restore_cursor=True)
+
+    def click_screen(self, x: int, y: int, *, expected_pid: int | None = None,
+                     target_hwnd: int | None = None, button: str = "left",
+                     restore_cursor: bool = True) -> dict:
+        st = self._prepare_point(x, y, expected_pid=expected_pid, target_hwnd=target_hwnd, action="click")
+        try:
+            cur, pt_pid = st["cur"], st["pt_pid"]
 
             def _mouse(flags: int) -> int:
                 inp = _INPUT()
@@ -364,35 +421,29 @@ class Win32Input:
                 inp.u.mi.dwFlags = flags
                 return int(self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
 
+            down_f, up_f = (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) if button == "right" else (
+                MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
+            )
             s1 = _mouse(MOUSEEVENTF_MOVE)
             time.sleep(0.01)
-            s2 = _mouse(MOUSEEVENTF_LEFTDOWN)
-            time.sleep(0.025)
-            s3 = _mouse(MOUSEEVENTF_LEFTUP)
+            s2 = _mouse(down_f)
+            time.sleep(0.03)
+            s3 = _mouse(up_f)
             total = s1 + s2 + s3
             err = ctypes.get_last_error() if total != 3 else 0
             info = {
                 "x": int(x), "y": int(y), "actual_x": int(cur.x), "actual_y": int(cur.y),
-                "point_pid": int(pt_pid), "sent": total, "win32_err": err,
+                "point_pid": int(pt_pid), "sent": total, "win32_err": err, "button": button,
+                "prev_cursor": st.get("prev"),
             }
             if expected_pid is not None:
                 info["target_pid"] = int(expected_pid)
                 info["hit_target"] = int(pt_pid) == int(expected_pid)
             if total != 3:
-                raise RuntimeError(f"SendInput mouse click at ({x},{y}) returned {total}/3 (win32 error {err})")
+                raise RuntimeError(f"SendInput mouse {button}-click at ({x},{y}) returned {total}/3 (win32 error {err})")
             return info
         finally:
-            if had_prev:
-                time.sleep(0.01)
-                self.user32.SetCursorPos(prev.x, prev.y)
-            if lowered is not None and lowered[1]:
-                time.sleep(0.05)
-                self.user32.SetWindowPos(
-                    ctypes.c_void_p(lowered[0]),
-                    ctypes.c_void_p(-1),  # HWND_TOPMOST
-                    0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                )
+            self._restore_point(st, restore_cursor=restore_cursor)
 
 
 # ---- COM UI Automation reader ---------------------------------------------------------------------------------------
@@ -784,7 +835,8 @@ class WinPureBackend:
         w, nodes, _ = self._snap_fresh(0.0)
         return self._parse_state(w, nodes)
 
-    def _click_node(self, w: dict, node: dict, *, allow_offscreen_rect: bool = False) -> dict:
+    def _click_node(self, w: dict, node: dict, *, allow_offscreen_rect: bool = False,
+                    button: str = "left", restore_cursor: bool = True) -> dict:
         rect = node.get("rect")
         if not rect or len(rect) < 4:
             raise RuntimeError(f"UI control {node.get('id') or node.get('class_base')} has no bounding rect")
@@ -794,7 +846,33 @@ class WinPureBackend:
         cy = int(rect[1] + rect[3] // 2)
         self._invalidate_snap()
         self.win.focus_window(w["hwnd"])
-        return self.win.click_screen(cx, cy, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+        kw: dict = {"expected_pid": w["pid"], "target_hwnd": w["hwnd"]}
+        if button != "left":
+            kw["button"] = button
+        if not restore_cursor:
+            kw["restore_cursor"] = False
+        return self.win.click_screen(cx, cy, **kw)
+
+    def _hover_tooltip(self, w: dict, node: dict, *, wait_s: float = 2.5) -> str | None:
+        """Hover over `node` without clicking and return the visible Qt Quick ToolTip text (or None)."""
+        rect = node.get("rect")
+        if not rect or len(rect) < 4:
+            raise RuntimeError(f"UI control {node.get('id') or node.get('class_base')} has no bounding rect")
+        cx = int(rect[0] + rect[2] // 2)
+        cy = int(rect[1] + rect[3] // 2)
+        self.win.focus_window(w["hwnd"])
+        h = self.win.hover_screen(cx, cy, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+        try:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < wait_s:
+                time.sleep(0.25)
+                nodes, _ = self._get_uia().snapshot(w["hwnd"])
+                tip = ui_map.find_tooltip(nodes)
+                if tip:
+                    return tip
+            return None
+        finally:
+            self.win.release_hover(h)
 
     def _find_toolbar_button(self, class_prefix: str, *, use_cache: bool = False,
                              reuse_max_s: float = 0.0) -> tuple[dict, dict, list[dict]]:
@@ -1803,3 +1881,128 @@ class WinPureBackend:
                 time.sleep(1.0)
                 return self.read_state()
         raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for MoveToSem to reach LiveSem")
+
+    def activate(self, *, abort_check=None, publish=None, timeout_s: float = 240.0) -> dict:
+        """Wake the Pure from full Standby -> LiveNavCam via the top-left button (verified 2026-12-22 on BRKRSPC-SEM2).
+
+        Safety guard: refuses to click unless the UI is strictly in StandbyOrUnloaded AND hovering the top-left
+        EjectButton produces Qt Quick's `ToolTip 'Start imaging'` (so an unloaded/door-open state is never clicked
+        blindly, and LiveSem/LiveNavCam EjectButton is never clicked).
+        """
+        w, nodes, _ = self._snap_fresh(0.0)
+        st = ui_map.parse_snapshot(nodes)
+        if st["instrument_mode"] == "Operational":
+            return st
+        if st["instrument_mode"] != "StandbyOrUnloaded":
+            raise RuntimeError(f"cannot wake Pure from {st['instrument_mode']} / {st['operational_mode']}")
+
+        # Clear any open Settings popup before verifying the top-left button
+        self.win.focus_window(w["hwnd"])
+        self.win.send_key(VK_ESCAPE)
+        time.sleep(0.15)
+        w, nodes, _ = self._snap_fresh(0.0)
+        st = ui_map.parse_snapshot(nodes)
+        if st["instrument_mode"] == "Operational":
+            return st
+        if st["instrument_mode"] != "StandbyOrUnloaded" or ui_map.find_button(nodes, "SemEjectButton") is not None:
+            raise RuntimeError(f"cannot wake Pure from {st['instrument_mode']} / {st['operational_mode']}")
+        btn = ui_map.find_button(nodes, "EjectButton", visible_only=True) or ui_map.find_button(nodes, "EjectButton")
+        if btn is None or not btn.get("rect"):
+            raise RuntimeError("top-left Start imaging / EjectButton not found in Phenom UI")
+
+        tip = self._hover_tooltip(w, btn, wait_s=2.5)
+        if not tip or "start imaging" not in tip.lower():
+            raise RuntimeError(
+                f"cannot wake Pure: hovering top-left button did not show 'Start imaging' (saw {tip!r}); "
+                "check at the PC that a sample holder is loaded and the door is closed"
+            )
+
+        self._reset_stage()
+        self._invalidate_snap(drop_acquire_btn=True)
+        self._click_node(w, btn, allow_offscreen_rect=True)
+
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout_s:
+            if abort_check and abort_check():
+                raise AbortError("wake cancelled")
+            time.sleep(1.0)
+            st = self.read_state()
+            if publish:
+                publish({
+                    "instrument_mode": st["instrument_mode"],
+                    "operational_mode": st["operational_mode"],
+                    "busy": st.get("busy") or "waking",
+                })
+            if (
+                st["instrument_mode"] == "Operational"
+                and st["operational_mode"] in ("LiveNavCam", "LiveSem")
+                and not st.get("busy")
+            ):
+                time.sleep(0.5)
+                return self.read_state()
+        raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for Pure to wake from Standby")
+
+    def select_navcam(self, *, abort_check=None, publish=None, timeout_s: float = 100.0) -> dict:
+        """Switch LiveSem -> LiveNavCam by right-clicking SemEjectButton and clicking 'Move to NavCam'
+        (verified 2026-12-22 on BRKRSPC-SEM2: left-clicking SemEjectButton unloads; right-clicking opens the
+        'Move to NavCam' popup menu directly to its right). Never left-clicks SemEjectButton and never clicks blindly."""
+        w, nodes, _ = self._snap_fresh(0.0)
+        st = ui_map.parse_snapshot(nodes)
+        if st["operational_mode"] == "LiveNavCam":
+            return st
+        if st["operational_mode"] != "LiveSem":
+            raise RuntimeError(f"cannot switch to NavCam from {st['instrument_mode']} / {st['operational_mode']}")
+        if st.get("drawer_open"):
+            self._invalidate_snap()
+            self.win.focus_window(w["hwnd"])
+            self.win.send_key(VK_ESCAPE)
+            time.sleep(0.2)
+
+        w, btn, _ = self._find_toolbar_button("SemEjectButton")
+        eject_rect = list(btn["rect"])
+        rc = self._click_node(w, btn, allow_offscreen_rect=True, button="right", restore_cursor=False)
+        saved_prev = rc.get("prev_cursor") if isinstance(rc, dict) else None
+
+        target = None
+        try:
+            t_menu = time.monotonic()
+            while time.monotonic() - t_menu < 2.0:
+                time.sleep(0.15)
+                menu_nodes, _ = self._get_uia().snapshot(w["hwnd"])
+                target = ui_map.find_navcam_menu_target(menu_nodes, eject_rect)
+                if target is not None:
+                    break
+            if target is None:
+                self.win.focus_window(w["hwnd"])
+                self.win.send_key(VK_ESCAPE)
+                raise RuntimeError(
+                    "right-clicking SemEjectButton did not open the 'Move to NavCam' menu; refusing to click blindly"
+                )
+            tx, ty, _src = target
+            self._reset_stage()
+            self._invalidate_snap(drop_acquire_btn=True)
+            self.win.focus_window(w["hwnd"])
+            self.win.click_screen(tx, ty, expected_pid=w["pid"], target_hwnd=w["hwnd"])
+        finally:
+            if saved_prev is not None and hasattr(self.win, "user32"):
+                try:
+                    self.win.user32.SetCursorPos(int(saved_prev[0]), int(saved_prev[1]))
+                except Exception:  # noqa: BLE001
+                    pass
+
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout_s:
+            if abort_check and abort_check():
+                raise AbortError("select NavCam cancelled")
+            time.sleep(1.0)
+            st = self.read_state()
+            if publish:
+                publish({
+                    "instrument_mode": st["instrument_mode"],
+                    "operational_mode": st["operational_mode"],
+                    "busy": st.get("busy"),
+                })
+            if st["operational_mode"] == "LiveNavCam" and not st.get("busy"):
+                time.sleep(0.5)
+                return self.read_state()
+        raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for Move to NavCam to reach LiveNavCam")

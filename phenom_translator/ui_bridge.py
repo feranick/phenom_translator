@@ -56,7 +56,9 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
     def v_status(ctx):
         if ctx.args.get("sync_stage") and hasattr(backend, "sync_stage"):
             backend.sync_stage()
-        return backend.read_state()
+        st = backend.read_state()
+        ctx.publish(st)
+        return st
 
     def v_set_presets(ctx):
         a = ctx.args
@@ -81,11 +83,13 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         return st
 
     def v_set_hfw(ctx):
+        ctx.publish({"busy": "setting_hfw"})
         st = backend.set_hfw(float(ctx.args["hfw_m"]))
         ctx.publish(st)
         return st
 
     def v_auto_contrast(ctx):
+        ctx.publish({"busy": "auto_contrast"})
         st = backend.auto_contrast()
         ctx.publish(st)
         return st
@@ -137,6 +141,30 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         ctx.publish(st)
         return st
 
+    def v_select_navcam(ctx):
+        since = time.time()
+        clear_abort(folder)
+        ctx.publish({"instrument_mode": "Operational", "operational_mode": "SelectingNavCam", "busy": "moving_to_navcam"})
+        st = backend.select_navcam(
+            abort_check=lambda: abort_requested(folder, since) is not None,
+            publish=ctx.publish,
+            timeout_s=max(15.0, ctx.remaining()),
+        )
+        ctx.publish(st)
+        return st
+
+    def v_activate(ctx):
+        since = time.time()
+        clear_abort(folder)
+        ctx.publish({"instrument_mode": "StandbyOrUnloaded", "operational_mode": "Unavailable", "busy": "waking"})
+        st = backend.activate(
+            abort_check=lambda: abort_requested(folder, since) is not None,
+            publish=ctx.publish,
+            timeout_s=max(30.0, ctx.remaining()),
+        )
+        ctx.publish(st)
+        return st
+
     def v_move_stage(ctx):
         a = ctx.args
         since = time.time()
@@ -179,6 +207,8 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         "autofocus": B.Verb(v_autofocus, allowance_s=45.0, tier=1, doc="click SemFocusButton and wait"),
         "acquire_sem": B.Verb(v_acquire_sem, allowance_s=180.0, tier=1, doc="click AcquireButton and locate new TIFF"),
         "select_sem": B.Verb(v_select_sem, allowance_s=120.0, tier=2, doc="click MoveToSemButton and wait for LiveSem"),
+        "select_navcam": B.Verb(v_select_navcam, allowance_s=120.0, tier=2, doc="right-click SemEjectButton -> Move to NavCam and wait for LiveNavCam"),
+        "activate": B.Verb(v_activate, allowance_s=240.0, tier=3, doc="wake Pure from Standby via verified Start imaging button -> LiveNavCam"),
         "move_stage": B.Verb(v_move_stage, allowance_s=120.0, tier=2, doc="move stage via Arrow / Ctrl+Arrow keys"),
     }
 

@@ -388,6 +388,49 @@ def find_cancel_button(nodes: list[dict]) -> dict | None:
     return None
 
 
+def find_tooltip(nodes: list[dict]) -> str | None:
+    """Return the normalized text of a visible Qt Quick ToolTip (e.g. 'Start imaging' on BRKRSPC-SEM2, 2026-12-22)."""
+    for n in nodes:
+        if _node_type(n) != "ToolTip" or n.get("offscreen"):
+            continue
+        txt = norm_space(n.get("name"))
+        if txt:
+            return txt
+    return None
+
+
+def find_navcam_menu_target(nodes: list[dict], eject_rect: list[int] | None = None) -> tuple[int, int, str] | None:
+    """Locate the 'Move to NavCam' right-click popup opened from SemEjectButton (BRKRSPC-SEM2, 2026-12-22).
+
+    Returns `(x, y, source)` where `source` is `'item'` (exact named MenuItem/Button/Text) or `'menu'` (a single-row
+    visible Menu popup strictly to the right of `SemEjectButton`), or `None` so callers never click blindly.
+    """
+    for n in nodes:
+        if n.get("offscreen"):
+            continue
+        if _node_type(n) not in ("MenuItem", "Button", "ListItem", "Text"):
+            continue
+        if norm_space(n.get("name")).lower() != "move to navcam":
+            continue
+        r = n.get("rect")
+        if r and len(r) >= 4 and r[2] > 0 and r[3] > 0:
+            return int(r[0] + r[2] // 2), int(r[1] + r[3] // 2), "item"
+
+    if eject_rect and len(eject_rect) >= 4:
+        ex, ey, ew, eh = (int(eject_rect[0]), int(eject_rect[1]), int(eject_rect[2]), int(eject_rect[3]))
+        for n in nodes:
+            if n.get("offscreen") or _node_type(n) != "Menu":
+                continue
+            r = n.get("rect")
+            if not (r and len(r) >= 4 and r[2] > 0 and r[3] > 0):
+                continue
+            mx, my, mw, mh = int(r[0]), int(r[1]), int(r[2]), int(r[3])
+            # Must sit strictly to the right of SemEjectButton and be a single-row popup aligned with it
+            if mx >= ex + ew - 6 and abs(my - ey) <= max(eh, 40) and mw >= ew and mh <= int(round(eh * 2.0)):
+                return int(mx + mw // 2), int(my + mh // 2), "menu"
+    return None
+
+
 def find_preset(nodes: list[dict], automation_id: str) -> dict | None:
     """Find an OperationalSettings preset control by exact AutomationId (accepts x or × for acquireSizeButton)."""
     want = automation_id

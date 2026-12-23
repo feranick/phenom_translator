@@ -26,8 +26,8 @@ _PURE_SPOT_RANGE = [3.3, 4.3]
 
 
 _LONG_VERBS = (
-    "acquire_sem", "autofocus", "select_sem", "set_presets", "set_topo_dial", "move_stage",
-    "set_hfw", "auto_contrast",
+    "acquire_sem", "autofocus", "select_sem", "select_navcam", "activate",
+    "set_presets", "set_topo_dial", "move_stage", "set_hfw", "auto_contrast",
 )
 
 
@@ -93,7 +93,11 @@ class UiAdapter(Adapter):
         hb = self.client.heartbeat()
         if hb.get("present") and self.client.alive(hb)[0] and hb.get("state") == "busy" and hb.get("verb") in _LONG_VERBS:
             inst = hb.get("instrument")
+            # A verb publishes its final reading (busy=None) right before Bridge.handle() returns to idle, up to
+            # HEARTBEAT_S before _beat() rewrites state='idle': do not mask fresh status calls behind it.
             if isinstance(inst, dict) and inst.get("instrument_mode"):
+                if "busy" in inst and inst.get("busy") is None:
+                    return None
                 return dict(inst)
             with self._cache_lock:
                 if self._cache is not None:
@@ -107,11 +111,13 @@ class UiAdapter(Adapter):
         inst = hb.get("instrument")
         if hb.get("state") == "busy" and hb.get("verb") in _LONG_VERBS:
             if isinstance(inst, dict) and inst.get("instrument_mode"):
-                return dict(inst)
-            with self._cache_lock:
-                if self._cache is not None:
-                    return dict(self._cache)
-            return None
+                if "busy" not in inst or inst.get("busy") is not None:
+                    return dict(inst)
+            else:
+                with self._cache_lock:
+                    if self._cache is not None:
+                        return dict(self._cache)
+                return None
         if isinstance(inst, dict) and inst.get("instrument_mode"):
             # the reading's own time (labt: instrument['as_of'], set by the watcher or a verb's publish), not the
             # heartbeat's ('time', rewritten every second: with it a reading of any age passed, 2026.12.22.7)
@@ -415,12 +421,19 @@ class UiAdapter(Adapter):
             return str(dst)
         raise AdapterError("no TIFF or image array to save")
 
-    # ---- Tier 2 (NavCam -> SEM and keyboard-step stage moves, Stage U2) --------------------------------------------
+    # ---- Tier 2/3 (NavCam <-> SEM, wake from Standby, and keyboard-step stage moves) --------------------------------
     def select_device(self, device: str) -> str:
         if device == "Sem":
             st = self._call("select_sem", timeout_s=120.0)
             return str(st.get("operational_mode") or "LiveSem")
-        raise AdapterError("Phenom Pure UI mode only supports switching NavCam -> SEM")
+        if device == "NavCam":
+            st = self._call("select_navcam", timeout_s=120.0)
+            return str(st.get("operational_mode") or "LiveNavCam")
+        raise AdapterError(f"Phenom Pure UI mode cannot select unknown device {device!r}")
+
+    def activate(self, timeout_s: float = 240.0) -> str:
+        st = self._call("activate", timeout_s=float(timeout_s))
+        return str(st.get("instrument_mode") or "Operational")
 
     def move_to(self, x_m: float, y_m: float, mode: str = "backlash") -> dict:
         prof = profile.load()
@@ -513,9 +526,6 @@ class UiAdapter(Adapter):
 
     def navcam_overview(self) -> dict:
         self._unsupported("NavCam overview")
-
-    def activate(self, timeout_s: float = 900.0) -> str:
-        self._unsupported("remote wake from Standby (wake at the Pure PC)")
 
     def unload_sample(self, timeout_s: float = 180.0) -> str:
         self._unsupported("remote sample unload (manual door: unload at the Pure PC)")

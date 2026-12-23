@@ -39,6 +39,7 @@ class FakeUiBackend:
         self._phys_m: list[float] = [float(phys_offset_m[0]), float(phys_offset_m[1])]
         self._has_fei_anchor: bool = False
         self._fei_offset_m: list[float] | None = None
+        self.wake_tooltip: str | None = "Start imaging"
         self.state = {
             "instrument_mode": "Operational",
             "operational_mode": "LiveSem",
@@ -392,6 +393,39 @@ class FakeUiBackend:
         self.state["instrument_mode"] = "Operational"
         self.state["operational_mode"] = "LiveSem"
         self.state["sem_mode"] = "Imaging"
+        self.state["stage_m"] = [0.0, 0.0]
+        self.state["stage_mode"] = "KeySteps"
+        self._has_fei_anchor = False
+        self._fei_offset_m = None
+        return self.read_state()
+
+    def select_navcam(self, *, abort_check=None, publish=None, timeout_s: float = 100.0) -> dict:
+        self.calls.append(("select_navcam", {}))
+        if abort_check and abort_check():
+            raise RuntimeError("select NavCam cancelled")
+        self.state["instrument_mode"] = "Operational"
+        self.state["operational_mode"] = "LiveNavCam"
+        self.state["sem_mode"] = "Blank"
+        self.state["stage_m"] = [0.0, 0.0]
+        self.state["stage_mode"] = "KeySteps"
+        self._has_fei_anchor = False
+        self._fei_offset_m = None
+        return self.read_state()
+
+    def activate(self, *, abort_check=None, publish=None, timeout_s: float = 240.0) -> dict:
+        self.calls.append(("activate", {}))
+        if abort_check and abort_check():
+            raise RuntimeError("wake cancelled")
+        if self.state["instrument_mode"] == "Operational":
+            return self.read_state()
+        tip = self.wake_tooltip
+        if not tip or "start imaging" not in tip.lower():
+            raise RuntimeError(
+                f"cannot wake Pure: hovering top-left button did not show 'Start imaging' (saw {tip!r})"
+            )
+        self.state["instrument_mode"] = "Operational"
+        self.state["operational_mode"] = "LiveNavCam"
+        self.state["sem_mode"] = "Blank"
         self.state["stage_m"] = [0.0, 0.0]
         self.state["stage_mode"] = "KeySteps"
         self._has_fei_anchor = False

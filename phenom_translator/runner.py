@@ -1042,7 +1042,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
         back = self.leave_device or f.get("device")      # a select study's device, else the one found
-        if "device" in self.changed and back and (back == "Sem" or profile.cap(self.prof, "navcam_capture")):
+        if "device" in self.changed and back and (
+            back == "Sem" or profile.cap(self.prof, "navcam_select") or profile.cap(self.prof, "navcam_capture")
+        ):
             try:
                 done["device"] = self.switch(back) if not self.stop.is_set() else self._switch_stopped(back)
             except Exception as e:  # noqa: BLE001
@@ -1337,16 +1339,18 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         wakes = [n for n in order if self.studies[n].get("kind") == "wake"]
         if wakes and wakes != order[:1]:
             problems.append(f"{wakes[0]}: a wake study runs first: name it so it comes first in name order")
-        # a request that starts with a wake runs from Standby (2026.12.07.1); EDS is checked once it is awake
-        self._waking = bool(wakes) and wakes == order[:1] and st.get("instrument_mode") == "Standby"
-        if wakes and st.get("instrument_mode") not in ("Operational", "Standby"):
+        # a request that starts with a wake runs from Standby (2026.12.07.1; Pure UI StandbyOrUnloaded, 2026-12-22);
+        # EDS is checked once it is awake
+        wakeable = ("Standby", "StandbyOrUnloaded")
+        self._waking = bool(wakes) and wakes == order[:1] and st.get("instrument_mode") in wakeable
+        if wakes and st.get("instrument_mode") not in ("Operational",) + wakeable:
             problems.append(f"the instrument is in {st.get('instrument_mode')}: a wake study wakes it from Standby "
                             "only; the operator, in the Phenom UI")
         elif self._waking:
             pass
         elif st.get("instrument_mode") == "StandbyOrUnloaded":
-            problems.append("Phenom UI shows no live NavCam or SEM view (Standby or sample unloaded): load the sample "
-                            "or wake the microscope at the PC first")
+            problems.append("Phenom UI shows no live NavCam or SEM view (Standby or sample unloaded): a wake study "
+                            "first wakes it from Standby (if a holder is loaded), or load/wake at the PC")
         elif st.get("instrument_mode") != "Operational":
             problems.append(f"the instrument is in {st.get('instrument_mode')}: a wake study first wakes it (asked, a "
                             "few minutes), or the operator in the Phenom UI"

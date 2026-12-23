@@ -72,17 +72,19 @@ def test_pure_profile_capability_gating():
     assert sf["kinds"]["montage"].get("available", True) is True
     assert sf["kinds"]["eds_point"]["available"] is False
     assert sf["kinds"]["navcam"]["available"] is False
-    assert sf["kinds"]["wake"]["available"] is False
+    assert sf["kinds"]["wake"].get("available", True) is True
     assert sf["blocks"]["setup"]["detector"]["choices"] == ["All", "Topo", "EastWest", "NorthSouth"]
 
-    # Valid Pure studies pass validation (Stages U1 + U2)
+    # Valid Pure studies pass validation (Stages U1 + U2 + U3 + wake/NavCam select)
     ok_studies = {
+        "0_wake": {"kind": "wake"},
         "1_img": {"kind": "image", "setup": {"kv": 5.3, "spot": "Image", "detector": "Topo"},
                   "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}, "focus": {"mode": "auto"}},
         "2_parts": {"kind": "particles", "acquire": {"size_px": [1920, 1080], "frames": 4, "hfw_um": 400}},
         "3_ser": {"kind": "series", "series": {"count": 2}, "acquire": {"size_px": [960, 540], "frames": 1}},
         "4_grid": {"kind": "calibration", "calibration": {"target": "grid", "pitch_um": 20.0}},
         "5_sel": {"kind": "select", "select": {"device": "Sem"}},
+        "5b_sel_nav": {"kind": "select", "select": {"device": "NavCam"}},
         "6_move": {"kind": "move", "move": {"x_um": 200, "y_um": -100}},
         "7_pts": {"kind": "image", "points": [[0, 0], [200, 0]], "acquire": {"size_px": [960, 540], "frames": 4, "hfw_um": 500}},
         "8_mont": {"kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15},
@@ -105,8 +107,6 @@ def test_pure_profile_capability_gating():
         "eds": {"kind": "eds_point", "eds": {"live_s": 2}},
         "move_far": {"kind": "move", "move": {"x_um": 9000}},
         "nav": {"kind": "navcam"},
-        "wake": {"kind": "wake"},
-        "sel_nav": {"kind": "select", "select": {"device": "NavCam"}},
         "cr": {"kind": "image", "setup": {"charge_reduction": "Low"}},
         "wd": {"kind": "image", "setup": {"wd_mm": 7.0}},
         "sed": {"kind": "image", "setup": {"detector": "Sed"}},
@@ -118,12 +118,18 @@ def test_pure_profile_capability_gating():
     for k, r in res_bad.items():
         assert not r["ok"], f"{k} should have been refused on Pure UI profile"
 
-    # Explicit capabilities.stage_moves=False still gates stage-moving studies
+    # Explicit capabilities flags still gate stage moves, wake, and NavCam select
     u1_only = copy.deepcopy(pure)
     u1_only["capabilities"]["stage_moves"] = False
-    res_u1 = fmt.validate({"m": {"kind": "move", "move": {"x_um": 100}},
-                           "g": {"kind": "montage", "montage": {"tiles": [2, 2]}}}, u1_only)
-    assert not res_u1["m"]["ok"] and not res_u1["g"]["ok"]
+    u1_only["capabilities"]["wake"] = False
+    u1_only["capabilities"]["navcam_select"] = False
+    res_u1 = fmt.validate({
+        "1_w": {"kind": "wake"},
+        "2_m": {"kind": "move", "move": {"x_um": 100}},
+        "3_g": {"kind": "montage", "montage": {"tiles": [2, 2]}},
+        "4_n": {"kind": "select", "select": {"device": "NavCam"}},
+    }, u1_only)
+    assert all(not r["ok"] for r in res_u1.values())
 
 
 def test_status_discover_and_standby_refusal(pure_env):
@@ -805,3 +811,86 @@ def test_ui_adapter_emission_si_heartbeat_quick_and_move_cache_patch(pure_env, m
     q = a.quick()
     assert q["operational_mode"] == "LiveSem"
     assert ipc_calls == ["move_stage"]
+
+
+def test_pure_wake_from_standby_and_select_navcam_end_to_end(pure_env, monkeypatch):
+    """End-to-end Pure UI wake (StandbyOrUnloaded -> LiveNavCam) and SEM <-> NavCam switching."""
+    from lab_translator import goahead
+    bk = pure_env["backend"]
+
+    # Auto-approve tier-3 wake confirmation in test
+    def _auto_yes(folder, q, *args, **kwargs):
+        return {"answer": "yes", "by": "test"}
+
+    monkeypatch.setattr(goahead, "ask", _auto_yes)
+
+    # 1) Full Standby -> wake + select NavCam in one request
+    bk.state["instrument_mode"] = "StandbyOrUnloaded"
+    bk.state["operational_mode"] = "Unavailable"
+    bk.state["sem_mode"] = "Off"
+    req_wake = pure_env["out"] / "req_pure_wake_navcam"
+    req_wake.mkdir(parents=True)
+    store.write_json(req_wake / "request.json", {
+        "request": req_wake.name, "mode": "ui",
+        "studies": {
+            "1_wake": {"kind": "wake"},
+            "2_navcam": {"kind": "select", "select": {"device": "NavCam"}},
+        },
+    })
+    assert runner.Run(req_wake).run() == 0
+    res_w = store.read_json(req_wake / "results.json")
+    assert res_w["state"] == "done"
+    assert res_w["studies"]["1_wake"]["ok"] is True
+    assert res_w["studies"]["2_navcam"]["ok"] is True
+    assert bk.state["instrument_mode"] == "Operational"
+    assert bk.state["operational_mode"] == "LiveNavCam"
+
+    # 2) Starting in LiveNavCam, an image study switches NavCam -> SEM and restores back to LiveNavCam
+    req_img = pure_env["out"] / "req_pure_from_navcam"
+    req_img.mkdir(parents=True)
+    store.write_json(req_img / "request.json", {
+        "request": req_img.name, "mode": "ui",
+        "studies": {"1_img": {"kind": "image", "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 500}}},
+    })
+    assert runner.Run(req_img).run() == 0
+    res_i = store.read_json(req_img / "results.json")
+    assert res_i["state"] == "done"
+    assert res_i["restored"]["device"] == "LiveNavCam"
+    assert bk.state["operational_mode"] == "LiveNavCam"
+
+    # 3) Explicit select Sem -> stays in LiveSem, then explicit select NavCam -> switches & stays in LiveNavCam
+    req_sem = pure_env["out"] / "req_pure_to_sem"
+    req_sem.mkdir(parents=True)
+    store.write_json(req_sem / "request.json", {
+        "request": req_sem.name, "mode": "ui",
+        "studies": {"1_sem": {"kind": "select", "select": {"device": "Sem"}}},
+    })
+    assert runner.Run(req_sem).run() == 0
+    assert bk.state["operational_mode"] == "LiveSem"
+
+    req_nav = pure_env["out"] / "req_pure_to_navcam"
+    req_nav.mkdir(parents=True)
+    store.write_json(req_nav / "request.json", {
+        "request": req_nav.name, "mode": "ui",
+        "studies": {"1_nav": {"kind": "select", "select": {"device": "NavCam"}}},
+    })
+    assert runner.Run(req_nav).run() == 0
+    res_n = store.read_json(req_nav / "results.json")
+    assert res_n["state"] == "done" and res_n["studies"]["1_nav"]["ok"] is True
+    assert bk.state["operational_mode"] == "LiveNavCam"
+
+    # 4) Unloaded/door-open StandbyOrUnloaded (no 'Start imaging' tooltip) fails wake cleanly
+    bk.state["instrument_mode"] = "StandbyOrUnloaded"
+    bk.state["operational_mode"] = "Unavailable"
+    bk.wake_tooltip = None
+    assert api.instrument("status")["summary"]["can_image"] is False
+    req_fail = pure_env["out"] / "req_pure_wake_unloaded"
+    req_fail.mkdir(parents=True)
+    store.write_json(req_fail / "request.json", {
+        "request": req_fail.name, "mode": "ui",
+        "studies": {"1_wake": {"kind": "wake"}},
+    })
+    assert runner.Run(req_fail).run() != 0
+    res_f = store.read_json(req_fail / "results.json")
+    assert res_f["studies"]["1_wake"]["ok"] is False
+    assert "Start imaging" in (res_f["studies"]["1_wake"].get("error") or "")

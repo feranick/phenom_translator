@@ -1006,4 +1006,186 @@ def test_win_snapshot_caching_scandir_and_move_stage_dedup(tmp_path, monkeypatch
     assert len(esc) == 2 and esc[0] == 0 and all(vk != ui_win.VK_ESCAPE for vk, _ in keys[esc[1] + 1:])
 
 
+def test_tooltip_and_navcam_menu_finders():
+    # Visible Qt Quick ToolTip (BRKRSPC-SEM2 2026-12-22 23:44)
+    assert ui_map.find_tooltip([
+        {"type": "ToolTip", "name": "Old", "offscreen": True},
+        {"type": "ToolTip", "name": "Start imaging", "offscreen": False},
+    ]) == "Start imaging"
+    assert ui_map.find_tooltip([{"type": "ToolTip", "name": "Start imaging", "offscreen": True}]) is None
 
+    eject = [0, 0, 50, 50]
+    # Priority 1: explicit 'Move to NavCam' item
+    assert ui_map.find_navcam_menu_target([
+        {"type": "MenuItem", "name": "Move to NavCam", "offscreen": False, "rect": [52, 0, 180, 50]},
+    ], eject) == (142, 25, "item")
+    # Priority 2: single-row visible Menu container strictly to the right of SemEjectButton
+    assert ui_map.find_navcam_menu_target([
+        {"type": "Menu", "class": "QQuickPopupItem", "name": "", "offscreen": False, "rect": [50, 0, 200, 52]},
+    ], eject) == (150, 26, "menu")
+    # Refuses offscreen, overlapping SemEjectButton, or multi-row menus
+    assert ui_map.find_navcam_menu_target([
+        {"type": "Menu", "class": "QQuickPopupItem", "offscreen": True, "rect": [50, 0, 200, 52]},
+        {"type": "Menu", "class": "QQuickPopupItem", "offscreen": False, "rect": [10, 0, 200, 52]},
+        {"type": "Menu", "class": "QQuickPopupItem", "offscreen": False, "rect": [50, 0, 200, 180]},
+    ], eject) is None
+
+
+def test_win_activate_verifies_start_imaging_tooltip_and_refuses_wrong_tooltip(monkeypatch):
+    """WinPureBackend.activate clicks EjectButton ONLY in StandbyOrUnloaded after hovering 'Start imaging'."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    stby_nodes = [
+        {"type": "Button", "class": "EjectButton_QMLTYPE_483", "class_base": "EjectButton", "offscreen": False, "rect": [0, 0, 50, 50]},
+        {"type": "Button", "class": "SettingsButton_QMLTYPE_485", "class_base": "SettingsButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+    ]
+    moving_nodes = [
+        {"type": "Text", "name": "<h2>Moving to NavCam</h2><br><h3>0:02</h3>", "offscreen": False},
+    ]
+    nav_nodes = [
+        {"type": "Button", "class": "MoveToSemButton_QMLTYPE_475", "class_base": "MoveToSemButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+        {"type": "Button", "class": "NavCamFocusButton_QMLTYPE_470", "class_base": "NavCamFocusButton", "offscreen": False, "rect": [0, 1391, 50, 50]},
+    ]
+
+    def _make_bk(tooltip_name):
+        bk = object.__new__(ui_win.WinPureBackend)
+        bk._last_snap = None
+        bk._last_state = None
+        bk._last_state_at = 0.0
+        bk._pos_m = [0.0, 0.0]
+        bk._has_fei_anchor = False
+        bk._last_fei_pos_m = None
+        bk._last_beam_shift_m = None
+        bk._last_fei_size_px = None
+        bk.gallery_dir = "."
+        bk._wd_hfw_ceiling = None
+
+        clicks = []
+        hovers = []
+        state = {"phase": "stby", "hovered": False, "reads_after_click": 0}
+
+        class FakeWin:
+            def focus_window(self, _h):
+                return True
+
+            def send_key(self, _vk, extended=False):
+                return 2
+
+            def hover_screen(self, x, y, *, expected_pid=None, target_hwnd=None):
+                hovers.append((x, y))
+                state["hovered"] = True
+                return {"prev": (500, 500), "lowered": None}
+
+            def release_hover(self, _st):
+                state["hovered"] = False
+
+            def click_screen(self, x, y, *, expected_pid=None, target_hwnd=None, button="left", restore_cursor=True):
+                clicks.append((x, y, button))
+                state["phase"] = "waking"
+                return {"x": x, "y": y, "button": button}
+
+        class FakeUIA:
+            def snapshot(self, _hwnd):
+                if state["phase"] == "stby":
+                    nodes = list(stby_nodes)
+                    if state["hovered"] and tooltip_name:
+                        nodes.append({"type": "ToolTip", "name": tooltip_name, "offscreen": False})
+                    return nodes, [None] * len(nodes)
+                state["reads_after_click"] += 1
+                if state["reads_after_click"] == 1:
+                    return list(moving_nodes), [None]
+                return list(nav_nodes), [None, None]
+
+        bk.win = FakeWin()
+        bk._window = lambda: {"hwnd": 1, "pid": 42, "title": "Phenom User Interface"}
+        bk._get_uia = lambda: FakeUIA()
+        return bk, clicks, hovers
+
+    # 1) Verified 'Start imaging' tooltip -> clicks EjectButton at (25, 25) and waits through Moving to NavCam -> LiveNavCam
+    bk_ok, clicks_ok, hovers_ok = _make_bk("Start imaging")
+    st = bk_ok.activate(timeout_s=10.0)
+    assert hovers_ok == [(25, 25)]
+    assert clicks_ok == [(25, 25, "left")]
+    assert st["instrument_mode"] == "Operational" and st["operational_mode"] == "LiveNavCam"
+
+    # 2) Wrong tooltip ('Eject') or missing tooltip -> refuses WITHOUT ever clicking EjectButton
+    bk_bad, clicks_bad, _ = _make_bk("Eject sample")
+    with pytest.raises(RuntimeError, match="Start imaging"):
+        bk_bad.activate(timeout_s=5.0)
+    assert clicks_bad == []
+
+
+def test_win_select_navcam_right_clicks_semeject_and_refuses_blind_click(monkeypatch):
+    """WinPureBackend.select_navcam right-clicks SemEjectButton, clicks 'Move to NavCam' popup, never left-clicks eject."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    sem_nodes = _sem_live_nodes()
+    nav_nodes = [
+        {"type": "Button", "class": "MoveToSemButton_QMLTYPE_475", "class_base": "MoveToSemButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+        {"type": "Button", "class": "NavCamFocusButton_QMLTYPE_470", "class_base": "NavCamFocusButton", "offscreen": False, "rect": [0, 1391, 50, 50]},
+    ]
+
+    def _make_bk(menu_opens: bool):
+        bk = object.__new__(ui_win.WinPureBackend)
+        bk._last_snap = None
+        bk._last_state = None
+        bk._last_state_at = 0.0
+        bk._pos_m = [0.0, 0.0]
+        bk._has_fei_anchor = False
+        bk._last_fei_pos_m = None
+        bk._last_beam_shift_m = None
+        bk._last_fei_size_px = None
+        bk.gallery_dir = "."
+        bk._wd_hfw_ceiling = None
+
+        clicks = []
+        keys = []
+        state = {"menu": False, "nav": False}
+
+        class FakeWin:
+            def focus_window(self, _h):
+                return True
+
+            def send_key(self, vk, extended=False):
+                keys.append(vk)
+                return 2
+
+            def click_screen(self, x, y, *, expected_pid=None, target_hwnd=None, button="left", restore_cursor=True):
+                clicks.append((x, y, button))
+                if button == "right" and menu_opens:
+                    state["menu"] = True
+                elif button == "left" and x > 50:
+                    state["menu"] = False
+                    state["nav"] = True
+                return {"x": x, "y": y, "button": button, "prev_cursor": (400, 400)}
+
+        class FakeUIA:
+            def snapshot(self, _hwnd):
+                if state["nav"]:
+                    return list(nav_nodes), [None, None]
+                nodes = list(sem_nodes)
+                if state["menu"]:
+                    nodes.append({"type": "Menu", "class": "QQuickPopupItem", "name": "", "offscreen": False, "rect": [50, 0, 200, 50]})
+                return nodes, [None] * len(nodes)
+
+        bk.win = FakeWin()
+        bk._window = lambda: {"hwnd": 1, "pid": 42, "title": "Phenom User Interface"}
+        bk._get_uia = lambda: FakeUIA()
+        return bk, clicks, keys
+
+    # 1) Right-clicks SemEjectButton (25, 25), then left-clicks popup menu strictly to its right (150, 25) -> LiveNavCam
+    bk_ok, clicks_ok, _ = _make_bk(menu_opens=True)
+    st = bk_ok.select_navcam(timeout_s=10.0)
+    assert clicks_ok == [(25, 25, "right"), (150, 25, "left")]
+    assert st["operational_mode"] == "LiveNavCam"
+
+    # 2) If right-click fails to open the popup menu: sends Esc and raises without any blind left-click
+    bk_fail, clicks_fail, keys_fail = _make_bk(menu_opens=False)
+    with pytest.raises(RuntimeError, match="Move to NavCam"):
+        bk_fail.select_navcam(timeout_s=5.0)
+    assert clicks_fail == [(25, 25, "right")]
+    assert ui_win.VK_ESCAPE in keys_fail

@@ -500,7 +500,9 @@ def _check_capabilities(kind, s, setup, acq, eds, mgrid, prof, errors):
         errors.append("acquire.hdr is not available in UI mode")
     if (acq.get("scan_scale") not in (None, 1.0) or acq.get("scan_center") not in (None, [0.0, 0.0])) and not profile_mod.cap(prof, "direct_wd"):
         errors.append("acquire.scan_center / scan_scale sub-fields are not available in UI mode")
-    if kind == "select" and (s.get("select") or {}).get("device") == "NavCam" and not profile_mod.cap(prof, "navcam_capture"):
+    if kind == "select" and (s.get("select") or {}).get("device") == "NavCam" and not (
+        profile_mod.cap(prof, "navcam_select") or profile_mod.cap(prof, "navcam_capture")
+    ):
         errors.append("select.device NavCam is not available on this instrument profile (only Sem from NavCam)")
     if kind == "montage" and (s.get("montage") or {}).get("relief") == "topography" and "EastWest" not in _detectors(prof):
         errors.append("montage.relief 'topography' requires NorthSouth/EastWest BSD segment detectors (not available in Pure UI mode; use setup.detector 'Topo' instead)")
