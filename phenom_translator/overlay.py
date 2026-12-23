@@ -502,8 +502,9 @@ def write(folder, prefix: str, title: str, arr, maps: dict, xs, ys, aw, ah, hfw_
                 "counts per second, or an approximate weight % (no matrix correction)."
                 + (" " + topo["one_direction"][0].upper() + topo["one_direction"][1:] + "."
                    if src == "topography" and topo.get("one_direction") else ""))
-        tex = prep["g_u8"] if max(shape_hw) <= 1024 else arr_a
-        html = relief.page(tex, z, ext, title, src, note=note, layers=lay)
+        # the image itself (2026.12.22.10): relief.page makes its stretched texture from it, as before 2026.12.22.9
+        # (prep's g_u8 is the overlay's unstretched base, and an 8-bit image went to the page unstretched)
+        html = relief.page(arr_a, z, ext, title, src, note=note, layers=lay)
         (folder / f"{prefix}_3d.html").write_text(html, encoding="utf-8")
         files["html"] = f"{prefix}_3d.html"
     except Exception as ex:  # noqa: BLE001 - the pictures stand without the page

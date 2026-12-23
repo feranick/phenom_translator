@@ -146,7 +146,10 @@ def test_relief_normal_grads_reuse_and_event_driven_webgl():
     assert sh3 == sh4 and np.array_equal(s3, s4)
 
     u8 = np.clip(normal, 0, 255).astype(np.uint8)
-    assert relief._texture_u8(u8, 1536) is u8
+    # 2026.12.22.10: an 8-bit image is stretched like a float one (not passed through); a texture made once is
+    tex = relief._texture_u8(u8, 1536)
+    assert relief._texture_u8(tex, 1536) is tex
+    assert np.array_equal(tex, relief._texture_u8(u8.astype(float), 1536))
 
     html = relief.page(u8, np.linspace(0, 1, 64 * 64).reshape(64, 64), [100.0, 100.0], "t", "topography")
     assert "function needDraw()" in html and "LR0=" in html and "Math.sin(yaw)*0" not in html

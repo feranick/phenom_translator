@@ -551,6 +551,7 @@ class UIAReader:
         panes = _safe(lambda: top.GetCachedChildren()) if top else None
         acquire_visible = False
         acquire_rect = None
+        toolbar_classes: set = set()
         busy_kind = None
         countdown = None
         cancel_rect = None
@@ -591,16 +592,23 @@ class UIAReader:
                     bc = ui_map.strip_qml(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["ClassName"]), "")))
                     boff = bool(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsOffscreen"]), True)))
                     ben = bool(_prim(_safe(lambda c=el: c.GetCachedPropertyValue(self.P["IsEnabled"]), False)))
+                    toolbar_classes.add(bc)
                     if bc == "AcquireButton" and not boff and ben:
                         acquire_visible = True
                         ar = _safe(lambda c=el: c.CachedBoundingRectangle)
                         if ar is not None and ar.right > ar.left and ar.bottom > ar.top:
                             acquire_rect = [int(ar.left), int(ar.top), int(ar.right - ar.left), int(ar.bottom - ar.top)]
 
+        # The rectangle only for SEM's toolbar (2026.12.22.10): LiveNavCam's LiveToolbar has a visible, enabled
+        # AcquireButton too (next to MoveToSemButton / NavCamFocusButton), and a click there would take a NavCam
+        # picture while acquire_sem waits for a SEM TIFF. acquire_visible (the busy test) is unchanged.
+        if acquire_rect is not None and not ui_map.sem_toolbar(toolbar_classes):
+            acquire_rect = None
         return {
             "busy": busy_kind,
             "acquire_visible": acquire_visible,
             "acquire_rect": acquire_rect,
+            "toolbar": sorted(toolbar_classes),
             "cancel_rect": cancel_rect,
             "countdown": countdown,
         }

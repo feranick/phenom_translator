@@ -86,6 +86,18 @@ _TIME_EST_RE = re.compile(r"Time\s+estimate\s*:\s*(\d+):(\d{2})", re.I)
 _BSD_ANGLE_RE = re.compile(r"bsd\s*(-?\d+(?:\.\d+)?)\s*(?:\u00b0|deg)?\b", re.I)
 
 
+SEM_TOOLBAR = ("SemFocusButton", "SemEjectButton", "SemMagnifyButton", "SemContrastBrightnessButton")
+NAVCAM_TOOLBAR = ("MoveToSemButton", "NavCamFocusButton", "NavCamContrastBrightnessButton", "EjectButton")
+
+
+def sem_toolbar(classes) -> bool:
+    """The LiveToolbar's button classes (QML suffix stripped) are SEM live's: a SEM-only button there and none of
+    NavCam's (Phenom UI 1.10.6, BRKRSPC-SEM2 watch 2026-12-20: SEM SemEject/Settings/Acquire/SemMagnify/
+    SemContrastBrightness/SemFocus; NavCam Eject/MoveToSem/Settings/Acquire/NavCamContrastBrightness/NavCamFocus)."""
+    cs = set(classes or ())
+    return bool(cs & set(SEM_TOOLBAR)) and not (cs & set(NAVCAM_TOOLBAR))
+
+
 def strip_qml(class_name: str | None) -> str:
     if not class_name:
         return ""

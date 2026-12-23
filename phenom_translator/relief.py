@@ -204,19 +204,27 @@ def hillshade(z, extent_um, exaggeration: float = 0.08, az_deg: float = 315.0, a
     return np.clip((-gu * lx - gv * ly + lz) / nrm, 0.0, 1.0)
 
 
+class _Texture(np.ndarray):
+    """A texture _texture_u8 already made (grey, stretched, at most its max_px): passed back in, it is used as is."""
+
+
 def _texture_u8(texture, max_px: int = 1536) -> np.ndarray:
+    """The 3D view's and the shaded picture's texture: block means of the grey image (whole factor, so the longer
+    side is at most max_px) stretched to 8 bits between its 0.5 and 99.5 percentiles, as before 2026.12.22.9 (whose
+    uint8 fast path, and preview() keeping uint8, left an 8-bit mosaic unstretched: 97 % of the relief picture's
+    pixels changed, by up to 73 levels). Block means by analysis.shrink: no full-resolution float copy. A texture made
+    here and passed again (the runner makes it once for shaded() and page()) is returned as it is."""
+    if isinstance(texture, _Texture) and max(texture.shape[:2]) <= max_px:
+        return texture
     arr = np.asarray(texture)
-    if arr.ndim == 2 and arr.dtype == np.uint8 and max(arr.shape) <= max_px:
-        return arr
-    g = render.to_u8(render.preview(arr, max_px))
-    if g.ndim == 3:
-        g = g[..., :3].mean(axis=-1).astype(np.uint8)
-    return g
+    f = int(math.ceil(max(arr.shape[0], arr.shape[1]) / max_px))
+    g = analysis.shrink(arr, f) if f > 1 else _gray(arr)
+    return render.to_u8(g).view(_Texture)
 
 
 def shaded(texture, z, extent_um, max_px: int = 1536) -> np.ndarray:
     """The mosaic (8-bit grey) multiplied by its relief's shading: a picture of the 3D view from above."""
-    t = _texture_u8(texture, max_px).astype(float)
+    t = np.asarray(_texture_u8(texture, max_px), dtype=float)
     # gentle: the heights' small bumps (noise, for brightness heights) are not to emboss the picture
     sh = _resample(hillshade(smooth(z, 2), extent_um, exaggeration=0.03), t.shape)
     sh = sh / max(float(np.median(sh)), 1e-6)
@@ -227,7 +235,7 @@ def page(texture, z, extent_um, title: str, source: str, note: str = "", layers:
     """The viewer: one HTML page, the mosaic and the heights inside it. layers (overlay.layers): up to four element
     maps (each 0-1, the grid's own size), their colours and where the grid lies on the texture (rect: u0, v0, u1, v1),
     packed into one RGBA texture (an element a channel) that the shader colours as overlay.compose does."""
-    t = _texture_u8(texture, 1536)
+    t = np.asarray(_texture_u8(texture, 1536))
     png = base64.b64encode(render.png_bytes(t)).decode("ascii")
     zg = _fit(z, GRID) if max(z.shape) > GRID else np.asarray(z, float)
     zh, zw = zg.shape
