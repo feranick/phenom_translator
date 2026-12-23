@@ -28,7 +28,7 @@ from lab_translator.instrument import Instrument, Limit
 from . import __version__, config, profile
 
 KINDS = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
-         "eds_grid", "survey", "select", "wake")
+         "eds_grid", "survey", "select", "wake", "standby")
 DEFAULT_KINDS = ("navcam", "image", "move", "focus")
 
 LIMITS_LIST = [

@@ -445,6 +445,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         if k == "wake":
             what = ("wake the Phenom from Standby (Activate): a few minutes, the chamber pumping down, before it can "
                     "image (the NavCam at once; the SEM once it is online: phnt waits for it)")
+        elif k == "standby":
+            what = "put the Phenom into Standby (beam off, sample parked; left in Standby at the end)"
         elif k == "select":
             d = (s.get("select") or {}).get("device")
             what = f"the sample under the {'SEM' if d == 'Sem' else 'NavCam'}, left there at the end (no image)"
@@ -1007,6 +1009,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return out
 
     def restore(self):
+        if getattr(self, "_entered_standby", False):
+            self.results["restored"] = {"standby": True}
+            return self.results["restored"]
         if not self.found or not self.changed:
             return {}
         done, errors = {}, {}
@@ -1187,6 +1192,32 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         self.leave_device = device
         return {"ok": True, "kind": "select", "device": device, "operational_mode": self.a.operational_mode()}
 
+    def run_standby(self, name: str, s: dict) -> dict:
+        """Operational -> Standby (tier 3), after the operator's Yes; last study only."""
+        before = self.a.quick().get("instrument_mode")
+        if before in ("Standby", "StandbyOrUnloaded"):
+            self._entered_standby = True
+            self.changed.clear()
+            return {"ok": True, "kind": "standby", "already": True, "instrument_mode": before}
+        if not hasattr(self.a, "standby"):
+            return {"ok": False, "kind": "standby", "from": before,
+                    "error": "standby is not supported on this instrument adapter"}
+        self.state(message="putting the Phenom into Standby")
+        self._restoring = True          # leaving Operational is intentional; watchdog must not trip
+        try:
+            mode = self.a.standby()
+        except Exception as e:  # noqa: BLE001
+            self._restoring = False
+            return {"ok": False, "kind": "standby", "from": before, "error": f"{type(e).__name__}: {e}"}
+        ok = mode in ("Standby", "StandbyOrUnloaded")
+        if ok:
+            self._entered_standby = True
+            self.changed.clear()
+        else:
+            self._restoring = False
+        return {"ok": ok, "kind": "standby", "from": before, "instrument_mode": mode,
+                **({} if ok else {"error": f"the instrument stayed in {mode}"})}
+
     # ---- the sample exchange (2026.12.17.1; TESTING X1-X1c at the XL) ----------------------------------------------
     EXCHANGE_WHERE = "only in the session window at the PC, by the person at the instrument"
 
@@ -1339,14 +1370,19 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         wakes = [n for n in order if self.studies[n].get("kind") == "wake"]
         if wakes and wakes != order[:1]:
             problems.append(f"{wakes[0]}: a wake study runs first: name it so it comes first in name order")
+        standbys = [n for n in order if self.studies[n].get("kind") == "standby"]
+        if standbys and standbys != order[-1:]:
+            problems.append(f"{standbys[0]}: a standby study runs last: name it so it comes last in name order")
         # a request that starts with a wake runs from Standby (2026.12.07.1; Pure UI StandbyOrUnloaded, 2026-12-22);
         # EDS is checked once it is awake
         wakeable = ("Standby", "StandbyOrUnloaded")
         self._waking = bool(wakes) and wakes == order[:1] and st.get("instrument_mode") in wakeable
+        self._standby_only_already = bool(standbys and order == standbys and st.get("instrument_mode") in wakeable)
+        self._going_standby = bool(standbys and st.get("instrument_mode") == "Operational")
         if wakes and st.get("instrument_mode") not in ("Operational",) + wakeable:
             problems.append(f"the instrument is in {st.get('instrument_mode')}: a wake study wakes it from Standby "
                             "only; the operator, in the Phenom UI")
-        elif self._waking:
+        elif self._waking or self._standby_only_already:
             pass
         elif st.get("instrument_mode") == "StandbyOrUnloaded":
             problems.append("Phenom UI shows no live NavCam or SEM view (Standby or sample unloaded): a wake study "
@@ -1495,6 +1531,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
     def _run_studies_loop(self, names: list[str], woke: str | None, policy: str) -> None:
         runners = {
             "image": self.run_image, "navcam": self.run_navcam, "move": self.run_move, "select": self.run_select,
+            "standby": self.run_standby,
             "focus": self.run_focus, "montage": self.run_montage, "series": self.run_series,
             "calibration": self.run_calibration, "particles": self.run_particles,
             "eds_point": self.run_eds_point, "eds_grid": self.run_eds_grid,
@@ -1505,9 +1542,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.check()
             if i > 1:
                 self.between_studies(name)
-            if policy == "study":
-                self.confirm([name])
             s = self.studies[name]
+            if (policy == "study" or (policy == "never" and s["kind"] == "standby" and getattr(self, "_going_standby", False))) and not self.survey_id:
+                self.confirm([name])
             self.state(state="running", study=name, index=i, of=len(names), question=None, message=None)
             self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
             t0, t_wall = time.monotonic(), time.time()
@@ -1681,13 +1718,14 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         self._eds_ready()
                     except RuntimeError as e:
                         raise Refused(f"awake, but {e}") from e
-            self.settle()
-            if exclusive_wanted():
-                self.a.exclusive_get(f"phnt: {self.id}")
-                exclusive = True
-                self._exclusive = True
-            self._capture_as_found()
-            self.watch_start()
+            if not getattr(self, "_standby_only_already", False):
+                self.settle()
+                if exclusive_wanted():
+                    self.a.exclusive_get(f"phnt: {self.id}")
+                    exclusive = True
+                    self._exclusive = True
+                self._capture_as_found()
+                self.watch_start()
             self._run_studies_loop(names, woke, policy)
             final = "done"
         except Stop as e:

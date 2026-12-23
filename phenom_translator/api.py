@@ -30,7 +30,7 @@ def _runner():
 PHASE = "5"
 PHASE_NOTE = "5: surveys of a holder's stubs"
 RUNNABLE = ("image", "navcam", "move", "focus", "montage", "series", "calibration", "particles", "eds_point",
-            "eds_grid", "select", "wake")
+            "eds_grid", "select", "wake", "standby")
 
 REPORTING = ("phnt's own judgements (`warnings`, `warning`, `charging`, `pileup`, `start_check`, "
              "`could_also_be`) are its text: quote them, and add none of your own about the Phenom, "
@@ -415,7 +415,7 @@ def runnable(name: str, s: dict) -> list:
     if kind not in RUNNABLE:
         ph = fmt.KINDS.get(kind, {}).get("phase")
         return [f"{name}: {kind} runs from phase {ph} (this is 5: image, navcam, move, focus, montage, series, "
-                "calibration, particles, eds_point, eds_grid, select, wake)"]
+                "calibration, particles, eds_point, eds_grid, select, wake, standby)"]
     errs = []
     if kind == "calibration":
         t = (s.get("calibration") or {}).get("target")

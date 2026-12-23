@@ -73,6 +73,7 @@ def test_pure_profile_capability_gating():
     assert sf["kinds"]["eds_point"]["available"] is False
     assert sf["kinds"]["navcam"]["available"] is False
     assert sf["kinds"]["wake"].get("available", True) is True
+    assert sf["kinds"]["standby"].get("available", True) is True
     assert sf["blocks"]["setup"]["detector"]["choices"] == ["All", "Topo", "EastWest", "NorthSouth"]
 
     # Valid Pure studies pass validation (Stages U1 + U2 + U3 + wake/NavCam select)
@@ -894,3 +895,58 @@ def test_pure_wake_from_standby_and_select_navcam_end_to_end(pure_env, monkeypat
     res_f = store.read_json(req_fail / "results.json")
     assert res_f["studies"]["1_wake"]["ok"] is False
     assert "Start imaging" in (res_f["studies"]["1_wake"].get("error") or "")
+
+
+def test_pure_standby_validation_and_end_to_end(pure_env, monkeypatch):
+    """Pure UI standby: last-study validation, XL gating, end-to-end LiveSem -> StandbyOrUnloaded, and no-op when already Standby."""
+    from lab_translator import goahead
+    bk = pure_env["backend"]
+    pure = profile.pure_ui_default()
+    xl = profile.DEFAULT
+
+    # XL default profile keeps standby disabled; Pure (including legacy profile.json lacking explicit key) enables it
+    assert profile.cap(xl, "standby") is False
+    assert profile.cap(pure, "standby") is True
+    legacy_pure = copy.deepcopy(pure)
+    legacy_pure["capabilities"].pop("standby", None)
+    assert profile.cap(legacy_pure, "standby") is True
+
+    assert fmt.validate({"1_stby": {"kind": "standby"}}, xl)["1_stby"]["ok"] is False
+    assert fmt.validate({"1_stby": {"kind": "standby"}}, pure)["1_stby"]["ok"] is True
+    # Must be last in name order
+    v_order = fmt.validate({"1_stby": {"kind": "standby"}, "2_img": {"kind": "image"}}, pure)
+    assert not v_order["1_stby"]["ok"] and "last" in v_order["1_stby"]["errors"][0]
+
+    asked = []
+    monkeypatch.setattr(goahead, "ask", lambda folder, q, *a, **k: (asked.append(q) or {"answer": "yes", "by": "test"}))
+
+    # 1) Image + Standby: takes image, enters Standby without watchdog tripping or restore reversing it
+    req_s = pure_env["out"] / "req_pure_standby"
+    req_s.mkdir(parents=True)
+    store.write_json(req_s / "request.json", {
+        "request": req_s.name, "mode": "ui",
+        "studies": {
+            "1_img": {"kind": "image", "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 500}},
+            "2_standby": {"kind": "standby"},
+        },
+    })
+    assert runner.Run(req_s).run() == 0
+    res = store.read_json(req_s / "results.json")
+    assert res["state"] == "done"
+    assert res["studies"]["1_img"]["ok"] is True
+    assert res["studies"]["2_standby"]["ok"] is True
+    assert res["restored"] == {"standby": True}
+    assert bk.state["instrument_mode"] == "StandbyOrUnloaded"
+    assert asked and "Standby" in asked[-1]
+
+    # 2) Already in StandbyOrUnloaded -> standalone standby is a clean no-op
+    assert api.instrument("status")["instrument_mode"] == "StandbyOrUnloaded"
+    req_again = pure_env["out"] / "req_pure_standby_already"
+    req_again.mkdir(parents=True)
+    store.write_json(req_again / "request.json", {
+        "request": req_again.name, "mode": "ui",
+        "studies": {"1_standby": {"kind": "standby"}},
+    })
+    assert runner.Run(req_again).run() == 0
+    res2 = store.read_json(req_again / "results.json")
+    assert res2["state"] == "done" and res2["studies"]["1_standby"]["already"] is True

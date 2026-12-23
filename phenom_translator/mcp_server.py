@@ -28,7 +28,7 @@ except ImportError:  # 1.x
 
 INSTRUCTIONS = """phenom-translator (phnt, phase 5) runs SEM/EDS studies on a Thermo Phenom XL via PyPhenom on the PC,
 while an operator can watch (PC panel) and stop it. Call study_format(kind=...) for a kind's schema (image, navcam,
-move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake). EDS gives raw spectra (.msa),
+move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake, standby). EDS gives raw spectra (.msa),
 peaks, identified elements, net counts, and approximate standardless wt%/at% (absorption-corrected; full quantification
 needs Thermo's Spectroscopy license — always report compositions as approximate). Spectra cannot stop early: STOP waits
 for the active one. Stage positions: µm from home (+x right, +y up; scan_center/eds.spots: fractions of field width,
@@ -186,7 +186,7 @@ def compacted(res):
 
 @server.tool()
 def run_studies(studies: dict, survey: str = "") -> dict:
-    """Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake): validated, then a request folder and a runner in the background.
+    """Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake, standby): validated, then a request folder and a runner in the background.
     Returns at once with the request id; follow it with study_status. The runner asks the operator first
     (study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub
     ("stub": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs

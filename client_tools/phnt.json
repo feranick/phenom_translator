@@ -6,11 +6,9 @@
    "properties": {
     "kind": {
      "default": "",
-     "title": "Kind",
      "type": "string"
     }
    },
-   "title": "study_formatArguments",
    "type": "object"
   }
  },
@@ -21,14 +19,12 @@
    "properties": {
     "studies": {
      "additionalProperties": true,
-     "title": "Studies",
      "type": "object"
     }
    },
    "required": [
     "studies"
    ],
-   "title": "validate_studiesArguments",
    "type": "object"
   }
  },
@@ -39,34 +35,29 @@
    "properties": {
     "action": {
      "default": "status",
-     "title": "Action",
      "type": "string"
     }
    },
-   "title": "instrumentArguments",
    "type": "object"
   }
  },
  {
   "name": "run_studies",
-  "description": "Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake): validated, then a request folder and a runner in the background.\nReturns at once with the request id; follow it with study_status. The runner asks the operator first\n(study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub\n(\"stub\": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs\nwithout a new question (the survey's Yes); anything outside the survey is refused.",
+  "description": "Run {name: study} (image, navcam, move, focus, montage, series, calibration, particles, eds_point, eds_grid, select, wake, standby): validated, then a request folder and a runner in the background.\nReturns at once with the request id; follow it with study_status. The runner asks the operator first\n(study_status: awaiting_confirmation). With survey (the active survey's id): each study names its stub\n(\"stub\": socket code), its positions are offsets from the stub's centre, the stub's settings apply, and it runs\nwithout a new question (the survey's Yes); anything outside the survey is refused.",
   "inputSchema": {
    "properties": {
     "studies": {
      "additionalProperties": true,
-     "title": "Studies",
      "type": "object"
     },
     "survey": {
      "default": "",
-     "title": "Survey",
      "type": "string"
     }
    },
    "required": [
     "studies"
    ],
-   "title": "run_studiesArguments",
    "type": "object"
   }
  },
@@ -75,7 +66,6 @@
   "description": "The holder's sockets (codes, stage centres in mm, stub diameters, sockets that exclude each other), as a\nperson recorded them. Read only.",
   "inputSchema": {
    "properties": {},
-   "title": "holder_mapArguments",
    "type": "object"
   }
  },
@@ -84,7 +74,6 @@
   "description": "The survey format (phase 5: go through the stubs in a holder, approved once), the workflow and an example.",
   "inputSchema": {
    "properties": {},
-   "title": "survey_formatArguments",
    "type": "object"
   }
  },
@@ -95,14 +84,12 @@
    "properties": {
     "survey": {
      "additionalProperties": true,
-     "title": "Survey",
      "type": "object"
     }
    },
    "required": [
     "survey"
    ],
-   "title": "validate_surveyArguments",
    "type": "object"
   }
  },
@@ -113,14 +100,12 @@
    "properties": {
     "survey": {
      "additionalProperties": true,
-     "title": "Survey",
      "type": "object"
     }
    },
    "required": [
     "survey"
    ],
-   "title": "start_surveyArguments",
    "type": "object"
   }
  },
@@ -129,7 +114,6 @@
   "description": "The active survey: its state, per stub the studies done and minutes used against the estimate, the time left\nand the expected end.",
   "inputSchema": {
    "properties": {},
-   "title": "survey_statusArguments",
    "type": "object"
   }
  },
@@ -139,19 +123,16 @@
   "inputSchema": {
    "properties": {
     "action": {
-     "title": "Action",
      "type": "string"
     },
     "then": {
      "default": "navcam",
-     "title": "Then",
      "type": "string"
     }
    },
    "required": [
     "action"
    ],
-   "title": "sample_exchangeArguments",
    "type": "object"
   }
  },
@@ -160,7 +141,6 @@
   "description": "End the active survey: a short request puts back what was found at its start (stage, kV, spot, WD, charge\nreduction) and writes its summary. Follow it with study_status.",
   "inputSchema": {
    "properties": {},
-   "title": "end_surveyArguments",
    "type": "object"
   }
  },
@@ -171,16 +151,13 @@
    "properties": {
     "request": {
      "default": "",
-     "title": "Request",
      "type": "string"
     },
     "wait_s": {
      "default": 0,
-     "title": "Wait S",
      "type": "number"
     }
    },
-   "title": "study_statusArguments",
    "type": "object"
   }
  },
@@ -190,16 +167,13 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     },
     "answer": {
-     "title": "Answer",
      "type": "string"
     },
     "question_id": {
      "default": "",
-     "title": "Question Id",
      "type": "string"
     }
    },
@@ -207,7 +181,6 @@
     "request",
     "answer"
    ],
-   "title": "confirmArguments",
    "type": "object"
   }
  },
@@ -218,11 +191,9 @@
    "properties": {
     "request": {
      "default": "",
-     "title": "Request",
      "type": "string"
     }
    },
-   "title": "cancelArguments",
    "type": "object"
   }
  },
@@ -231,7 +202,6 @@
   "description": "The latest requests and their states, which request holds the instrument, whether the panel runs on the PC.",
   "inputSchema": {
    "properties": {},
-   "title": "jobsArguments",
    "type": "object"
   }
  },
@@ -240,7 +210,6 @@
   "description": "Only when the person asks to open the operator panel from their own computer's browser: a one-time link to the\npanel running on the PC for the network (5 minutes, one use, one browser) and the certificate's SHA-256\nfingerprint to check the first time. Give both to the person.",
   "inputSchema": {
    "properties": {},
-   "title": "panel_accessArguments",
    "type": "object"
   }
  },
@@ -250,11 +219,9 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     },
     "name": {
-     "title": "Name",
      "type": "string"
     }
    },
@@ -262,7 +229,6 @@
     "request",
     "name"
    ],
-   "title": "get_imageArguments",
    "type": "object"
   }
  },
@@ -272,11 +238,9 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     },
     "path": {
-     "title": "Path",
      "type": "string"
     }
    },
@@ -284,7 +248,6 @@
     "request",
     "path"
    ],
-   "title": "get_fileArguments",
    "type": "object"
   }
  },
@@ -294,12 +257,10 @@
   "inputSchema": {
    "properties": {
     "target": {
-     "title": "Target",
      "type": "string"
     },
     "elements": {
      "default": "",
-     "title": "Elements",
      "type": "string"
     },
     "colors": {
@@ -312,29 +273,24 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Colors"
+     "default": null
     },
     "opacity": {
      "default": 0.0,
-     "title": "Opacity",
      "type": "number"
     },
     "cells": {
      "default": "",
-     "title": "Cells",
      "type": "string"
     },
     "relief": {
      "default": "",
-     "title": "Relief",
      "type": "string"
     }
    },
    "required": [
     "target"
    ],
-   "title": "overlayArguments",
    "type": "object"
   }
  },
@@ -353,16 +309,13 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Colors"
+     "default": null
     },
     "reset": {
      "default": "",
-     "title": "Reset",
      "type": "string"
     }
    },
-   "title": "element_colorsArguments",
    "type": "object"
   }
  }

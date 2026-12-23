@@ -26,7 +26,7 @@ _PURE_SPOT_RANGE = [3.3, 4.3]
 
 
 _LONG_VERBS = (
-    "acquire_sem", "autofocus", "select_sem", "select_navcam", "activate",
+    "acquire_sem", "autofocus", "select_sem", "select_navcam", "activate", "standby",
     "set_presets", "set_topo_dial", "move_stage", "set_hfw", "auto_contrast",
 )
 
@@ -434,6 +434,10 @@ class UiAdapter(Adapter):
     def activate(self, timeout_s: float = 240.0) -> str:
         st = self._call("activate", timeout_s=float(timeout_s))
         return str(st.get("instrument_mode") or "Operational")
+
+    def standby(self, timeout_s: float = 120.0) -> str:
+        st = self._call("standby", timeout_s=float(timeout_s))
+        return str(st.get("instrument_mode") or "StandbyOrUnloaded")
 
     def move_to(self, x_m: float, y_m: float, mode: str = "backlash") -> dict:
         prof = profile.load()

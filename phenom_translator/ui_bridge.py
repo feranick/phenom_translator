@@ -165,6 +165,18 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         ctx.publish(st)
         return st
 
+    def v_standby(ctx):
+        since = time.time()
+        clear_abort(folder)
+        ctx.publish({"busy": "going_standby"})
+        st = backend.standby(
+            abort_check=lambda: abort_requested(folder, since) is not None,
+            publish=ctx.publish,
+            timeout_s=max(15.0, ctx.remaining()),
+        )
+        ctx.publish(st)
+        return st
+
     def v_move_stage(ctx):
         a = ctx.args
         since = time.time()
@@ -209,6 +221,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         "select_sem": B.Verb(v_select_sem, allowance_s=120.0, tier=2, doc="click MoveToSemButton and wait for LiveSem"),
         "select_navcam": B.Verb(v_select_navcam, allowance_s=120.0, tier=2, doc="right-click SemEjectButton -> Move to NavCam and wait for LiveNavCam"),
         "activate": B.Verb(v_activate, allowance_s=240.0, tier=3, doc="wake Pure from Standby via verified Start imaging button -> LiveNavCam"),
+        "standby": B.Verb(v_standby, allowance_s=120.0, tier=3, doc="put Pure into Standby via Settings -> Status -> Standby"),
         "move_stage": B.Verb(v_move_stage, allowance_s=120.0, tier=2, doc="move stage via Arrow / Ctrl+Arrow keys"),
     }
 

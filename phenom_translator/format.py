@@ -275,6 +275,7 @@ KINDS = {
     "select": {"doc": "the sample under the SEM or the NavCam, left there; no image", "blocks": ("select",),
                "phase": 2},
     "wake": {"doc": "Standby -> Operational (a few minutes); first study only", "blocks": (), "phase": 2},
+    "standby": {"doc": "Operational -> Standby (tier 3); last study only", "blocks": (), "phase": 2},
     "focus": {"doc": "focus now (Phenom's autofocus or a WD sweep); kept for the request", "blocks": ("setup", "acquire", "focus"), "phase": 2},
     "montage": {"doc": "tiles over an area, snake order, stitched by phnt", "blocks": ("sample", "setup", "acquire", "focus", "montage", "eds"), "phase": 3},
     "series": {"doc": "repeated images at one spot (beam damage, drift, in-situ)",
@@ -344,6 +345,8 @@ def available(kind: str, prof: dict) -> tuple[bool, str | None]:
         return False, "NavCam capture is not enabled on this instrument profile (capabilities.navcam_capture)"
     if kind == "wake" and not profile_mod.cap(prof, "wake"):
         return False, "remote wake is not enabled on this instrument profile (capabilities.wake): wake at the microscope"
+    if kind == "standby" and not profile_mod.cap(prof, "standby"):
+        return False, "remote standby is not enabled on this instrument profile (capabilities.standby): use the Phenom UI"
     return True, None
 
 
@@ -363,10 +366,19 @@ def justin(s: dict) -> str | None:
     return None if any(v >= 100 for v in vals) else JUSTIN
 
 
+def _name_key(n: str):
+    import re
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(n))]
+
+
 def _first(studies: dict) -> str:
     """The study that runs first: name order, numbers as numbers (runner_lock.study_order)."""
-    import re
-    return min(studies, key=lambda n: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(n))])
+    return min(studies, key=_name_key)
+
+
+def _last(studies: dict) -> str:
+    """The study that runs last: name order, numbers as numbers (runner_lock.study_order)."""
+    return max(studies, key=_name_key)
 
 
 def validate(studies, prof: dict, max_minutes_env: float | None = None) -> dict:
@@ -386,11 +398,14 @@ def validate(studies, prof: dict, max_minutes_env: float | None = None) -> dict:
                                + ": make it smaller or split it")
             r["ok"] = False
         out[n] = r
-    first = _first(studies)
+    first, last = _first(studies), _last(studies)
     for n, s in studies.items():
         if isinstance(s, dict) and s.get("kind") == "wake" and n != first:
             # it runs before the request reads the instrument (nothing reads in Standby): first, by name order
             out[n]["errors"].append(f"a wake study runs first: name it so it comes first in name order (now {first!r})")
+            out[n]["ok"] = False
+        if isinstance(s, dict) and s.get("kind") == "standby" and n != last:
+            out[n]["errors"].append(f"a standby study runs last: name it so it comes last in name order (now {last!r})")
             out[n]["ok"] = False
     total = round(sum(r.get("estimate", {}).get("minutes", 0) for r in out.values()), 2)
     if total > lim["request_minutes_max"]:

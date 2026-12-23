@@ -1868,14 +1868,23 @@ class WinPureBackend:
             time.sleep(1.0)
             st = self.read_state()
             if publish:
-                publish({"instrument_mode": st["instrument_mode"], "operational_mode": st["operational_mode"],
-                         "busy": st.get("busy")})
+                # Phenom UI briefly tears down LiveToolbar to (EjectButton, SettingsButton) with no Databar for
+                # ~0.5-1.5 s both entering and exiting 'Moving to SEM' (BRKRSPC-SEM2 2026-12-23 run_20261223_005734_68cab3):
+                # keep publishing Operational / SelectingSem + busy until LiveSem is ready so the watchdog never false-trips.
+                im, om, busy = st["instrument_mode"], st["operational_mode"], st.get("busy")
+                if im != "Operational" or om != "LiveSem":
+                    im = "Operational"
+                    om = om if om in ("SelectingSem", "LiveSem", "LiveNavCam") else "SelectingSem"
+                    busy = busy or "moving_to_sem"
+                publish({"instrument_mode": im, "operational_mode": om, "busy": busy})
             if st["operational_mode"] == "LiveSem" and not st.get("busy"):
                 # Wait briefly for LiveSem databar controls (kV/FW) to populate after NavCam->SEM load transition
                 t_ready = time.monotonic()
                 while (st.get("hfw_m") is None or st.get("kv") is None) and time.monotonic() - t_ready < 8.0:
                     if abort_check and abort_check():
                         raise AbortError("select SEM cancelled")
+                    if publish:
+                        publish({"instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": "moving_to_sem"})
                     time.sleep(0.5)
                     st = self.read_state()
                 time.sleep(1.0)
@@ -1997,12 +2006,100 @@ class WinPureBackend:
             time.sleep(1.0)
             st = self.read_state()
             if publish:
-                publish({
-                    "instrument_mode": st["instrument_mode"],
-                    "operational_mode": st["operational_mode"],
-                    "busy": st.get("busy"),
-                })
+                # Same ~0.5-1.5 s LiveToolbar teardown gap both entering and exiting 'Moving to NavCam'
+                # (BRKRSPC-SEM2 2026-12-23 run_20261223_005918_9db67d at 01:00:56): keep Operational / SelectingNavCam.
+                im, om, busy = st["instrument_mode"], st["operational_mode"], st.get("busy")
+                if im != "Operational" or om != "LiveNavCam":
+                    im = "Operational"
+                    om = om if om in ("SelectingNavCam", "LiveNavCam", "LiveSem") else "SelectingNavCam"
+                    busy = busy or "moving_to_navcam"
+                publish({"instrument_mode": im, "operational_mode": om, "busy": busy})
             if st["operational_mode"] == "LiveNavCam" and not st.get("busy"):
                 time.sleep(0.5)
                 return self.read_state()
         raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for Move to NavCam to reach LiveNavCam")
+
+    def standby(self, *, abort_check=None, publish=None, timeout_s: float = 90.0) -> dict:
+        """Put the Pure into Standby via SettingsButton -> Phenom -> Status -> Button 'Standby'
+        (verified UIA layout from BRKRSPC-SEM2 2026-12-22 23:43 standby_settings.json)."""
+        w, nodes, _ = self._snap_fresh(0.0)
+        st = ui_map.parse_snapshot(nodes)
+        if st["instrument_mode"] == "StandbyOrUnloaded":
+            return st
+        if st.get("drawer_open"):
+            self._invalidate_snap()
+            self.win.focus_window(w["hwnd"])
+            self.win.send_key(VK_ESCAPE)
+            time.sleep(0.2)
+
+        w, sbtn, _ = self._find_toolbar_button("SettingsButton")
+        self._click_node(w, sbtn, allow_offscreen_rect=True)
+
+        # Wait for Settings popup to open and expose Button 'Standby' (or navigate to Phenom -> Status tab)
+        stby_btn = None
+        set_nodes: list[dict] = []
+        t_open = time.monotonic()
+        while time.monotonic() - t_open < 3.0:
+            time.sleep(0.2)
+            set_nodes, _ = self._get_uia().snapshot(w["hwnd"])
+            stby_btn = ui_map.find_named_button(set_nodes, "Standby")
+            if stby_btn is not None:
+                break
+            if ui_map.find_named_button(set_nodes, "Close") is not None:
+                break
+
+        if stby_btn is None:
+            for tab_name in ("Phenom", "Status"):
+                tab = ui_map.find_named_text(set_nodes, tab_name)
+                if tab is not None:
+                    self._click_node(w, tab, allow_offscreen_rect=False)
+                    time.sleep(0.25)
+                    set_nodes, _ = self._get_uia().snapshot(w["hwnd"])
+                    stby_btn = ui_map.find_named_button(set_nodes, "Standby")
+                    if stby_btn is not None:
+                        break
+
+        if stby_btn is None:
+            close_btn = ui_map.find_named_button(set_nodes, "Close")
+            if close_btn is not None:
+                self._click_node(w, close_btn, allow_offscreen_rect=False)
+            else:
+                self.win.focus_window(w["hwnd"])
+                self.win.send_key(VK_ESCAPE)
+            raise RuntimeError("Standby button not found in Phenom UI Settings -> Status")
+
+        self._reset_stage()
+        self._invalidate_snap(drop_acquire_btn=True)
+        self._click_node(w, stby_btn, allow_offscreen_rect=False)
+
+        # Handle an optional Yes/OK/Confirm popup if Phenom UI prompts before entering Standby
+        time.sleep(0.6)
+        post_nodes, _ = self._get_uia().snapshot(w["hwnd"])
+        confirm_btn = ui_map.find_named_button(post_nodes, ("Yes", "OK", "Confirm"))
+        if confirm_btn is not None:
+            self._click_node(w, confirm_btn, allow_offscreen_rect=False)
+
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout_s:
+            if abort_check and abort_check():
+                raise AbortError("standby cancelled")
+            time.sleep(1.0)
+            w_now, cur_nodes, _ = self._snap_fresh(0.0)
+            st = self._parse_state(w_now, cur_nodes)
+            if st["instrument_mode"] == "StandbyOrUnloaded":
+                # Dismiss Settings popup if still open so the Standby screen is left clean
+                close_btn = ui_map.find_named_button(cur_nodes, "Close")
+                if close_btn is not None:
+                    try:
+                        self._click_node(w_now, close_btn, allow_offscreen_rect=False)
+                        time.sleep(0.25)
+                    except Exception:  # noqa: BLE001
+                        pass
+                return self.read_state()
+            if publish:
+                publish({
+                    "instrument_mode": "Operational",
+                    "operational_mode": st.get("operational_mode") or "Unavailable",
+                    "busy": "going_standby",
+                })
+        raise RuntimeError(f"timed out waiting {timeout_s:.0f} s for Pure to enter Standby")

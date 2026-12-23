@@ -432,3 +432,16 @@ class FakeUiBackend:
         self._has_fei_anchor = False
         self._fei_offset_m = None
         return self.read_state()
+
+    def standby(self, *, abort_check=None, publish=None, timeout_s: float = 90.0) -> dict:
+        self.calls.append(("standby", {}))
+        if abort_check and abort_check():
+            raise RuntimeError("standby cancelled")
+        self.state["instrument_mode"] = "StandbyOrUnloaded"
+        self.state["operational_mode"] = "Unavailable"
+        self.state["sem_mode"] = "Off"
+        self.state["stage_m"] = [0.0, 0.0]
+        self.state["stage_mode"] = "KeySteps"
+        self._has_fei_anchor = False
+        self._fei_offset_m = None
+        return self.read_state()

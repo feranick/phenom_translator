@@ -411,6 +411,34 @@ def find_tooltip(nodes: list[dict]) -> str | None:
     return None
 
 
+def find_named_button(nodes: list[dict], names: str | tuple[str, ...]) -> dict | None:
+    """Find a visible Button whose normalized name matches one of `names` (case-insensitive) with a valid rect."""
+    want = {names.lower()} if isinstance(names, str) else {str(x).lower() for x in names}
+    for n in nodes:
+        if _node_type(n) != "Button" or n.get("offscreen"):
+            continue
+        if norm_space(n.get("name")).lower() not in want:
+            continue
+        r = n.get("rect")
+        if r and len(r) >= 4 and r[2] > 0 and r[3] > 0:
+            return n
+    return None
+
+
+def find_named_text(nodes: list[dict], name: str) -> dict | None:
+    """Find a visible Text node whose normalized name matches `name` (case-insensitive) with a valid rect."""
+    want = name.lower()
+    for n in nodes:
+        if _node_type(n) != "Text" or n.get("offscreen"):
+            continue
+        if norm_space(n.get("name")).lower() != want:
+            continue
+        r = n.get("rect")
+        if r and len(r) >= 4 and r[2] > 0 and r[3] > 0:
+            return n
+    return None
+
+
 def find_navcam_menu_target(nodes: list[dict], eject_rect: list[int] | None = None) -> tuple[int, int, str] | None:
     """Locate the 'Move to NavCam' right-click popup opened from SemEjectButton (BRKRSPC-SEM2, 2026-12-22).
 

@@ -1190,3 +1190,181 @@ def test_win_select_navcam_right_clicks_semeject_and_refuses_blind_click(monkeyp
         bk_fail.select_navcam(timeout_s=5.0)
     assert clicks_fail == [(25, 25, "right")]
     assert ui_win.VK_ESCAPE in keys_fail
+
+
+def test_win_select_sem_and_navcam_mask_teardown_standby_flicker(monkeypatch):
+    """Live regression (BRKRSPC-SEM2 2026-12-23 run_20261223_005734_68cab3 & run_20261223_005918_9db67d):
+    Phenom UI briefly shows (EjectButton, SettingsButton) with no Databar while entering/exiting Moving to SEM
+    and Moving to NavCam. select_sem/select_navcam must never publish StandbyOrUnloaded during that flicker."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    stby_flicker = [
+        {"type": "Button", "class": "EjectButton_QMLTYPE_483", "class_base": "EjectButton", "offscreen": False, "rect": [0, 0, 50, 50]},
+        {"type": "Button", "class": "SettingsButton_QMLTYPE_485", "class_base": "SettingsButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+    ]
+    nav_nodes = [
+        {"type": "Button", "class": "MoveToSemButton_QMLTYPE_475", "class_base": "MoveToSemButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+        {"type": "Button", "class": "NavCamFocusButton_QMLTYPE_470", "class_base": "NavCamFocusButton", "offscreen": False, "rect": [0, 1391, 50, 50]},
+    ]
+    sem_nodes = _sem_live_nodes()
+
+    def _run_switch(kind: str):
+        bk = object.__new__(ui_win.WinPureBackend)
+        bk._last_snap = None
+        bk._last_state = None
+        bk._last_state_at = 0.0
+        bk._pos_m = [0.0, 0.0]
+        bk._has_fei_anchor = False
+        bk._last_fei_pos_m = None
+        bk._last_beam_shift_m = None
+        bk._last_fei_size_px = None
+        bk.gallery_dir = "."
+        bk._wd_hfw_ceiling = None
+
+        if kind == "sem":
+            seq = [
+                nav_nodes,        # initial snap
+                nav_nodes,        # _find_toolbar_button(MoveToSemButton)
+                stby_flicker,     # teardown flicker before 'Moving to SEM'
+                [{"type": "Text", "name": "<h2>Moving to SEM</h2><br><h3>0:15</h3>", "offscreen": False}],
+                stby_flicker,     # teardown flicker after 'Moving to SEM'
+                sem_nodes,        # LiveSem reached
+                sem_nodes,        # final read_state
+            ]
+        else:
+            menu = list(sem_nodes) + [
+                {"type": "Menu", "class": "QQuickPopupItem", "name": "", "offscreen": False, "rect": [50, 0, 200, 50]}
+            ]
+            seq = [
+                sem_nodes,        # initial snap
+                sem_nodes,        # _find_toolbar_button(SemEjectButton)
+                menu,             # right-click popup open
+                stby_flicker,     # teardown flicker before 'Moving to NavCam'
+                [{"type": "Text", "name": "<h2>Moving to NavCam</h2><br><h3>0:17</h3>", "offscreen": False}],
+                stby_flicker,     # teardown flicker after 'Moving to NavCam'
+                nav_nodes,        # LiveNavCam reached
+                nav_nodes,        # final read_state
+            ]
+        idx = {"i": 0}
+        pubs = []
+
+        class FakeWin:
+            def focus_window(self, _h):
+                return True
+
+            def send_key(self, _vk, extended=False):
+                return 2
+
+            def click_screen(self, x, y, *, expected_pid=None, target_hwnd=None, button="left", restore_cursor=True):
+                return {"x": x, "y": y, "button": button}
+
+        class FakeUIA:
+            def snapshot(self, _hwnd):
+                nodes = seq[min(idx["i"], len(seq) - 1)]
+                idx["i"] += 1
+                return list(nodes), [None] * len(nodes)
+
+        bk.win = FakeWin()
+        bk._window = lambda: {"hwnd": 1, "pid": 42, "title": "Phenom User Interface"}
+        bk._get_uia = lambda: FakeUIA()
+        st = bk.select_sem(publish=pubs.append, timeout_s=10.0) if kind == "sem" else bk.select_navcam(publish=pubs.append, timeout_s=10.0)
+        return st, pubs
+
+    st_sem, pubs_sem = _run_switch("sem")
+    assert st_sem["operational_mode"] == "LiveSem"
+    assert pubs_sem and all(p["instrument_mode"] == "Operational" for p in pubs_sem)
+    assert all(p["busy"] is not None for p in pubs_sem[:-1])
+
+    st_nav, pubs_nav = _run_switch("nav")
+    assert st_nav["operational_mode"] == "LiveNavCam"
+    assert pubs_nav and all(p["instrument_mode"] == "Operational" for p in pubs_nav)
+    assert all(p["busy"] is not None for p in pubs_nav[:-1])
+
+
+def test_win_standby_opens_settings_clicks_standby_and_closes_dialog(monkeypatch):
+    """WinPureBackend.standby clicks SettingsButton -> Standby (handles tab switch & optional confirm) -> StandbyOrUnloaded."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    sem_nodes = _sem_live_nodes()
+    settings_other_tab = list(sem_nodes) + [
+        {"type": "Button", "name": "Close", "offscreen": False, "rect": [1944, 1021, 64, 48]},
+        {"type": "Text", "name": "Phenom", "offscreen": False, "rect": [590, 391, 55, 40]},
+        {"type": "Text", "name": "Status", "offscreen": False, "rect": [737, 391, 63, 26]},
+    ]
+    settings_status = list(settings_other_tab) + [
+        {"type": "Button", "name": "Standby", "offscreen": False, "rect": [769, 563, 82, 48]},
+    ]
+    stby_with_settings = [
+        {"type": "Button", "class": "EjectButton_QMLTYPE_483", "class_base": "EjectButton", "offscreen": False, "rect": [0, 0, 50, 50]},
+        {"type": "Button", "class": "SettingsButton_QMLTYPE_485", "class_base": "SettingsButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+        {"type": "Button", "name": "Close", "offscreen": False, "rect": [1944, 1021, 64, 48]},
+    ]
+    stby_clean = stby_with_settings[:2]
+
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk._last_snap = None
+    bk._last_state = None
+    bk._last_state_at = 0.0
+    bk._pos_m = [0.0, 0.0]
+    bk._has_fei_anchor = False
+    bk._last_fei_pos_m = None
+    bk._last_beam_shift_m = None
+    bk._last_fei_size_px = None
+    bk.gallery_dir = "."
+    bk._wd_hfw_ceiling = None
+
+    clicks = []
+    phase = {"step": "sem"}
+
+    class FakeWin:
+        def focus_window(self, _h):
+            return True
+
+        def send_key(self, _vk, extended=False):
+            return 2
+
+        def click_screen(self, x, y, *, expected_pid=None, target_hwnd=None, button="left", restore_cursor=True):
+            clicks.append((x, y))
+            if (x, y) == (25, 83):          # SettingsButton
+                phase["step"] = "settings_other"
+            elif (x, y) == (617, 411):      # Phenom tab
+                phase["step"] = "settings_status"
+            elif (x, y) == (810, 587):      # Standby button
+                phase["step"] = "confirm"
+            elif (x, y) == (1250, 720):     # Optional Yes confirm button
+                phase["step"] = "stby_open"
+            elif (x, y) == (1976, 1045):    # Close Settings button
+                phase["step"] = "stby_clean"
+            return {"x": x, "y": y}
+
+    class FakeUIA:
+        def snapshot(self, _hwnd):
+            p = phase["step"]
+            if p == "sem":
+                nodes = sem_nodes
+            elif p == "settings_other":
+                nodes = settings_other_tab
+            elif p == "settings_status":
+                nodes = settings_status
+            elif p == "confirm":
+                nodes = list(settings_status) + [
+                    {"type": "Button", "name": "Yes", "offscreen": False, "rect": [1200, 700, 100, 40]}
+                ]
+            elif p == "stby_open":
+                nodes = stby_with_settings
+            else:
+                nodes = stby_clean
+            return list(nodes), [None] * len(nodes)
+
+    bk.win = FakeWin()
+    bk._window = lambda: {"hwnd": 1, "pid": 42, "title": "Phenom User Interface"}
+    bk._get_uia = lambda: FakeUIA()
+
+    pubs = []
+    st = bk.standby(publish=pubs.append, timeout_s=10.0)
+    assert st["instrument_mode"] == "StandbyOrUnloaded"
+    assert clicks == [(25, 83), (617, 411), (810, 587), (1250, 720), (1976, 1045)]

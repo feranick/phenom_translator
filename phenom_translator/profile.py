@@ -116,6 +116,7 @@ CAPABILITIES_DEFAULT = {
     "continuous_kv": True,
     "continuous_spot": True,
     "wake": True,
+    "standby": False,
     "exclusive_lock": True,
     "survey": True,
 }
@@ -145,6 +146,7 @@ PURE_UI_OVERRIDES = {
         "continuous_kv": False,
         "continuous_spot": False,
         "wake": True,
+        "standby": True,
         "exclusive_lock": False,
         "survey": False,
     },
@@ -207,6 +209,9 @@ def cap(prof: dict | None, name: str) -> bool:
     caps = p.get("capabilities") or {}
     if name in caps:
         return bool(caps[name])
+    # Pure UI profiles (including existing pre-2026.12.23.2 profile.json files) support standby via Settings -> Status
+    if name == "standby" and isinstance(p.get("ui"), dict):
+        return True
     return bool(CAPABILITIES_DEFAULT.get(name, True))
 
 
