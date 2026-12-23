@@ -4,6 +4,7 @@ person can act on come back as {"ok": false, "error": "..."} instead of exceptio
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import importlib.metadata
 import json
 import os
@@ -20,8 +21,11 @@ from . import format as fmt
 
 
 def _runner():
-    from . import runner
-    return runner
+    r = sys.modules.get("phenom_translator.runner")
+    if r is not None:
+        return r
+    from . import runner_lock
+    return runner_lock
 
 PHASE = "5"
 PHASE_NOTE = "5: surveys of a holder's stubs"
@@ -67,11 +71,11 @@ def tool_status() -> dict:
         }
     else:
         out["pyphenom"] = adapter.find_pyphenom()[1]
-    try:
-        import numpy
-        out["numpy"] = numpy.__version__
-    except ImportError as exc:
-        out["missing"] = str(exc)
+    np_ver = _version_of("numpy")
+    if np_ver is not None:
+        out["numpy"] = np_ver
+    else:
+        out["missing"] = "No module named 'numpy'"
     out["mcp"] = _version_of("mcp")
     out["labt"] = _labt_version()
     prof = profile.load()
@@ -118,6 +122,7 @@ def panel_access() -> dict:
     return out
 
 
+@functools.lru_cache(maxsize=None)
 def _version_of(dist: str):
     try:
         return importlib.metadata.version(dist)
@@ -667,9 +672,28 @@ def end_survey() -> dict:
             "next": "study_status on the request: when done, the survey is closed and its summary written"}
 
 
-def _newest_key(p: Path):
-    """run_/survey_ folders by their time, then (within the same second) by when the request was written."""
-    return p.parent.name.split("_", 1)[1].rsplit("_", 1)[0], p.stat().st_mtime
+def _folder_stamp(name: str) -> str:
+    """run_/survey_ timestamp portion YYYYMMDD_HHMMSS for sorting."""
+    return name.split("_", 1)[1].rsplit("_", 1)[0]
+
+
+def _request_folders(base: Path) -> list[tuple[str, Path]]:
+    """All run_/survey_ folders containing request.json as (stamp, folder), single scandir pass."""
+    out: list[tuple[str, Path]] = []
+    try:
+        with os.scandir(base) as it:
+            for e in it:
+                nm = e.name
+                if not (nm.startswith("run_") or nm.startswith("survey_")):
+                    continue
+                if not e.is_dir():
+                    continue
+                p = Path(e.path)
+                if (p / "request.json").exists():
+                    out.append((_folder_stamp(nm), p))
+    except OSError:
+        return []
+    return out
 
 
 def _folder(request: str | None) -> Path | None:
@@ -678,9 +702,14 @@ def _folder(request: str | None) -> Path | None:
         f = base / Path(request).name
         return f if (f / "request.json").exists() else None
     # the newest request of either kind (a survey's approval too: 2026-12-03, its question was missed)
-    runs = sorted(list(base.glob("run_*/request.json")) + list(base.glob("survey_*/request.json")),
-                  key=_newest_key)
-    return runs[-1].parent if runs else None
+    entries = _request_folders(base)
+    if not entries:
+        return None
+    max_stamp = max(s for s, _ in entries)
+    best = [p for s, p in entries if s == max_stamp]
+    if len(best) == 1:
+        return best[0]
+    return max(best, key=lambda p: (p / "request.json").stat().st_mtime)
 
 
 WAIT_MAX_S = 50.0      # an MCP call should come back well within the apps' tool timeouts
@@ -700,17 +729,22 @@ def study_status(request: str | None = None, wait_s: float = 0.0) -> dict:
     if wait_s:
         asked = st.get("question") if st.get("state") == "awaiting_confirmation" else None
         end = time.monotonic() + wait_s
+        polls = 0
         while time.monotonic() < end:
             if st.get("state") in r_mod.FINAL:
                 break
             if st.get("state") == "awaiting_confirmation" and st.get("question") and st.get("question") != asked:
                 break                                  # a new question (PHNT_CONFIRM=study): the person is asked
             # (not when the runner clears the answered question: the wait went on to the end of the run, 2026-12-01)
-            if st.get("pid") and not r_mod.record_alive(st):
+            if st.get("pid") and polls % 4 == 0 and not r_mod.record_alive(st):
                 r_mod.interrupted(f)
                 st = store.read_json(f / "state.json")
                 break
             time.sleep(0.25)
+            polls += 1
+            st = store.read_json(f / "state.json")
+        if st.get("state") not in r_mod.FINAL and st.get("pid") and not r_mod.record_alive(st):
+            r_mod.interrupted(f)
             st = store.read_json(f / "state.json")
         st["waited_s"] = round(wait_s - max(0.0, end - time.monotonic()), 1)
     out = {"ok": True, **st, "final": st.get("state") in r_mod.FINAL, "folder": str(f)}
@@ -844,14 +878,22 @@ def get_file(request: str, path: str) -> dict:
 def jobs(n: int = 10) -> dict:
     base = config.out_dir()
     rows = []
-    allreq = sorted(list(base.glob("run_*/request.json")) + list(base.glob("survey_*/request.json")),
-                    key=_newest_key)
+    entries = _request_folders(base)
+    # Sort descending by timestamp string; only stat request.json for the top slice (+ same-second ties)
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    if n > 0 and len(entries) > n:
+        cutoff = entries[n - 1][0]
+        top = [p for s, p in entries if s >= cutoff]
+    else:
+        top = [p for _, p in entries]
+    top.sort(key=lambda p: (_folder_stamp(p.name), (p / "request.json").stat().st_mtime), reverse=True)
     r_mod = _runner()
-    for f in allreq[-n:][::-1]:
-        r_mod.interrupted(f.parent)
-        st = store.read_json(f.parent / "state.json")
+    for folder in top[:n]:
+        f = folder / "request.json"
+        r_mod.interrupted(folder)
+        st = store.read_json(folder / "state.json")
         req = store.read_json(f)
-        rows.append({"request": f.parent.name, "state": st.get("state"), "created": req.get("created"),
+        rows.append({"request": folder.name, "state": st.get("state"), "created": req.get("created"),
                      "studies": list((req.get("studies") or {}).keys()), "message": st.get("message")})
     h = r_mod.lock_holder()
     if h and h.get("user") and facility.norm(h["user"]) != facility.norm(facility.current_user()):

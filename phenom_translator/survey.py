@@ -47,7 +47,7 @@ FORMAT = {
 
 
 def active_path():
-    return config.live_dir() / "survey.json"
+    return store.path("survey.json")
 
 
 def active() -> dict:
@@ -309,7 +309,7 @@ def check_request(studies: dict, sid: str, prof: dict, warnings: list | None = N
     """Errors for requests inside the active survey sid, and the studies with each stub's settings and name filled
     in. Every study names its stub; its kind is one the survey allows; its settings are the stub's; its positions
     stay inside the stub's disc."""
-    from .runner import study_offsets
+    from .runner_lock import study_offsets
     act = active()
     errs = []
     if not act or act.get("id") != sid:

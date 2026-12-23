@@ -103,8 +103,8 @@ class Panel(webpanel.NetPanel):
         return v
 
     def stop(self, request):
-        from . import api, runner
-        runner.write_stop(request or "*", by=WHERE)
+        from . import api, runner_lock
+        runner_lock.write_stop(request or "*", by=WHERE)
         if request:
             api.cancel(request, by=WHERE)
 

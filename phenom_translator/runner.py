@@ -40,9 +40,11 @@ from .runner_eds import _EdsMixin
 from .runner_focus import _FocusMixin
 from .runner_imaging import _ImagingMixin
 from .runner_lock import (
+    CALIBRATION,
     CONFIRM,
     FINAL,
     FULL_MAX_PX,
+    MEMORY,
     MOSAIC_MAX_PX,
     NAVCAM_MODES,
     SEM_MODES,
@@ -140,6 +142,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             self.prof = facility.apply_limits(self.prof, pol["limits"])
         self.stop = threading.Event()
         self.stop_reason = None
+        self._trip_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._state: dict = store.read_json(self.folder / "state.json")
+        self._state_flushed_at: float = 0.0
+        self._awake_at: float = 0.0
         self._allowed_gen = 0
         self._mode_strike = None
         self.allowed_modes: tuple = ()
@@ -177,9 +184,30 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
 
     # ---- state -------------------------------------------------------------------------------------------------
     def state(self, **kw):
-        cur = store.read_json(self.folder / "state.json")
-        cur.update(kw, request=self.id, updated=time.strftime("%Y-%m-%d %H:%M:%S"),
-                   elapsed_s=round(time.monotonic() - self._started_mono, 1))
+        lock = getattr(self, "_state_lock", None)
+        now = time.monotonic()
+        if lock is not None:
+            with lock:
+                self._state.update(kw, request=self.id, updated=time.strftime("%Y-%m-%d %H:%M:%S"),
+                                   elapsed_s=round(now - self._started_mono, 1))
+                cur = dict(self._state)
+                progress_only = bool(kw) and set(kw) <= {"point", "points", "tile_spectra"}
+                pt, pts = cur.get("point"), cur.get("points")
+                ts = kw.get("tile_spectra")
+                high_rate = ("tile_spectra" in kw) or (isinstance(pts, int) and pts >= 8)
+                boundary = (
+                    not progress_only
+                    or not high_rate
+                    or pt in (None, 1, pts)
+                    or (isinstance(ts, (list, tuple)) and len(ts) == 2 and ts[0] in (1, ts[1]))
+                )
+                if not boundary and (now - self._state_flushed_at) < 0.5:
+                    return cur
+                self._state_flushed_at = now
+        else:
+            cur = store.read_json(self.folder / "state.json")
+            cur.update(kw, request=self.id, updated=time.strftime("%Y-%m-%d %H:%M:%S"),
+                       elapsed_s=round(now - self._started_mono, 1))
         store.write_json(self.folder / "state.json", cur)
         try:
             store.write_json(panel_dir() / "status.json", {**cur, "folder": str(self.folder)})
@@ -250,10 +278,17 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         return None
 
     def trip(self, reason: str):
-        if self.stop.is_set():
-            return
-        self.stop_reason = reason
-        self.stop.set()
+        tlock = getattr(self, "_trip_lock", None)
+        if tlock is not None:
+            tlock.acquire()
+        try:
+            if self.stop.is_set():
+                return
+            self.stop_reason = reason
+            self.stop.set()
+        finally:
+            if tlock is not None:
+                tlock.release()
         self.log(f"watchdog: {reason}")
         during = "a stage move" if self._moving else "an autofocus" if self._focusing else \
             "an EDS spectrum (it ends by itself: up to its live time)" if self._counting else None
@@ -262,7 +297,12 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         # when and where STOP took effect, and how long after it was sent (L6: not known otherwise)
         stop = {"at": time.strftime("%H:%M:%S"), "during": during or "between steps"}
         try:
-            cur = store.read_json(self.folder / "state.json")
+            slock = getattr(self, "_state_lock", None)
+            if slock is not None:
+                with slock:
+                    cur = dict(self._state)
+            else:
+                cur = store.read_json(self.folder / "state.json")
             if cur.get("point"):
                 stop["point"] = cur.get("point")
             sent = (store.read_json(self.folder / "cancel.json") or store.read_json(self.folder / "stop")).get("time")
@@ -296,13 +336,14 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             if self._restoring:
                 if w is not None:
                     try:
-                        self._beam_tick(w.quick(adapter.QUIET_WHILE_RUNNING).get("operational_mode"))
+                        self._beam_tick(w.operational_mode())
                         self._watch_info["reads"] += 1
                     except Exception:  # noqa: BLE001
                         pass
                 self._watch_done.wait(every_s)
                 continue
-            why = self._stop_requested()
+            files_thr = getattr(self, "_files_thread", None)
+            why = None if (files_thr is not None and files_thr.is_alive()) else self._stop_requested()
             if why:
                 self.trip(why)
             elif w is not None:
@@ -710,7 +751,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 done["stage_m"] = [st["x_m"], st["y_m"]]
             except Exception as e:  # noqa: BLE001
                 errors["stage"] = f"{type(e).__name__}: {e}"
-        for key, fn in (("kv", self.a.set_kv), ("spot", self.a.set_spot), ("wd_m", self.a.set_wd)):
+        restore_items = [("kv", self.a.set_kv), ("spot", self.a.set_spot)]
+        if profile.cap(self.prof, "direct_wd"):
+            restore_items.append(("wd_m", self.a.set_wd))
+        for key, fn in restore_items:
             if f.get(key) is not None:
                 try:
                     done[key] = fn(f[key])
@@ -1052,6 +1096,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
 
     # ---- the kinds ---------------------------------------------------------------------------------------------
     NOISE_SNR = 6.0     # an image under this snr is noise only (pure noise reads ~4.6; tile_metrics)
+    EXCHANGE_AUTOLOAD_WAIT_S = 10.0  # seconds to wait for XL auto-load after door close before calling Load()
 
     def _spot_now(self):
         try:
@@ -1069,13 +1114,15 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 "signal is too low for an image of this sample at this beam current (a spectrum does not depend on "
                 "it); a larger spot (more current) or more frames for an image")
 
-    def _save(self, name: str, acq: dict, extra: dict) -> dict:
+    def _save(self, name: str, acq: dict, extra: dict, *, metrics: dict | None = None) -> dict:
         from . import render
         files = {}
         if acq.get("array") is not None and getattr(acq["array"], "ndim", 0) == 2:
             try:
-                from . import analysis
-                snr = float(analysis.tile_metrics(acq["array"]).get("snr", 99.0))
+                if metrics is None:
+                    from . import analysis
+                    metrics = analysis.tile_metrics(acq["array"])
+                snr = float(metrics.get("snr", 99.0))
                 if snr < self.NOISE_SNR:
                     extra["noise_only"] = round(snr, 1)
                     self.note(f"{name}: " + self.noise_hint(round(snr, 1)))
@@ -1252,7 +1299,8 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 timed("close_door_s", self.a.close_door)
             t = time.monotonic()
             try:                                             # the XL loads by itself once the door is closed (X1c)
-                self._exchange_wait(self.a.operational_mode, lambda m: m != "Loadpos", 10.0, "the load to start")
+                self._exchange_wait(self.a.operational_mode, lambda m: m != "Loadpos",
+                                    self.EXCHANGE_AUTOLOAD_WAIT_S, "the load to start")
                 ex["loaded_by_itself"] = True
             except RuntimeError:
                 self.state(message="loading")

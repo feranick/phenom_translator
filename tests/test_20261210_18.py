@@ -63,13 +63,13 @@ class _Lagging:
 
 def test_an_image_then_the_navcam_is_not_stopped_by_phnts_own_switch(monkeypatch):
     monkeypatch.setenv("PHNT_CONFIRM", "never")
-    fake.set_state(switch_s=2.0, acq_time_s=2.0)   # the sample travels, the NavCam picture takes a while (as at the XL)
+    fake.set_state(switch_s=0.35, acq_time_s=0.35)   # the sample travels, the NavCam picture takes a while (as at the XL)
     real_get = adapter.get
     seen = []
 
     def get(mode=None):
         if threading.current_thread().name == "watchdog":
-            w = _Lagging(0.5)
+            w = _Lagging(0.15)
             seen.append(w)
             return w
         return real_get(mode)
@@ -85,9 +85,9 @@ def test_an_image_then_the_navcam_is_not_stopped_by_phnts_own_switch(monkeypatch
 def test_someone_switching_in_the_ui_still_stops_the_request(monkeypatch):
     monkeypatch.setenv("PHNT_CONFIRM", "never")
     fake.set_state(acq_time_s=0.05)
-    t = threading.Timer(1.5, lambda: fake.set_state(operational_mode="SelectingNavCam"))
-    t.start()                       # between two frames 4 s apart: the watchdog, not the next frame, finds it
-    res, f, r = run_done({"1_s": {"kind": "series", **IMG, "series": {"count": 4, "interval_s": 4.0}}})
+    t = threading.Timer(0.4, lambda: fake.set_state(operational_mode="SelectingNavCam"))
+    t.start()                       # between two frames 2 s apart: the watchdog, not the next frame, finds it
+    res, f, r = run_done({"1_s": {"kind": "series", **IMG, "series": {"count": 4, "interval_s": 2.0}}})
     t.cancel()
     assert "SelectingNavCam" in (res.get("stopped") or ""), res.get("stopped")
     s = res["studies"]["1_s"]

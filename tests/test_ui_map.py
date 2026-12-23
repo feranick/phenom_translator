@@ -937,4 +937,70 @@ def test_win_auto_contrast_waits_for_sliders_to_settle(monkeypatch):
     assert clock["t"] < 4.0
 
 
+def test_win_snapshot_caching_scandir_and_move_stage_dedup(tmp_path, monkeypatch):
+    """Wave 1C: flat scandir _list_tiffs, trust_cached set_presets (0 snaps), and single-read move_stage."""
+    from phenom_translator import ui_win
+
+    monkeypatch.setattr(ui_win.time, "sleep", lambda _s: None)
+
+    # 1. _list_tiffs scans gallery root flat via os.scandir (ignores subdirectories)
+    (tmp_path / "a.tiff").write_bytes(b"1234")
+    (tmp_path / "b.TIF").write_bytes(b"56")
+    (tmp_path / "ignore.png").write_bytes(b"78")
+    sub = tmp_path / "nested"
+    sub.mkdir()
+    (sub / "sub.tiff").write_bytes(b"99")
+    found = ui_win._list_tiffs(tmp_path)
+    assert {k.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] for k in found} == {"a.tiff", "b.TIF"}
+
+    # 2. set_presets(trust_cached=True) takes 0 snapshots when _last_state already matches
+    bk = object.__new__(ui_win.WinPureBackend)
+    bk.gallery_dir = tmp_path
+    bk._pos_m = [0.0, 0.0]
+    bk._has_fei_anchor = False
+    bk._last_beam_shift_m = None
+    bk._last_fei_size_px = None
+    bk._last_snap = None
+    bk._acquire_btn_cache = None
+    bk._last_state = {
+        "instrument_mode": "Operational", "operational_mode": "LiveSem", "busy": None,
+        "detector": "All", "averaging": "High", "acquire_size_px": [1920, 1080],
+        "presets": {"acquire_size_choices": [[960, 540], [1920, 1080]]},
+    }
+    snaps = {"n": 0}
+    bk._snapshot = lambda: (snaps.__setitem__("n", snaps["n"] + 1) or ({"hwnd": 1, "pid": 1, "title": "Phenom"}, [], []))
+    st_hit = bk.set_presets(detector="All", size_px=[1920, 1080], averaging=16, trust_cached=True)
+    assert snaps["n"] == 0 and st_hit["detector"] == "All"
+
+    # 3. move_stage performs 1 read_state() (not 2) and throttles publish()
+    reads = {"n": 0}
+    pubs = []
+    keys = []
+
+    class FakeWin:
+        def focus_window(self, _h):
+            return True
+
+        def send_key(self, vk, extended=False):
+            keys.append((vk, False))
+            return 2
+
+        def send_ctrl_key(self, vk, extended=False):
+            keys.append((vk, True))
+            return 4
+
+    bk.win = FakeWin()
+    bk._window = lambda: {"hwnd": 1, "pid": 1, "title": "Phenom"}
+    bk.read_state = lambda: (
+        reads.__setitem__("n", reads["n"] + 1)
+        or {"instrument_mode": "Operational", "operational_mode": "LiveSem", "hfw_m": 500e-6,
+            "drawer_open": False, "acquire_size_px": [960, 540], "wd_m": 7.1e-3}
+    )
+    res = bk.move_stage(400e-6, -225e-6, y_aspect=0.5625, settle_s=0.0, publish=pubs.append)
+    assert reads["n"] == 1
+    assert res["steps_sent"] == 8
+    assert len(pubs) == 2  # step 1 and final step (throttled instead of 8 writes)
+    assert not any(vk == ui_win.VK_ESCAPE for vk, _ in keys)
+
+
 

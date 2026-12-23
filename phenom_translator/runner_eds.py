@@ -77,7 +77,9 @@ class _EdsMixin:
         while seen.get("scan_mode") != "Spot" and time.monotonic() - t0 < 3.0:
             time.sleep(0.1)
             seen = self.a.viewing_mode()
-        time.sleep(self.EDS_SETTLE_S if settle_s is None else settle_s)
+        wt = self.EDS_SETTLE_S if settle_s is None else settle_s
+        if wt > 0:
+            time.sleep(wt)
         sem = None
         if read_sem:
             try:
@@ -119,7 +121,8 @@ class _EdsMixin:
             raise RuntimeError(f"the {side_um:g} µm raster round [{x}, {y}] runs outside the scanned frame ({fw} x "
                                f"{fh}, {hfw_um:g} µm wide): a spot further in, or a smaller eds.raster_um")
         seen = self.a.eds_raster([x, y], scale)
-        time.sleep(self.EDS_SETTLE_S)
+        if self.EDS_SETTLE_S > 0:
+            time.sleep(self.EDS_SETTLE_S)
         if seen.get("scan_mode") != "Imaging" or abs((seen.get("scale") or 0.0) - scale) > 0.01 * scale + 1e-6:
             raise RuntimeError(f"the raster did not take: the scan reads {seen.get('scan_mode')} at scale "
                                f"{seen.get('scale')} (asked: Imaging at {scale:.4f})")
@@ -169,7 +172,10 @@ class _EdsMixin:
             again = 0
             while True:
                 self.check()
-                self.a.keep_awake()
+                now_a = time.monotonic()
+                if now_a - getattr(self, "_awake_at", 0.0) >= 30.0:
+                    self.a.keep_awake()
+                    self._awake_at = now_a
                 t0 = time.monotonic()
                 self._counting = True
                 try:
@@ -439,9 +445,18 @@ class _EdsMixin:
                 mode = self._beam_mode(s)
                 side = float((s.get("eds") or {}).get("raster_um", 10.0))
                 hfw_um = set_.get("hfw_um") or self.a.hfw()["hfw_m"] * 1e6
+                spot_frame = self._spot_frame(s, acq)
+                frame_px = spot_frame
+                if not frame_px and mode != "raster":
+                    try:
+                        now = self.a.viewing_mode()
+                    except Exception:  # noqa: BLE001
+                        now = {}
+                    frame_px = now.get("size_px") if now.get("scan_mode") == "Imaging" else None
+                    frame_px = frame_px or self.prof["ranges"].get("live_view_px") or [960, 540]
                 for n, (x, y) in enumerate(spots, 1):
                     beam = (self._raster(x, y, side, hfw_um) if mode == "raster"
-                            else self._park(x, y, self._spot_frame(s, acq)))
+                            else self._park(x, y, spot_frame, frame_px=frame_px))
                     sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                     beam["after"] = self._unpark(s, acq)
                     tag = f"{name}_s{n:02d}"
@@ -587,7 +602,18 @@ class _EdsMixin:
         normal = analysis.gray(base)
         use = {}
         for det, im in got.items():
-            c = relief.likeness(im, normal if normal.shape == im.shape else analysis.shrink(normal, 1))
+            if normal.shape == im.shape:
+                norm_cmp = normal
+            elif (
+                im.shape[0] > 0 and im.shape[1] > 0
+                and normal.shape[0] % im.shape[0] == 0
+                and normal.shape[1] % im.shape[1] == 0
+                and (normal.shape[0] // im.shape[0]) == (normal.shape[1] // im.shape[1])
+            ):
+                norm_cmp = analysis.shrink(normal, normal.shape[0] // im.shape[0])
+            else:
+                norm_cmp = relief._fit(normal, max(im.shape))
+            c = relief.likeness(im, norm_cmp)
             out["likeness_to_normal"][det] = round(c, 3)
             if c > relief.DEAD_PAIR_LIKENESS:
                 out.setdefault("warnings", []).append(
@@ -635,9 +661,12 @@ class _EdsMixin:
                     sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                     cube[(i, j)] = np.asarray(sp["counts"], dtype=float)
                     counts_map[j, i] = float(cube[(i, j)].sum())
-                    total = dict(sp, counts=cube[(i, j)].copy()) if total is None else \
-                        dict(total, counts=total["counts"] + cube[(i, j)], live_s=total["live_s"] + sp["live_s"],
-                             real_s=total["real_s"] + sp["real_s"])
+                    if total is None:
+                        total = dict(sp, counts=cube[(i, j)].copy())
+                    else:
+                        total["counts"] += cube[(i, j)]
+                        total["live_s"] += sp["live_s"]
+                        total["real_s"] += sp["real_s"]
                     done += 1
                     if each:
                         each(done, i, j)
@@ -855,7 +884,8 @@ class _EdsMixin:
         warn_cr = None
         self._eds_view()
         done = []
-        frame = self._spot_frame(s, acq) or (self.a.viewing_mode().get("size_px") or acq["size_px"])
+        spot_frame = self._spot_frame(s, acq)
+        frame = spot_frame or (self.a.viewing_mode().get("size_px") or acq["size_px"])
         half_h = 0.5 * frame[1] / frame[0]
         mode = self._beam_mode(s)
         side0 = float((s.get("eds") or {}).get("raster_um", 10.0))
@@ -893,25 +923,22 @@ class _EdsMixin:
                     moved += 1
                     away = True
                     x = y = 0.0
+                elif away:
+                    # return to the image's stage position only when switching back to an in-frame particle
+                    self.goto(*here_um)
+                    away = False
                 try:
                     beam = (self._raster(x, y, side, fw_um) if mode == "raster"
-                            else self._park(x, y, self._spot_frame(s, acq)))
+                            else self._park(x, y, spot_frame, frame_px=frame))
                 except RuntimeError as ex:
                     # one particle the beam cannot be put on is skipped, said; the others go on
                     q["eds"] = {"skipped": str(ex)}
                     self._unpark(s, acq)
-                    if away:
-                        self.goto(*here_um)
-                        away = False
                     continue
                 if via:
                     beam["stage"] = {"to_um": via.get("at_um"), "error_um": via.get("error_um")}
                 sp = self.eds_count(e["live_s"], e["repeats"], e["method"])
                 self._unpark(s, acq)
-                if away:
-                    # back at once: the next particle's spot is placed in the image, taken from here
-                    self.goto(*here_um)
-                    away = False
                 o = self._spectrum_out(f"{name}_p{n:03d}", sp, kv, e, f"{name} particle {n} {kv:g} kV",
                                        {"particle": n})
                 o.pop("_result")
@@ -924,7 +951,7 @@ class _EdsMixin:
                 self.state(point=len(done), points=min(cap, len(parts)))
         finally:
             try:
-                self.a.eds_scan([0.0, 0.0], self._spot_frame(s, acq))
+                self.a.eds_scan([0.0, 0.0], spot_frame)
             except Exception as ex:  # noqa: BLE001
                 self.log(f"scan mode: {ex}")
             if away:

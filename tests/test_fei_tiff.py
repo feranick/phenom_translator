@@ -152,3 +152,32 @@ def test_read_lzw_compressed_fei_tiff_without_imagecodecs(tmp_path):
     assert int(out["array"].mean()) == 175
     assert out["meta"]["kv"] == pytest.approx(10.0)
 
+
+def test_detector_normalisation_angles_and_single_open_pillow_lzw(tmp_path, monkeypatch):
+    """BSD 0°/270° and bsd-northsouth/eastwest normalize consistently, and LZW TIFFs decode in 1 Pillow open."""
+    from PIL import Image
+
+    assert fei_tiff.normalise_detector("BSD 0°") == "NorthSouth"
+    assert fei_tiff.normalise_detector("BSD 270°") == "EastWest"
+    assert fei_tiff.normalise_detector("bsd-northsouth") == "NorthSouth"
+    assert fei_tiff.normalise_detector("bsd-eastwest") == "EastWest"
+    assert fei_tiff.parse_fei_xml(fei_tiff.build_fei_xml({"detector": "EastWest"}))["detector"] == "EastWest"
+    assert fei_tiff.parse_fei_xml(fei_tiff.build_fei_xml({"detector": "NorthSouth"}))["detector"] == "NorthSouth"
+
+    w, h, dh = 96, 64, 8
+    full = np.vstack([np.full((h, w), 160, dtype=np.uint8), np.full((dh, w), 5, dtype=np.uint8)])
+    xml = fei_tiff.build_fei_xml({"width": w, "height": h, "databar_height": dh,
+                                  "crop_hint": [0, 0, w, h], "kv": 5.3, "detector": "EastWest"})
+    p = tmp_path / "lzw_fast.tiff"
+    Image.fromarray(full).save(str(p), compression="tiff_lzw", tiffinfo={fei_tiff.FEI_TAG: xml})
+
+    def _forbid_tifffile(*_a, **_kw):
+        raise AssertionError("tifffile.TiffFile should not be called on standard LZW FeiImage TIFFs")
+
+    monkeypatch.setattr(tifffile, "TiffFile", _forbid_tifffile)
+    assert "<FeiImage>" in (fei_tiff.extract_fei_xml(p) or "")
+    out = fei_tiff.read_fei_tiff(p, crop=True)
+    assert out["array"].shape == (h, w)
+    assert out["meta"]["detector"] == "EastWest"
+    assert out["meta"]["kv"] == pytest.approx(5.3)
+

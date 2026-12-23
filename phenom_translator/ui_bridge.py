@@ -13,20 +13,15 @@ Includes `FakeUiBackend`: a pure-Python stateful simulator of Phenom User Interf
 """
 from __future__ import annotations
 
-import itertools
 import math
 import os
 import threading
 import time
 from pathlib import Path
 
-import numpy as np
 from lab_translator import bridge as B
 
 from . import __version__, config, fei_tiff, store, ui_map
-
-_CLIENT_SEQ_LOCK = threading.Lock()
-_CLIENT_SEQ_COUNT = itertools.count(1)
 
 PROTOCOL = 1
 WATCH_S = 2.5
@@ -139,6 +134,9 @@ class FakeUiBackend:
             "minimized": False,
             "gallery_dir": str(self.gallery_dir),
         }
+
+    def cached_state(self) -> dict:
+        return self.read_state()
 
     def read_state(self) -> dict:
         s = dict(self.state)
@@ -257,6 +255,7 @@ class FakeUiBackend:
         return self.read_state()
 
     def acquire_sem(self, acq: dict, *, abort_check=None, publish=None, timeout_s: float = 150.0) -> dict:
+        import numpy as np
         import tifffile
 
         self.calls.append(("acquire_sem", dict(acq)))
@@ -505,10 +504,17 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
             publish=ctx.publish,
             timeout_s=max(15.0, ctx.remaining()),
         )
-        try:
-            ctx.publish(backend.read_state())
-        except Exception:  # noqa: BLE001
-            pass
+        base = backend.cached_state() if hasattr(backend, "cached_state") else None
+        pub = dict(base) if isinstance(base, dict) else {}
+        pub.update({
+            "instrument_mode": "Operational",
+            "operational_mode": "LiveSem",
+            "sem_mode": "Imaging",
+            "busy": None,
+        })
+        if res.get("stage_m") is not None:
+            pub["stage_m"] = list(res["stage_m"])
+        ctx.publish(pub)
         return res
 
     def v_select_sem(ctx):
@@ -543,10 +549,17 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
             publish=ctx.publish,
             timeout_s=max(15.0, ctx.remaining()),
         )
-        try:
-            ctx.publish(backend.read_state())
-        except Exception:  # noqa: BLE001
-            pass
+        base = backend.cached_state() if hasattr(backend, "cached_state") else None
+        pub = dict(base) if isinstance(base, dict) else {}
+        pub.update({
+            "instrument_mode": "Operational",
+            "operational_mode": "LiveSem",
+            "sem_mode": "Imaging",
+            "busy": None,
+            "stage_m": [float(res["x_m"]), float(res["y_m"])],
+            "stage_mode": str(res.get("mode") or pub.get("stage_mode") or "KeySteps"),
+        })
+        ctx.publish(pub)
         return res
 
     return {
@@ -589,35 +602,9 @@ def make_bridge(folder: str | Path | None = None, *, backend=None, gallery_dir: 
     )
 
 
-class _UiBridgeClient(B.Client):
-    """Bridge client with a thread-safe monotonic counter in `_seq()` (defense in depth against same-tick
-    `time.time_ns()` collisions between main and watchdog threads even when paired with older labt installs)."""
-
-    @staticmethod
-    def _seq() -> str:
-        with _CLIENT_SEQ_LOCK:
-            n = next(_CLIENT_SEQ_COUNT)
-        return f"{time.time_ns():020d}_{os.getpid()}_{n:06d}"
-
-    def _answer(self, res_path: Path, verb: str) -> dict | None:
-        if not res_path.exists():
-            return None
-        res = store.read_json(res_path)
-        if not res:
-            return None
-        got_verb = res.get("verb")
-        if got_verb and got_verb != verb:
-            try:
-                res_path.unlink()
-            except OSError:
-                pass
-            raise B.BridgeError(f"the {self.tool} bridge answered {got_verb!r} for {verb!r} (seq {res.get('seq')})")
-        return super()._answer(res_path, verb)
-
-
 def client(folder: str | Path | None = None) -> B.Client:
     bdir = Path(folder) if folder else config.ui_bridge_dir()
-    return _UiBridgeClient("phnt", bdir, protocol=PROTOCOL, start_hint=START_HINT)
+    return B.Client("phnt", bdir, protocol=PROTOCOL, start_hint=START_HINT)
 
 
 def start_background(folder: str | Path | None = None, *, backend=None, gallery_dir: str | Path | None = None,

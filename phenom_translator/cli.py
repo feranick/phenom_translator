@@ -229,9 +229,9 @@ def main(argv=None) -> int:
         print(_dumps(info) if a.json else connect.text(info), flush=True)
         return 0
     if a.cmd == "stop":
-        from . import runner
-        h = runner.lock_holder()
-        runner.write_stop(h.get("request", "*") if h else "*", by="phnt stop")
+        from . import runner_lock
+        h = runner_lock.lock_holder()
+        runner_lock.write_stop(h.get("request", "*") if h else "*", by="phnt stop")
         out = {"ok": True, "stopping": h, "note": "STOP sent" if h else "no request holds the instrument"}
         print(_dumps(out))
         return 0

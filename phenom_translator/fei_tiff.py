@@ -16,10 +16,9 @@ disk. Verified against Ni-post-flash26.tiff and Ni-post-flash27.tiff from BRKRSP
 """
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-
-import numpy as np
 
 FEI_TAG = 34683
 
@@ -31,9 +30,18 @@ _DETECTOR_MAP = {
     "topo": "Topo",
     "bsd topo": "Topo",
     "bsd 45°": "Topo",
+    "bsd 0°": "NorthSouth",
+    "northsouth": "NorthSouth",
+    "bsd-northsouth": "NorthSouth",
+    "bsd-ns": "NorthSouth",
+    "bsd 270°": "EastWest",
+    "eastwest": "EastWest",
+    "bsd-eastwest": "EastWest",
+    "bsd-ew": "EastWest",
     "sed": "Sed",
     "mix": "Mix",
 }
+_BSD_ANGLE_RE = re.compile(r"bsd\s*(-?\d+(?:\.\d+)?)\s*(?:\u00b0|deg)?\b", re.I)
 
 _LEN_SCALE = {"m": 1.0, "mm": 1e-3, "um": 1e-6, "µm": 1e-6, "μm": 1e-6, "nm": 1e-9}
 _TIME_SCALE = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "μs": 1e-6, "ns": 1e-9}
@@ -83,6 +91,14 @@ def normalise_detector(raw: str | None) -> str | None:
     low = raw.strip().lower()
     if low in _DETECTOR_MAP:
         return _DETECTOR_MAP[low]
+    m_ang = _BSD_ANGLE_RE.search(raw)
+    if m_ang:
+        ang = float(m_ang.group(1)) % 360.0
+        if min(ang, 360.0 - ang) <= 5.0:
+            return "NorthSouth"
+        if abs(ang - 270.0) <= 5.0:
+            return "EastWest"
+        return "Topo"
     if "topo" in low or "45" in low:
         return "Topo"
     if "bsd" in low or "all" in low:
@@ -217,13 +233,23 @@ def _decode_tag(val) -> str | None:
         return val
     if isinstance(val, (bytes, bytearray)):
         return bytes(val).rstrip(b"\x00").decode("utf-8", errors="replace")
-    if isinstance(val, np.ndarray):
+    if hasattr(val, "tobytes"):
         return val.tobytes().rstrip(b"\x00").decode("utf-8", errors="replace")
     return str(val)
 
 
 def extract_fei_xml(path: str | Path) -> str | None:
-    """Read tag 34683 (`FeiImage` XML) from a TIFF file, or None if absent."""
+    """Read tag 34683 (`FeiImage` XML) from a TIFF file without decompressing pixels, or None if absent."""
+    try:
+        from PIL import Image
+        with Image.open(str(path)) as im:
+            raw = getattr(im, "tag_v2", None)
+            if raw is not None and FEI_TAG in raw:
+                txt = _decode_tag(raw.get(FEI_TAG))
+                if txt and "<FeiImage" in txt:
+                    return txt
+    except Exception:  # noqa: BLE001 - fall back to tifffile (e.g. multi-page TIFF)
+        pass
     import tifffile
 
     with tifffile.TiffFile(str(path)) as tf:
@@ -258,41 +284,53 @@ def crop_databar(arr: np.ndarray, meta: dict) -> np.ndarray:
     return arr
 
 
-def read_fei_tiff(path: str | Path, *, crop: bool = True) -> dict:
+def read_fei_tiff(path: str | Path, *, crop: bool = True, meta: dict | None = None) -> dict:
     """Load a Phenom TIFF and its FeiImage XML into phnt's acquisition dict shape (`kind`, `array`, `meta`, `tiff_path`).
 
-    Phenom User Interface saves LZW-compressed TIFFs (`COMPRESSION.LZW = 5`); tifffile requires the optional
-    `imagecodecs` package to decode LZW, so when tifffile raises on compression we decode the pixels with Pillow
-    (already a core dependency, bundles libtiff with LZW support on Windows and macOS).
+    Uses a single-open Pillow fast path (decodes Phenom Pure's LZW-compressed TIFFs and reads tag 34683 in one open
+    without throwing an LZW `ValueError` in `tifffile` or opening the file twice), falling back to `tifffile` only
+    when Pillow cannot decode the file or expose tag 34683.
     """
-    import tifffile
+    import numpy as np
 
     p = Path(path)
     xml_text = None
     arr = None
-    with tifffile.TiffFile(str(p)) as tf:
-        page = tf.pages[0]
-        tag = page.tags.get(FEI_TAG)
-        if tag is not None:
-            xml_text = _decode_tag(tag.value)
-        try:
-            arr = page.asarray()
-        except ValueError:
-            arr = None
-    if arr is None:
+    try:
         from PIL import Image
         with Image.open(str(p)) as im:
+            if meta is None:
+                raw = getattr(im, "tag_v2", None)
+                if raw is not None and FEI_TAG in raw:
+                    xml_text = _decode_tag(raw.get(FEI_TAG))
             arr = np.asarray(im)
-    meta = parse_fei_xml(xml_text) if xml_text else {}
+    except Exception:  # noqa: BLE001
+        arr = None
+    if arr is None or (meta is None and not xml_text):
+        import tifffile
+        with tifffile.TiffFile(str(p)) as tf:
+            page = tf.pages[0]
+            if meta is None and not xml_text:
+                tag = page.tags.get(FEI_TAG)
+                if tag is not None:
+                    xml_text = _decode_tag(tag.value)
+            if arr is None:
+                try:
+                    arr = page.asarray()
+                except ValueError:
+                    from PIL import Image
+                    with Image.open(str(p)) as im:
+                        arr = np.asarray(im)
+    parsed = dict(meta) if meta is not None else (parse_fei_xml(xml_text) if xml_text else {})
     full_shape = list(arr.shape)
-    out_arr = crop_databar(arr, meta) if crop else arr
-    if meta.get("pixel_m") and out_arr.ndim >= 2:
-        meta["hfw_m"] = meta["pixel_m"][0] * out_arr.shape[1]
+    out_arr = crop_databar(arr, parsed) if crop else arr
+    if parsed.get("pixel_m") and out_arr.ndim >= 2:
+        parsed["hfw_m"] = parsed["pixel_m"][0] * out_arr.shape[1]
     return {
         "kind": "sem",
         "array": out_arr,
         "full_shape": full_shape,
-        "meta": meta,
+        "meta": parsed,
         "tiff_path": str(p),
         "raw": None,
     }
@@ -311,7 +349,12 @@ def build_fei_xml(meta: dict) -> str:
     spot_name = str(meta.get("spot_preset") or ("Image" if spot_val <= 3.6 else "Point"))
     dwell_ns = float(meta.get("dwell_s", 200e-9)) * 1e9
     frames = int(meta.get("frames", 4))
-    det = str(meta.get("detector_raw") or ("bsd-topo" if meta.get("detector") == "Topo" else "bsd-all"))
+    det_key = meta.get("detector")
+    det = str(meta.get("detector_raw") or {
+        "Topo": "bsd-topo",
+        "EastWest": "bsd-eastwest",
+        "NorthSouth": "bsd-northsouth",
+    }.get(det_key, "bsd-all"))
     dh = int(meta.get("databar_height", 0))
     hint = meta.get("crop_hint")
     w = int(hint[2]) if hint else int(meta.get("width", 960))

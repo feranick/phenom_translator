@@ -22,7 +22,7 @@ class _FocusMixin:
     def need_device(self, device: str):
         """The sample under `device` ('Sem' or 'NavCam'): moved there if it is not (named in the operator's Yes)."""
         modes = SEM_MODES if device == "Sem" else NAVCAM_MODES
-        if self.a.quick().get("operational_mode") in modes:
+        if self.a.operational_mode() in modes:
             self.allowed_modes = modes
             return
         self.log(f"selecting the {device}")
@@ -309,8 +309,9 @@ class _FocusMixin:
         neighbouring pixels correlate in an image of something, not in noise. A saturated frame gets the automatic
         contrast once. The field is put back after. No detail within timeout_s: a warning, and the study goes on."""
         t0 = time.monotonic()
-        hfw0 = self.a.hfw()["hfw_m"]
-        lo, hi = self.a.hfw().get("range_m") or (0, hfw_um * 1e-6)
+        hfw_info = self.a.hfw()
+        hfw0 = hfw_info["hfw_m"]
+        lo, hi = hfw_info.get("range_m") or (0, hfw_um * 1e-6)
         self.changed.add("hfw_m")
         self.hfw_safe(min(hi, max(lo, hfw_um * 1e-6)))
         try:
@@ -377,8 +378,12 @@ class _FocusMixin:
                                + (f"stub {self._stub}'s centre" if self._stub else
                                   "home (limits.max_move_mm)"))
         x, y = self.home[0] + x_um * 1e-6, self.home[1] + y_um * 1e-6
-        nav = self.a.quick().get("operational_mode") in NAVCAM_MODES
         if self.stroke:
+            nav = (
+                "navcam_x_m" in self.stroke
+                and self.allowed_modes != SEM_MODES
+                and self.a.operational_mode() in NAVCAM_MODES
+            )
             xr = self.stroke["navcam_x_m" if nav else "x_m"]
             yr = self.stroke["navcam_y_m" if nav else "y_m"]
             if not (xr[0] <= x <= xr[1] and yr[0] <= y <= yr[1]):

@@ -15,6 +15,8 @@ CONFIRM = ("request", "study", "never")
 SEM_MODES = ("LiveSem", "AcquireSemImage")
 NAVCAM_MODES = ("LiveNavCam", "AcquireNavCamImage")
 FINAL = ("done", "failed", "stopped", "refused", "not_confirmed", "interrupted")
+CALIBRATION = "eds_calibration.json"
+MEMORY = "sem_focus.json"
 
 
 def _uses_eds(s: dict) -> bool:
@@ -61,13 +63,12 @@ def pid_alive(pid: int, started: float | None = None) -> bool:
     return procs.pid_alive(pid, started)
 
 
-def record_alive(d: dict) -> bool:
-    """The process a record names (its 'pid', and 'pid_started' when the record has it) still runs."""
-    try:
-        pid = int(d.get("pid") or 0)
-    except (TypeError, ValueError):
+def record_alive(d: dict, at_key: str = "started_at") -> bool:
+    """The process a record names (its 'pid', and 'pid_started' or timestamp fallback via labt.procs) still runs."""
+    if not isinstance(d, dict):
         return False
-    return pid_alive(pid, d.get("pid_started"))
+    from lab_translator import procs
+    return procs.record_alive(d, at_key=at_key)
 
 
 def started_at() -> float | None:

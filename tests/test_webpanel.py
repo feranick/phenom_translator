@@ -101,9 +101,12 @@ def test_yes_and_stop_from_the_browser(web, monkeypatch):
 
 
 def test_the_web_panel_on_another_computer_through_the_feed(monkeypatch):
+    import os
     import sys
     from pathlib import Path
-    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
+    cur_pp = os.environ.get("PYTHONPATH", "")
+    root = str(Path(__file__).resolve().parents[1])
+    monkeypatch.setenv("PYTHONPATH", f"{root}{os.pathsep}{cur_pp}" if cur_pp else root)
     src = panel.Remote([sys.executable, "-m", "phenom_translator.cli", "panel-feed", "--every", "0.2"], "op@sem-pc")
     httpd = webpanel.make_server(src)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()

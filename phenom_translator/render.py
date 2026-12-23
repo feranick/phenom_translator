@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 
 import numpy as np
-import tifffile
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -65,6 +64,7 @@ def png(path, a) -> Path:
 
 def tiff(path, a) -> Path:
     """Grey uint8/uint16 or RGB uint8, uncompressed (any other array is scaled to 8 bits first)."""
+    import tifffile
     a = np.asarray(a)
     if a.dtype not in (np.uint8, np.uint16):
         a = to_u8(a)
@@ -99,6 +99,7 @@ def read_png(data: bytes) -> np.ndarray:
 def read_tiff(data: bytes) -> np.ndarray:
     """TIFF bytes -> an array (the first image): grey 8/16-bit or RGB, any layout tifffile reads (strips, tiles,
     compression it decodes); ValueError for anything that is not a TIFF it can read."""
+    import tifffile
     try:
         with tifffile.TiffFile(io.BytesIO(data)) as tf:
             return _grey_or_rgb(tf.pages[0].asarray())

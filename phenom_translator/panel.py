@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, adapter, api, config, profile, runner, store
+from . import __version__, adapter, api, config, profile, runner_lock as runner, store
 
 OK, WARN, BAD, NONE = "ok", "warn", "bad", "none"
 COLORS = {OK: "#1b7f3b", WARN: "#a86400", BAD: "#b3261e", NONE: "#555555"}
@@ -144,10 +144,14 @@ def _estimate_s(folder) -> float | None:
         if len(_EST) >= _EST_MAX:
             _EST.pop(next(iter(_EST)))
         try:
-            from . import format as fmt
-            studies = store.read_json(Path(folder) / "request.json").get("studies") or {}
-            v = fmt.validate(studies, profile.load())
-            _EST[key] = sum((r.get("estimate") or {}).get("seconds", 0) for r in v.values())
+            req = store.read_json(Path(folder) / "request.json")
+            if req.get("estimate_min") is not None:
+                _EST[key] = float(req["estimate_min"]) * 60.0
+            else:
+                from . import format as fmt
+                studies = req.get("studies") or {}
+                v = fmt.validate(studies, profile.load())
+                _EST[key] = sum((r.get("estimate") or {}).get("seconds", 0) for r in v.values())
         except Exception:  # noqa: BLE001 - the panel shows no estimate rather than failing
             _EST[key] = None
     return _EST[key]
@@ -164,8 +168,8 @@ def context() -> dict:
         sess = store.read_json(Files(FAC).session_path())
     req_meta = store.read_json(Path(st["folder"]) / "request.json") if st.get("folder") else {}
     return {"request": st, "request_meta": req_meta, "holder": runner.lock_holder(), "session": sess,
-            "facility": config.facility_active(), "eds": store.read(runner.Run.CALIBRATION),
-            "navcam": store.read(images.MAP), "focus": store.read(runner.Run.MEMORY)}
+            "facility": config.facility_active(), "eds": store.read(runner.CALIBRATION),
+            "navcam": store.read(images.MAP), "focus": store.read(runner.MEMORY)}
 
 
 def groups(s: dict, ctx: dict | None = None, when: str = "", _rows: list | None = None) -> list:

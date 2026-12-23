@@ -224,8 +224,9 @@ def test_a_series_with_long_intervals_lets_go_of_exclusive_access_between_images
         th.Timer(max(0.0, (t_end - time.monotonic()) / 2), lambda: held_between.append(
             bool(fake.state()["exclusive"]["held"]))).start()
         return orig_wait(self, t_end)
+    monkeypatch.setattr(runner.Run, "EXCLUSIVE_RELEASE_S", 0.25)
     monkeypatch.setattr(runner.Run, "_wait_until", wait)
-    res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 2, "interval_s": 11}}})
+    res, f = _done({"s": {**IMG, "kind": "series", "series": {"count": 2, "interval_s": 0.6}}})
     assert res["studies"]["s"]["ok"] and len(res["studies"]["s"]["images"]) == 2
     assert held_between == [False] and seen[-1] is True      # let go while waiting, held again for the image
 

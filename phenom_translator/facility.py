@@ -208,8 +208,8 @@ def ensure_cert(folder: Path | None = None) -> dict:
 
 def panel_dir() -> Path:
     """Where the network panel says it runs (web.json) and keeps its one-time codes."""
-    from . import runner
-    return runner.panel_dir()
+    from . import runner_lock
+    return runner_lock.panel_dir()
 
 
 def panel_code_file() -> Path:

@@ -62,6 +62,29 @@ class UiAdapter(Adapter):
             with self._cache_lock:
                 self._cache = dict(res)
                 self._cache_at = time.monotonic()
+        elif verb == "move_stage" and "x_m" in res and "y_m" in res:
+            with self._cache_lock:
+                if self._cache is not None:
+                    self._cache["stage_m"] = [float(res["x_m"]), float(res["y_m"])]
+                    if res.get("mode"):
+                        self._cache["stage_mode"] = str(res["mode"])
+                    self._cache["busy"] = None
+                    self._cache_at = time.monotonic()
+        elif verb == "acquire_sem" and "stage_m" in res:
+            with self._cache_lock:
+                if self._cache is not None:
+                    self._cache["stage_m"] = list(res["stage_m"])
+                    self._cache["busy"] = None
+                    m = res.get("meta")
+                    if isinstance(m, dict):
+                        if m.get("beam_shift_m"):
+                            self._cache["beam_shift_m"] = list(m["beam_shift_m"])
+                        ch = m.get("crop_hint")
+                        if isinstance(ch, (list, tuple)) and len(ch) == 4 and int(ch[2]) > 0 and int(ch[3]) > 0:
+                            self._cache["fei_size_px"] = [int(ch[2]), int(ch[3])]
+                        if m.get("wd_m") is not None:
+                            self._cache["wd_m"] = float(m["wd_m"])
+                    self._cache_at = time.monotonic()
         else:
             self._invalidate()
         return res
@@ -75,6 +98,24 @@ class UiAdapter(Adapter):
             with self._cache_lock:
                 if self._cache is not None:
                     return dict(self._cache)
+        return None
+
+    def _fresh_heartbeat_state(self, max_age_s: float = 2.0) -> dict | None:
+        hb = self.client.heartbeat()
+        if not (hb.get("present") and self.client.alive(hb)[0]):
+            return None
+        inst = hb.get("instrument")
+        if hb.get("state") == "busy" and hb.get("verb") in _LONG_VERBS:
+            if isinstance(inst, dict) and inst.get("instrument_mode"):
+                return dict(inst)
+            with self._cache_lock:
+                if self._cache is not None:
+                    return dict(self._cache)
+            return None
+        if isinstance(inst, dict) and inst.get("instrument_mode"):
+            as_of = hb.get("as_of") or hb.get("time") or 0.0
+            if (time.time() - float(as_of)) <= max_age_s:
+                return dict(inst)
         return None
 
     def _state(self, *, fresh: bool = False) -> dict:
@@ -98,10 +139,10 @@ class UiAdapter(Adapter):
         return super().status(skip)
 
     def quick(self, skip: dict | None = None) -> dict:
-        busy_inst = self._busy_heartbeat_state()
-        if busy_inst is not None:
+        hb_inst = self._fresh_heartbeat_state(max_age_s=2.0)
+        if hb_inst is not None:
             with self._cache_lock:
-                self._cache = busy_inst
+                self._cache = hb_inst
                 self._cache_at = time.monotonic()
             return super().quick(skip)
         self._state(fresh=True)
@@ -194,7 +235,8 @@ class UiAdapter(Adapter):
         return {"value": st.get("spot"), "preset": st.get("spot_preset"), "range": list(_PURE_SPOT_RANGE)}
 
     def emission(self) -> dict:
-        return {"current_ua": 40.3}
+        em_a = self._last_tiff_meta.get("emission_a")
+        return {"current_a": float(em_a) if em_a is not None else 40.3e-6}
 
     def wd(self) -> dict:
         return {"wd_m": self._state().get("wd_m"), "range_m": list(_PURE_WD_RANGE_M)}
@@ -335,7 +377,7 @@ class UiAdapter(Adapter):
         tiff_path = res.get("tiff_path")
         if not tiff_path:
             raise AdapterError("Pure UI bridge returned no TIFF path after acquisition")
-        out = fei_tiff.read_fei_tiff(tiff_path, crop=True)
+        out = fei_tiff.read_fei_tiff(tiff_path, crop=True, meta=res.get("meta"))
         if out.get("meta"):
             self._last_tiff_meta = dict(out["meta"])
         return out

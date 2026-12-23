@@ -6,6 +6,7 @@ is retried while Windows holds the file for a moment). A missing or unreadable f
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 import copy
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from . import config
 
 _CACHE_LOCK = threading.Lock()
-_CACHE: dict[str, tuple[tuple[int, int, int], dict]] = {}
+_CACHE: OrderedDict[str, tuple[tuple[int, int, int], dict]] = OrderedDict()
 _CACHE_MAX = 64
 
 
@@ -62,6 +63,7 @@ def read_json_checked(p: Path) -> tuple[dict, bool]:
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
         if hit is not None and hit[0] == sig:
+            _CACHE.move_to_end(key)
             return copy.deepcopy(hit[1]), True
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -69,9 +71,10 @@ def read_json_checked(p: Path) -> tuple[dict, bool]:
     except (OSError, ValueError):
         return {}, False                         # not cached: the next read tries again
     with _CACHE_LOCK:
-        if len(_CACHE) >= _CACHE_MAX:
-            _CACHE.clear()
         _CACHE[key] = (sig, copy.deepcopy(out))
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
     return out, True
 
 
@@ -85,8 +88,15 @@ def write_json(p: Path, data: dict) -> dict:
     p.parent.mkdir(parents=True, exist_ok=True)
     # one temporary file per writer: the runner and its watchdog thread (and the panel) write state files at once
     tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
-    replace_retry(tmp, p)
+    try:
+        tmp.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+        replace_retry(tmp, p)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     with _CACHE_LOCK:
         _CACHE.pop(str(p), None)
     return data

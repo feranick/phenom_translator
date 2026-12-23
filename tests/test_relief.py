@@ -675,3 +675,64 @@ def test_relief_page_includes_clay_neutral_surface_mode():
     assert 'data-c="3"' in html and ">Clay<" in html
     assert "mode==3?vec3(.78)" in html
 
+
+def test_topo_passes_reverse_snake_single_tile_metrics_and_16bit_global_max(monkeypatch):
+    """Wave 1B: EastWest reverses snake from Pass 1's end (eliminating cross-montage jumps),
+    tile_metrics runs once per raw tile, and 16-bit mosaic downcast uses global max (not tile 0 only)."""
+    from phenom_translator import analysis, render, survey
+
+    visit_order: list[tuple[str, float, float]] = []
+    orig_acq = fake.FakeAdapter.acquire_sem
+    home = dict(fake.state()["stage"])
+    tile_metric_calls = {"n": 0}
+    orig_tm = analysis.tile_metrics
+
+    def spy_tm(arr):
+        tile_metric_calls["n"] += 1
+        return orig_tm(arr)
+
+    def track_acq(self, acq):
+        st = self.stage()
+        det = acq.get("detector") or "All"
+        visit_order.append((det, round((st["x_m"] - home["x_m"]) * 1e6, 1), round((st["y_m"] - home["y_m"]) * 1e6, 1)))
+        out = orig_acq(self, acq)
+        # Make tile 0 dark uint16 (<= 200) and remaining All tiles bright 16-bit (> 255) to verify hi <= 255 check
+        if det == "All" and out.get("array") is not None:
+            all_n = sum(1 for d, _, _ in visit_order if d == "All")
+            arr16 = out["array"].astype(np.uint16)
+            out["array"] = np.clip(arr16, 10, 200) if all_n == 1 else (arr16 * 10)
+        return out
+
+    monkeypatch.setattr(fake.FakeAdapter, "acquire_sem", track_acq)
+    monkeypatch.setattr(analysis, "tile_metrics", spy_tm)
+
+    res, f = _done({"mt": {**IMG, "kind": "montage", "montage": {"tiles": [2, 2], "overlap": 0.15, "relief": "topography"}}})
+    m = res["studies"]["mt"]
+    assert m["ok"], m
+    # 1. Reversed snake: EastWest starts right where All ended; NorthSouth starts right where EastWest ended
+    all_pts = [(x, y) for d, x, y in visit_order if d == "All"]
+    ew_pts = [(x, y) for d, x, y in visit_order if d == "EastWest"]
+    ns_pts = [(x, y) for d, x, y in visit_order if d == "NorthSouth"]
+    assert ew_pts[0] == all_pts[-1], (all_pts, ew_pts)
+    assert ns_pts[0] == ew_pts[-1], (ew_pts, ns_pts)
+    # 2. tile_metrics ran exactly once per raw tile (4 tiles -> 4 calls, not 8-12)
+    assert tile_metric_calls["n"] == 4
+    # 3. 16-bit mosaic preserved as uint16 even though tile 0 had max <= 200
+    mos = render.read_tiff((f / m["files"]["tiff"]).read_bytes())
+    assert mos.dtype == np.uint16
+
+    # 4. end_survey skips set_wd when direct_wd capability is False (Phenom Pure)
+    req_f = f.parent / "run_end_sv_test"
+    req_f.mkdir()
+    store.write_json(req_f / "request.json", {"request": req_f.name, "survey_end": "sv_1", "studies": {}})
+    store.write_json(survey.active_path(), {
+        "id": "sv_1", "state": "approved", "folder": str(req_f),
+        "as_found": {"kv": 10.0, "spot": 4.3, "wd_m": 0.007},
+    })
+    r = runner.Run(req_f)
+    r.prof = {**r.prof, "capabilities": {**(r.prof.get("capabilities") or {}), "direct_wd": False}}
+    r.a = fake.FakeAdapter()
+    monkeypatch.setattr(r.a, "set_wd", lambda *_a: (_ for _ in ()).throw(AssertionError("set_wd must not be called")))
+    assert r.end_survey() == "done"
+    assert "wd_m" not in r.results.get("restored", {})
+

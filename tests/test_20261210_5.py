@@ -47,12 +47,12 @@ def test_a_stopped_series_is_counted_as_stopped_and_ok_for_its_frames(monkeypatc
 
 def test_a_study_stopped_before_its_first_image_keeps_its_record(monkeypatch):
     monkeypatch.setenv("PHNT_CONFIRM", "never")
-    r = api.run_studies({"1_series": {"kind": "series", **IMG, "series": {"count": 30, "interval_s": 1}}})
-    f = config.out_dir() / r["request"]
-    _final(f)                                            # the spawned runner's run
-    # the same request again, in this process, STOP during its focus (before the first frame)
-    store.write_json(f / "state.json", {"state": "queued"})
-    (f / "results.json").unlink()
+    f = api._new_folder()
+    store.write_json(f / "request.json", {
+        "request": f.name,
+        "studies": {"1_series": {"kind": "series", **IMG, "series": {"count": 30, "interval_s": 1}}},
+    })
+    store.write_json(f / "state.json", {"request": f.name, "state": "queued"})
 
     def stopped_in_focus(self, name, s):
         (self.folder / "focus_check_01_before.png").write_bytes(b"\x89PNG")

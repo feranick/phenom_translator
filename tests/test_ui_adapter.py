@@ -769,3 +769,39 @@ def test_pure_montage_detects_actual_540_aspect_vs_600_uia_preset(tmp_path, monk
         br.stop_and_wait(timeout=3.0)
         thr.join(timeout=3.0)
         profile.clear_cache()
+
+
+def test_ui_adapter_emission_si_heartbeat_quick_and_move_cache_patch(pure_env, monkeypatch):
+    """Wave 1C: UiAdapter.emission() returns SI current_a, quick() trusts fresh heartbeat (0 IPCs),
+    and move_stage patches _cache in place instead of wiping it."""
+    a = adapter.get()
+    # 1. emission() uses SI Amperes key matching PhenomAdapter / FakeAdapter
+    em = a.emission()
+    assert "current_a" in em and "current_ua" not in em
+    assert em["current_a"] == pytest.approx(40.3e-6)
+
+    # 2. Warm bridge heartbeat -> quick() serves from fresh heartbeat with ZERO "status" IPC calls
+    st_init = a.status()
+    assert st_init["operational_mode"] == "LiveSem"
+    # Ensure heartbeat carries fresh instrument snapshot (published by bridge watch / verb)
+    pure_env["bridge"].heartbeat()
+    ipc_calls = []
+    orig_call = a.client.call
+
+    def spy_call(verb, args=None, timeout_s=30.0):
+        ipc_calls.append(verb)
+        return orig_call(verb, args or {}, timeout_s=timeout_s)
+
+    monkeypatch.setattr(a.client, "call", spy_call)
+    # Trigger one verb so heartbeat has fresh instrument payload
+    a.move_to(50e-6, 0.0)
+    assert ipc_calls == ["move_stage"]
+    # _cache was patched in place (NOT wiped!), and stage() reads without a new status IPC
+    assert a._cache is not None and a._cache["stage_m"][0] == pytest.approx(50e-6, abs=2e-6)
+    pos = a.stage()
+    assert pos["x_m"] == pytest.approx(50e-6, abs=2e-6)
+    assert ipc_calls == ["move_stage"]
+    # quick() reads from fresh heartbeat.json (< 2.0 s) with ZERO "status" IPC
+    q = a.quick()
+    assert q["operational_mode"] == "LiveSem"
+    assert ipc_calls == ["move_stage"]

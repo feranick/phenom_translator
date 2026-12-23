@@ -201,3 +201,36 @@ def test_one_failed_read_does_not_put_the_default_profile_in_use(monkeypatch):
     _fail_once(monkeypatch, config.profile_path())
     assert profile.load()["limits"]["kv_max"] == profile.DEFAULT["limits"]["kv_max"]
     assert profile.load()["limits"]["kv_max"] == 12.5
+
+
+def test_store_cache_uses_lru_eviction_and_cleans_tmp_on_error(tmp_path, monkeypatch):
+    """Wave 1B: store._CACHE evicts only the least-recently-used entry on overflow and cleans up .tmp on write failure."""
+    from phenom_translator import survey
+
+    store.clear_cache()
+    files = []
+    for i in range(store._CACHE_MAX + 2):
+        p = tmp_path / f"f{i}.json"
+        store.write_json(p, {"i": i})
+        files.append(p)
+    # Fill cache with 0 .. _CACHE_MAX-1, then touch 0 so 1 becomes LRU
+    for i in range(store._CACHE_MAX):
+        assert store.read_json(files[i])["i"] == i
+    assert store.read_json(files[0])["i"] == 0
+    # Adding one more entry evicts only files[1], NOT files[0] or the whole cache
+    assert store.read_json(files[store._CACHE_MAX])["i"] == store._CACHE_MAX
+    assert str(files[0]) in store._CACHE
+    assert str(files[1]) not in store._CACHE
+    assert len(store._CACHE) == store._CACHE_MAX
+
+    # Failed atomic replace cleans up temporary file
+    monkeypatch.setattr(store, "replace_retry", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("locked")))
+    target = tmp_path / "fail.json"
+    try:
+        store.write_json(target, {"x": 1})
+    except PermissionError:
+        pass
+    assert not list(tmp_path.glob("fail.json.*.tmp"))
+
+    # Simulator isolation: survey.active_path() uses sim_survey.json in fake mode
+    assert survey.active_path().name == "sim_survey.json"

@@ -330,7 +330,6 @@ class _ImagingMixin:
                         # corner never cranks contrast and saturates the sample (2026-12-21, Pure penny run).
                         self.goto(0.0, 0.0)
                         res_c, dt_c = self._acquire(acq)
-                        spent["image"] += dt_c
                         ex_c = analysis.exposure(res_c.get("array")) if res_c.get("array") is not None else None
                         if not ex_c or max(ex_c.values()) < self.EXPOSURE_BAD:
                             self.log("first tile is dark while montage centre is well-exposed: keeping centre contrast")
@@ -339,7 +338,6 @@ class _ImagingMixin:
                                 self.goto(x, y)
                         else:
                             _, dt_fix, redo = self._acquire_checked(acq, s, strict=True, first=(res_c, dt_c))
-                            spent["image"] += max(0.0, dt_fix - dt_c)
                             self.goto(x, y)
                             res, dt_re = self._acquire(acq)
                             dt = round(dt + dt_re, 2)
@@ -393,12 +391,14 @@ class _ImagingMixin:
                     re_contrast_failed = False
             t.append(time.monotonic())
             tn = f"{name}_t{j + 1:02d}_{i + 1:02d}"
+            mt = analysis.tile_metrics(res["array"]) if res.get("array") is not None else None
             files = self._save(tn, res, {"setup": set_, "acquire": acq, "seconds": dt, "tile": [i, j], "point": pos,
-                                         "focus": focus})
+                                         "focus": focus}, metrics=mt)
             if res.get("array") is not None:
                 if ex_t:
                     raw_exposures[(i, j)] = ex_t
-                raw_metrics[(i, j)] = analysis.tile_metrics(res["array"])
+                if mt is not None:
+                    raw_metrics[(i, j)] = mt
                 tiles[(i, j)] = analysis.gray(res["array"])
                 if n == 0 and ny > 1 and not grid:
                     ah, aw = res["array"].shape[:2]
@@ -437,9 +437,9 @@ class _ImagingMixin:
             # set once (2026-12-03, 2026.12.03.5: taken between the tiles with the normal image's contrast, EastWest
             # came out black and the normal tiles' brightness wandered, gains 0.59-1.47)
             spent["image"] += self._topo_passes(
-                name, acq, order, nx, ny, sx, sy, topo, shots,
-                tiles=tiles, exposures=raw_exposures, auto_contrast_off=auto_off,
-                tile_xy=_tile_xy,
+                name, acq, order, nx, ny, sx, sy, topo,
+                tiles=tiles, exposures=raw_exposures, metrics=raw_metrics,
+                auto_contrast_off=auto_off, tile_xy=_tile_xy,
             )
         eds_out = self._montage_maps(name, grid, order, nx, ny, spent["eds"]) if grid else None
         redo0 = self._partial.get("retaken_first_tile")
@@ -500,7 +500,7 @@ class _ImagingMixin:
         scale = st.pop("mosaic_scale")
         used, pos = st.pop("tiles"), st.pop("pos")
         lo, hi = float(min(t.min() for t in tiles.values())), float(max(t.max() for t in tiles.values()))
-        m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if ref.max() <= 255 else \
+        m8 = np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8) if hi <= 255 else \
             np.clip((mosaic - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535).astype(np.uint16)
         render.tiff(self.folder / f"{name}.tiff", m8)
         pv = render.preview(m8, 2048)
@@ -675,10 +675,10 @@ class _ImagingMixin:
         return out
 
     def _topo_contrast_anchor(self, order, nx, ny, sx, sy, tiles, exposures,
-                              auto_contrast_off: bool, *, tile_xy=None) -> tuple[float, float] | None:
+                              auto_contrast_off: bool, *, tile_xy=None, metrics=None) -> tuple[float, float] | None:
         """Where EastWest/NorthSouth auto-contrast should run for a multi-tile topography montage: None to keep the
-        fast path on tile order[0], or an (x_um, y_um) offset near the montage centre when setup.auto_contrast is
-        false or tile order[0] was dark/saturated/off-sample in the normal pass (2026-12-21, Pure penny run)."""
+        fast path on each pass's starting corner, or an (x_um, y_um) offset near the montage centre when
+        setup.auto_contrast is false or either pass-start corner was dark/saturated/off-sample in the normal pass."""
         from . import analysis
         if len(order) <= 1:
             return None
@@ -688,18 +688,21 @@ class _ImagingMixin:
             ex = (exposures or {}).get(key)
             if ex and max(ex.values()) >= self.EXPOSURE_BAD:
                 return False
-            arr = (tiles or {}).get(key)
-            if arr is None:
-                return True
-            mt = analysis.tile_metrics(arr)
+            mt = (metrics or {}).get(key)
+            if mt is None:
+                arr = (tiles or {}).get(key)
+                if arr is None:
+                    return True
+                mt = analysis.tile_metrics(arr)
             return mt.get("snr", 0.0) >= self.NOISE_SNR and mt.get("contrast", 0.0) >= self.FLAT_CONTRAST
 
-        first = order[0]
-        corner_poor = auto_contrast_off or (not _tile_ok(first))
-        if not corner_poor and nx >= 3 and ny >= 3 and tiles and first in tiles:
+        starts = (order[-1], order[0])
+        corner_poor = auto_contrast_off or any(not _tile_ok(k) for k in starts)
+        if not corner_poor and nx >= 3 and ny >= 3 and tiles:
             ctr_key = min(order, key=lambda ij: math.hypot(*xy(ij[0], ij[1])))
             if ctr_key in tiles and float(np.mean(tiles[ctr_key])) > 1e-6:
-                if float(np.mean(tiles[first])) < 0.35 * float(np.mean(tiles[ctr_key])):
+                ctr_mean = float(np.mean(tiles[ctr_key]))
+                if any(k in tiles and float(np.mean(tiles[k])) < 0.35 * ctr_mean for k in starts):
                     corner_poor = True
         if not corner_poor:
             return None
@@ -709,26 +712,28 @@ class _ImagingMixin:
                 return xy(ij[0], ij[1])
         return (0.0, 0.0)
 
-    def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, shots, *,
-                     tiles=None, exposures=None, auto_contrast_off: bool = False,
+    def _topo_passes(self, name, acq, order, nx, ny, sx, sy, topo, *,
+                     tiles=None, exposures=None, metrics=None, auto_contrast_off: bool = False,
                      tile_xy=None) -> float:
-        """Each difference mode over all the tiles, snake order: the live view on that mode and the Phenom's automatic
-        contrast once (at tile 0, or anchored near the montage centre when tile 0 is off-sample/dark or
-        setup.auto_contrast is false), then held for every tile. Returns the seconds spent imaging."""
+        """Each difference mode over all the tiles in alternating snake order (EastWest reversed from where Pass 1
+        ended, NorthSouth forward from where EastWest ended): automatic contrast once per pass (on the first tile,
+        or anchored near the montage centre when off-sample/dark or setup.auto_contrast is false), then held for
+        every tile. Returns the seconds spent imaging."""
         from . import analysis
         xy = tile_xy or (lambda ti, tj: montage_offset(ti, tj, nx, ny, sx, sy))
         anchor = self._topo_contrast_anchor(
-            order, nx, ny, sx, sy, tiles, exposures, auto_contrast_off, tile_xy=xy,
+            order, nx, ny, sx, sy, tiles, exposures, auto_contrast_off, tile_xy=xy, metrics=metrics,
         )
         t_img, k = 0.0, 0
-        for det in ("EastWest", "NorthSouth"):
+        pass_orders = (("EastWest", list(reversed(order))), ("NorthSouth", list(order)))
+        for det, det_order in pass_orders:
             got = topo[det]
             if anchor is not None:
                 self.goto(anchor[0], anchor[1])
                 cb = self.cb_for(det, {"setup": {"auto_contrast": True}})
                 if cb:
                     topo.setdefault("_contrast", {})[det] = cb
-            for n, (i, j) in enumerate(order):
+            for n, (i, j) in enumerate(det_order):
                 x, y = xy(i, j)
                 self.goto(x, y)
                 if n == 0 and anchor is None:
@@ -833,9 +838,11 @@ class _ImagingMixin:
                          if source == "topography" else
                          "heights from the brightness: a shaded-relief picture, not a measurement")}
 
+    EXCLUSIVE_RELEASE_S = 10.0
+
     def _wait_until(self, t_end: float):
         """Waits (checking STOP) until t_end (time.monotonic); a long wait lets go of exclusive access so the UI is usable."""
-        long = t_end - time.monotonic() > 10.0 and self._exclusive
+        long = t_end - time.monotonic() > self.EXCLUSIVE_RELEASE_S and self._exclusive
         if long:
             self.a.exclusive_release()
             self._exclusive = False
@@ -879,8 +886,8 @@ class _ImagingMixin:
                 # an image mostly at its top or bottom value: nothing to match (2026-12-04, M10a on stub h: the
                 # field charged under the live scan between the images, white from the 7th on, and the white images
                 # matched each other: "0 µm drift")
-                clip = float(max((g >= g.max()).mean(), (g <= g.min()).mean())) \
-                    if np.issubdtype(np.asarray(arr).dtype, np.integer) else 0.0
+                ex_s = analysis.exposure(arr)
+                clip = float(max(ex_s["black"], ex_s["saturated"]))
                 if clip > 0.25:
                     rec["clipped"] = round(clip, 3)
                 elif first is None:
@@ -1031,10 +1038,11 @@ class _ImagingMixin:
         focus = self.focus(f, s) if f else None
         p = s.get("particles") or {}
         res, dt, _ = self._acquire_checked(acq, s)
-        files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt})
+        mt = analysis.tile_metrics(res["array"]) if res.get("array") is not None else None
+        files = self._save(name, res, {"setup": set_, "acquire": acq, "seconds": dt}, metrics=mt)
         if res.get("array") is None:
             raise RuntimeError("the particle analysis needs the image's pixels, which were not readable")
-        snr = float(analysis.tile_metrics(res["array"]).get("snr", 99.0))
+        snr = float((mt or {}).get("snr", 99.0))
         if snr < self.NOISE_SNR:
             # 2026-12-09 at the XL: the stage in an empty socket, an image of pure noise (snr 5.7), and 100
             # 'particles' counted in it with 8 spectra of nothing
