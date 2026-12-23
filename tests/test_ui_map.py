@@ -1368,3 +1368,21 @@ def test_win_standby_opens_settings_clicks_standby_and_closes_dialog(monkeypatch
     st = bk.standby(publish=pubs.append, timeout_s=10.0)
     assert st["instrument_mode"] == "StandbyOrUnloaded"
     assert clicks == [(25, 83), (617, 411), (810, 587), (1250, 720), (1976, 1045)]
+
+
+def test_sanitize_label_and_empty_databar_label():
+    assert ui_map.sanitize_label("coffee bean / section: 1?") == "coffee_bean_section_1"
+    assert ui_map.sanitize_label("  a" * 30) and len(ui_map.sanitize_label("a" * 80)) == 48
+    assert ui_map.sanitize_label("///:::") == ""
+    nodes = [
+        {"type": "Edit", "value": "830", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": " ×", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": "844", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": " µm", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": "7.129", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": " mm", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": "", "ancestry": "Pane.Databar"},
+        {"type": "Edit", "value": "", "ancestry": "Pane.Databar"},
+    ]
+    ed = ui_map.find_databar_edits(nodes)
+    assert "label" in ed and ed["label"]["value"] == ""

@@ -144,7 +144,13 @@ def test_a_topography_montage_takes_the_difference_images_in_passes_of_their_own
     assert m["ok"], m
     rel = m["relief"]
     assert rel["source"] == "topography" and "relative" in rel["note"]
-    assert (f / "mt_t01_01_northsouth.tiff").exists() and (f / "mt_t02_02_eastwest.tiff").exists()
+    import zipfile
+    zpath = f / m["files"]["tiles_zip"]
+    assert zpath.exists()
+    with zipfile.ZipFile(zpath) as zf:
+        znames = set(zf.namelist())
+    assert "mt_t01_01_northsouth.tiff" in znames and "mt_t02_02_eastwest.tiff" in znames
+    assert not (f / "mt_t01_01_northsouth.tiff").exists() and not (f / "mt_t02_02_eastwest.tiff").exists()
     # the slope mosaics and the heights to look at
     for k in ("northsouth_png", "eastwest_png", "height_png"):
         assert (f / m["files"][k]).exists(), k

@@ -1006,6 +1006,16 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             if abs(got * 1000.0 - setup["wd_mm"]) > 0.005:
                 raise RuntimeError(f"WD read back {got * 1000:.3f} mm after setting {setup['wd_mm']} mm")
             out["wd_mm"] = round(got * 1000.0, 4)
+        if hasattr(self.a, "set_label"):
+            raw_lbl = (s.get("sample") or {}).get("name") or (self._current[0] if self._current else None)
+            if raw_lbl:
+                try:
+                    got_lbl = self.a.set_label(str(raw_lbl))
+                    if got_lbl:
+                        self.changed.add("label")
+                        out["label"] = got_lbl
+                except Exception as e:  # noqa: BLE001 - label is best-effort, never fail acquisition
+                    self.log(f"label: {type(e).__name__}: {e}")
         return out
 
     def restore(self):
@@ -1088,6 +1098,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     )
                 except Exception as e:  # noqa: BLE001
                     errors["acquire_presets"] = f"{type(e).__name__}: {e}"
+        if "label" in self.changed and f.get("label") and hasattr(self.a, "set_label"):
+            try:
+                done["label"] = self.a.set_label(f["label"])
+            except Exception as e:  # noqa: BLE001
+                errors["label"] = f"{type(e).__name__}: {e}"
         # the WD before the field: the widest field allowed depends on the WD (2026-12-03: the field 1.18 mm refused
         # with the WD still at 3.3 mm, where 0.73 mm was the most)
         # the field through hfw_safe: inside a survey the WD stays the stub's, where the field found may be too wide
@@ -1619,6 +1634,11 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                 self.restore()
             except Exception as e:  # noqa: BLE001
                 self.results["restore_errors"] = {"all": f"{type(e).__name__}: {e}"}
+            if hasattr(self.a, "cleanup_gallery"):
+                try:
+                    self.a.cleanup_gallery()
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"gallery cleanup: {type(e).__name__}: {e}")
             if self._exclusive:
                 try:
                     self.a.exclusive_release()

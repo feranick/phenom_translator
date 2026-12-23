@@ -612,6 +612,7 @@ class _ImagingMixin:
             name, m, m8, used, pos, order, grid, eds_out, topo, tiles, (h, w), nx, ny, fw, px, scale,
             lo, hi, flat_inv, tile_gains_map, clip_range, full_wh, geo, relief_src, out, files,
         )
+        self._montage_zip_tiles(name, shots, topo, out, files)
         side = {"study": name, "montage": {**out, **st, "mosaic_scale": scale, "mosaic_px": list(m8.shape[::-1]),
                                            "mosaic_pixel_um": round(px * scale, 5)}, "tiles": shots}
         store.write_json(self.folder / f"{name}.json", side)
@@ -623,6 +624,58 @@ class _ImagingMixin:
                            "seconds": round(time.monotonic() - t0, 1)},
                    points=shots)
         return out
+
+    def _montage_zip_tiles(self, name: str, shots: list, topo: dict | None, out: dict, files: dict) -> None:
+        """Pack per-tile files (normal .tiff/.png/.json and EastWest/NorthSouth .tiff) into `<name>_tiles.zip`
+        once stitching and 3D relief finish, removing the loose tile files while keeping all top-level outputs."""
+        import os
+        import zipfile
+
+        seen: set[str] = set()
+        candidates: list[str] = []
+        for p in shots:
+            for v in (p.get("files") or {}).values():
+                if isinstance(v, str) and v not in seen:
+                    seen.add(v)
+                    candidates.append(v)
+        for v in (topo or {}).get("_files") or ():
+            if isinstance(v, str) and v not in seen:
+                seen.add(v)
+                candidates.append(v)
+        paths = [self.folder / fn for fn in candidates if (self.folder / fn).is_file()]
+        if not paths:
+            return
+        dst = self.folder / f"{name}_tiles.zip"
+        tmp = self.folder / f"{name}_tiles.zip.tmp"
+        raw_bytes = 0
+        try:
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+                for p in paths:
+                    raw_bytes += p.stat().st_size
+                    zf.write(p, p.name)
+            os.replace(tmp, dst)
+            zip_bytes = dst.stat().st_size
+            if zip_bytes <= 0:
+                raise OSError("empty tiles archive")
+        except Exception as e:  # noqa: BLE001 - keep loose tiles intact if archiving fails
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.log(f"{name}: tiles zip failed ({type(e).__name__}: {e}); keeping loose tiles")
+            return
+        for p in paths:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        files["tiles_zip"] = dst.name
+        out["tiles_archive"] = {
+            "file": dst.name,
+            "count": len(paths),
+            "raw_mb": round(raw_bytes / 1e6, 2),
+            "zip_mb": round(zip_bytes / 1e6, 2),
+        }
 
     def _montage_grid_setup(self, s, acq, m, sx, sy, fw) -> dict:
         """A montage's grids (phase 7 step 5): each tile's grid covers its own share of the montage, one step of it
@@ -771,6 +824,7 @@ class _ImagingMixin:
                 tn = f"{name}_t{j + 1:02d}_{i + 1:02d}_{det.lower()}"
                 try:
                     self.a.save(res, self.folder / f"{tn}.tiff")
+                    topo.setdefault("_files", []).append(f"{tn}.tiff")
                 except Exception as e:  # noqa: BLE001 - kept in memory for the relief
                     self.log(f"{tn}: TIFF not saved ({type(e).__name__}: {e})")
                 if res.get("array") is not None:

@@ -88,6 +88,11 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         ctx.publish(st)
         return st
 
+    def v_set_label(ctx):
+        st = backend.set_label(str(ctx.args.get("label") or ""))
+        ctx.publish(st)
+        return st
+
     def v_auto_contrast(ctx):
         ctx.publish({"busy": "auto_contrast"})
         st = backend.auto_contrast()
@@ -215,6 +220,7 @@ def _make_verbs(backend, folder: Path) -> dict[str, B.Verb]:
         "set_presets": B.Verb(v_set_presets, allowance_s=45.0, tier=1, doc="set kV, spot, detector, averaging, size"),
         "set_topo_dial": B.Verb(v_set_topo_dial, allowance_s=30.0, tier=1, doc="set BSD Topological imaging dial (angle, strength)"),
         "set_hfw": B.Verb(v_set_hfw, allowance_s=30.0, tier=1, doc="set databar FW via SetValue + Enter"),
+        "set_label": B.Verb(v_set_label, allowance_s=15.0, tier=1, doc="set databar sample label via SetValue + Enter"),
         "auto_contrast": B.Verb(v_auto_contrast, allowance_s=20.0, tier=1, doc="click SemContrastBrightnessButton"),
         "autofocus": B.Verb(v_autofocus, allowance_s=45.0, tier=1, doc="click SemFocusButton and wait"),
         "acquire_sem": B.Verb(v_acquire_sem, allowance_s=180.0, tier=1, doc="click AcquireButton and locate new TIFF"),

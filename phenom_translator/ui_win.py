@@ -1336,6 +1336,16 @@ class WinPureBackend:
         time.sleep(0.2)
         return self.read_state()
 
+    def set_label(self, label: str) -> dict:
+        """Set the Databar sample label (filename prefix for Phenom UI TIFFs and burnt-in databar text)."""
+        want = ui_map.sanitize_label(label)
+        st0 = self.read_state()
+        if not want or st0.get("operational_mode") != "LiveSem":
+            return st0
+        if ui_map.norm_space(st0.get("label")) == want:
+            return st0
+        return self._commit_databar_edit("label", want)
+
     def set_hfw(self, hfw_m: float) -> dict:
         target_m = float(hfw_m)
         st0 = self.read_state()

@@ -44,6 +44,8 @@ class UiAdapter(Adapter):
         self._cache_ttl: float = 0.5
         self._cache_lock = threading.Lock()
         self._last_tiff_meta: dict = {}
+        self._gallery_lock = threading.Lock()
+        self._gallery_tiffs: list[Path] = []
 
     # ---- Bridge communication & caching -----------------------------------------------------------------------------
     def _invalidate(self) -> None:
@@ -178,6 +180,7 @@ class UiAdapter(Adapter):
         st = self._state()
         base["averaging"] = st.get("averaging")
         base["acquire_size_px"] = list(st["acquire_size_px"]) if st.get("acquire_size_px") else None
+        base["label"] = st.get("label")
         return base
 
     # ---- Tier 0 reads -----------------------------------------------------------------------------------------------
@@ -361,6 +364,10 @@ class UiAdapter(Adapter):
             raise AdapterError("HFW could not be read back from the Phenom UI databar")
         return float(st["hfw_m"])
 
+    def set_label(self, label: str) -> str:
+        st = self._call("set_label", {"label": str(label)}, timeout_s=15.0)
+        return str(st.get("label") or "")
+
     def auto_contrast(self) -> dict:
         st = self._call("auto_contrast", timeout_s=20.0)
         sl = st.get("sliders") or {}
@@ -388,6 +395,10 @@ class UiAdapter(Adapter):
         tiff_path = res.get("tiff_path")
         if not tiff_path:
             raise AdapterError("Pure UI bridge returned no TIFF path after acquisition")
+        p = Path(tiff_path)
+        with self._gallery_lock:
+            if p not in self._gallery_tiffs:
+                self._gallery_tiffs.append(p)
         out = self._read_tiff_settled(tiff_path, res.get("meta"))
         if out.get("meta"):
             self._last_tiff_meta = dict(out["meta"])
@@ -412,7 +423,24 @@ class UiAdapter(Adapter):
         dst.parent.mkdir(parents=True, exist_ok=True)
         src = acq.get("tiff_path")
         if src and Path(src).exists():
-            shutil.copy2(src, dst)
+            src_p = Path(src)
+            if src_p.resolve() != dst.resolve():
+                moved = False
+                for _ in range(3):
+                    try:
+                        shutil.move(str(src_p), str(dst))
+                        moved = True
+                        break
+                    except PermissionError:
+                        time.sleep(0.15)
+                    except OSError:
+                        break
+                if not moved:
+                    shutil.copy2(src_p, dst)
+                else:
+                    with self._gallery_lock:
+                        self._gallery_tiffs = [p for p in self._gallery_tiffs if p != src_p]
+                    acq["tiff_path"] = str(dst)
             return str(dst)
         if acq.get("array") is not None:
             import tifffile
@@ -420,6 +448,22 @@ class UiAdapter(Adapter):
             tifffile.imwrite(str(dst), acq["array"])
             return str(dst)
         raise AdapterError("no TIFF or image array to save")
+
+    def cleanup_gallery(self) -> int:
+        """Remove any temporary TIFFs still left in the Phenom UI gallery (unsaved focus/contrast check frames
+        or files whose move fell back to copy2 while Phenom UI's gallery briefly held a handle)."""
+        with self._gallery_lock:
+            pending = list(self._gallery_tiffs)
+            self._gallery_tiffs.clear()
+        removed = 0
+        for p in pending:
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed += 1
+            except OSError:
+                pass
+        return removed
 
     # ---- Tier 2/3 (NavCam <-> SEM, wake from Standby, and keyboard-step stage moves) --------------------------------
     def select_device(self, device: str) -> str:

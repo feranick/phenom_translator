@@ -482,6 +482,16 @@ def find_preset(nodes: list[dict], automation_id: str) -> dict | None:
     return None
 
 
+_INVALID_LABEL_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]+')
+
+
+def sanitize_label(raw: str | None, max_len: int = 48) -> str:
+    """Clean a sample/study name for the Phenom UI Databar label & saved TIFF filename prefix."""
+    s = _INVALID_LABEL_CHARS.sub(" ", str(raw or ""))
+    s = re.sub(r"\s+", "_", s.strip()).strip("._-")
+    return s[:max_len].rstrip("._-")
+
+
 def find_databar_edits(nodes: list[dict]) -> dict[str, dict]:
     """Identify the databar value Edit nodes: `mag`, `fw`, `wd`, `label` (with paired unit text).
 
@@ -509,7 +519,7 @@ def find_databar_edits(nodes: list[dict]) -> dict[str, dict]:
                 out["wd"] = {"node": cur, "index": i, "value": val_s, "unit": unit_s}
             i += 2
             continue
-        if "fw" in out and "wd" in out and "label" not in out and val_s:
+        if "fw" in out and "wd" in out and "label" not in out and unit_s == "":
             out["label"] = {"node": cur, "index": i, "value": val_s, "unit": ""}
             i += 2 if (nxt is not None and unit_s == "") else 1
             continue

@@ -195,6 +195,13 @@ class FakeUiBackend:
         self.state["mag"] = round(0.700 / self.state["hfw_m"], 1)
         return self.read_state()
 
+    def set_label(self, label: str) -> dict:
+        want = ui_map.sanitize_label(label)
+        self.calls.append(("set_label", {"label": want}))
+        if want:
+            self.state["label"] = want
+        return self.read_state()
+
     def auto_contrast(self) -> dict:
         self.calls.append(("auto_contrast", {}))
         self.state["contrast"] = 0.55

@@ -950,3 +950,57 @@ def test_pure_standby_validation_and_end_to_end(pure_env, monkeypatch):
     assert runner.Run(req_again).run() == 0
     res2 = store.read_json(req_again / "results.json")
     assert res2["state"] == "done" and res2["studies"]["1_standby"]["already"] is True
+
+
+def test_pure_montage_sets_label_cleans_pictures_and_zips_tiles(pure_env):
+    """Pure 3D montage sets Databar sample label (restoring it at end), leaves 0 TIFFs in gallery_dir,
+    and archives all per-tile files into <name>_tiles.zip while keeping stitched/3D outputs loose."""
+    import zipfile
+
+    bk = pure_env["backend"]
+    bk.state["label"] = "Ni-post-flash"
+    req_dir = pure_env["out"] / "req_pure_zip_label"
+    req_dir.mkdir(parents=True)
+    store.write_json(req_dir / "request.json", {
+        "request": req_dir.name, "mode": "ui",
+        "studies": {
+            "shale_3d": {
+                "kind": "montage",
+                "sample": {"name": "coffee bean / sec 1"},
+                "setup": {"kv": 10, "spot": "Image", "detector": "All"},
+                "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 500},
+                "focus": {"mode": "none"},
+                "montage": {"tiles": [2, 2], "overlap": 0.15, "relief": "topography"},
+            },
+        },
+    })
+    assert runner.Run(req_dir).run() == 0
+    res = store.read_json(req_dir / "results.json")
+    assert res["state"] == "done"
+    m = res["studies"]["shale_3d"]
+    assert m["ok"] is True
+
+    # 1) Databar label was set to sanitized sample.name during the run and restored to original at the end
+    label_calls = [args["label"] for fn, args in bk.calls if fn == "set_label"]
+    assert "coffee_bean_sec_1" in label_calls
+    assert bk.state["label"] == "Ni-post-flash"
+    assert res["restored"]["label"] == "Ni-post-flash"
+
+    # 2) Zero leftover TIFFs remain in ~/Pictures (gallery_dir)
+    leftover = list(pure_env["gallery_dir"].glob("*.tif*"))
+    assert leftover == [], f"leftover gallery TIFFs: {leftover}"
+
+    # 3) All 20 per-tile files (4*(tiff+png+json) + 4*eastwest + 4*northsouth) zipped into shale_3d_tiles.zip
+    zpath = req_dir / m["files"]["tiles_zip"]
+    assert zpath.name == "shale_3d_tiles.zip" and zpath.exists()
+    assert m["tiles_archive"]["count"] == 20
+    with zipfile.ZipFile(zpath) as zf:
+        znames = set(zf.namelist())
+    assert "shale_3d_t01_01.tiff" in znames
+    assert "shale_3d_t01_01_eastwest.tiff" in znames
+    assert "shale_3d_t02_02_northsouth.tiff" in znames
+    assert not list(req_dir.glob("shale_3d_t*.tiff"))
+    # Top-level stitched & 3D outputs stay loose and directly readable
+    for k in ("tiff", "png", "relief_png", "height_png", "html"):
+        assert (req_dir / m["files"][k]).exists(), k
+    assert (req_dir / m["sheet"]["png"]).exists()
