@@ -588,6 +588,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         parts = [self._describe(n, self.studies[n]) for n in names]
         far = max((math.hypot(*p) for n in names for p in self._offsets(self.studies[n])), default=0.0)
         stays = any((self.studies[n].get("move") or {}).get("stay") for n in names)
+        ends_standby = any(self.studies[n].get("kind") == "standby" for n in names)
         try:
             om = self.a.operational_mode() if self.a is not None else None
         except Exception:  # noqa: BLE001
@@ -603,8 +604,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                         "(as the UI's switcher does)")
         if far > 0:
             dist = f"{far:.0f} µm" if far < 1000 else f"{far / 1000:.2f} mm"      # K3: 45 µm read "0.04 mm"
-            tail.append(("the" if tail else "The") + f" stage moves up to {dist} from where it is now (backlash-corrected) and "
-                        + ("ends at the new start" if stays else "comes back at the end"))
+            stage_end = ("and is parked in Standby at the end" if ends_standby else
+                         "and ends at the new start" if stays else "and comes back at the end")
+            tail.append(("the" if tail else "The") + f" stage moves up to {dist} from where it is now (backlash-corrected) {stage_end}")
             where = self._start_said(names, here)
             if where:
                 tail.append(where)
@@ -614,9 +616,10 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             names_ = " and ".join("the SEM" if d == "Sem" else "the NavCam" for d in need)
             left = [(self.studies[n].get("select") or {}).get("device") for n in names
                     if self.studies[n].get("kind") == "select"]
-            tail.append(f"the sample is moved under {names_}"
-                        + (f" and left under the {'SEM' if left[-1] == 'Sem' else 'NavCam'} at the end" if left else
-                           " and back at the end" if here else ""))
+            dev_end = ("" if ends_standby else
+                       f" and left under the {'SEM' if left[-1] == 'Sem' else 'NavCam'} at the end" if left else
+                       " and back at the end" if here else "")
+            tail.append(f"the sample is moved under {names_}{dev_end}")
             if "Sem" in need and profile.cap(self.prof, "direct_wd"):
                 mem = store.read(self.MEMORY).get(self._holder_id()) or {}
                 known = mem.get("wd_m")
@@ -675,11 +678,12 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         other = bool(lefts) and lefts[-1] != here
         if ((need and "Sem" in need) or seds) and auto:
             tail.append("contrast and brightness are set automatically there"
-                        + ("" if other else " and put back at the end"))
+                        + ("" if (other or ends_standby) else " and put back at the end"))
         if not profile.cap(self.prof, "exclusive_lock"):
             tail.append("Phenom UI is not locked during the run (avoid touching it at the PC)")
-        end = ("kV and spot are put back at the end; the field width and WD stay as set under the "
-               + ("SEM" if lefts[-1] == "Sem" else "NavCam")) if other else \
+        end = "the instrument is left in Standby at the end" if ends_standby else \
+            ("kV and spot are put back at the end; the field width and WD stay as set under the "
+             + ("SEM" if lefts[-1] == "Sem" else "NavCam")) if other else \
             ("kV, spot and field width are put back at the end" if not profile.cap(self.prof, "direct_wd") else
              "kV, spot, field width and WD are put back at the end")
         return (f"phnt request {self.id} on the {profile.instrument_name(self.prof)}: " + "; ".join(parts) + ". "

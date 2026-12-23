@@ -176,6 +176,34 @@ class _ImagingMixin:
                 except Exception as e:  # noqa: BLE001 - the image is the result; the mapping is extra
                     out["socket_fit_error"] = (f"{e}: points on this image cannot be gone to (move.image); the NavCam "
                                                "overview, once calibrated, or an SEM image can")
+            elif isinstance(self.prof.get("ui"), dict):
+                # Phenom Pure Single Mount (verified 2026-12-23 on BRKRSPC-SEM2: 2_nav.tiff stage_m=[0,0] +
+                # pixel_m=13.27 um/px mapped directly to Lincoln's nose at (3.20, 1.73) mm within ~50 um): write
+                # stage geometry from <FeiImage> pixel_m / hfw_m so move.image targets Pure NavCam images directly.
+                meta = res.get("meta") or {}
+                arr = res["array"]
+                if getattr(arr, "ndim", 0) >= 2 and arr.shape[0] > 0 and arr.shape[1] > 0:
+                    h, w = int(arr.shape[0]), int(arr.shape[1])
+                    pm = meta.get("pixel_m")
+                    fw_um = (float(pm[0]) * 1e6 * w) if (isinstance(pm, (list, tuple)) and pm and pm[0]) else (
+                        float(meta["hfw_m"]) * 1e6 if meta.get("hfw_m") else None
+                    )
+                    if fw_um and fw_um > 0:
+                        fh_um = (
+                            float(pm[1]) * 1e6 * h
+                            if (isinstance(pm, (list, tuple)) and len(pm) > 1 and pm[1])
+                            else fw_um * h / w
+                        )
+                        st = meta.get("stage_m")
+                        sx_mm = float(st[0]) * 1e3 if (isinstance(st, (list, tuple)) and len(st) >= 2) else 0.0
+                        sy_mm = float(st[1]) * 1e3 if (isinstance(st, (list, tuple)) and len(st) >= 2) else 0.0
+                        g = {
+                            "top_left_mm": [round(sx_mm - fw_um / 2000.0, 5), round(sy_mm + fh_um / 2000.0, 5)],
+                            "extent_um": [round(fw_um, 3), round(fh_um, 3)],
+                        }
+                        side = self.folder / f"{name}.json"
+                        store.write_json(side, {**store.read_json(side), "geometry": g})
+                        out["geometry"] = g
         return out
 
     def run_move(self, name: str, s: dict) -> dict:

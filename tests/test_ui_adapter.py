@@ -941,6 +941,9 @@ def test_pure_standby_validation_and_end_to_end(pure_env, monkeypatch):
     assert res["restored"] == {"standby": True}
     assert bk.state["instrument_mode"] == "StandbyOrUnloaded"
     assert asked and "Standby" in asked[-1]
+    assert "left in Standby at the end" in asked[-1]
+    assert "put back at the end" not in asked[-1]
+    assert "comes back at the end" not in asked[-1]
 
     # 2) Already in StandbyOrUnloaded -> standalone standby is a clean no-op
     assert api.instrument("status")["instrument_mode"] == "StandbyOrUnloaded"
@@ -1039,6 +1042,29 @@ def test_pure_navcam_capture_end_to_end_and_non_tiff_gallery(pure_env, tmp_path)
     assert nav["meta"]["device"] == "NavCam"
     assert nav["meta"]["hfw_m"] == pytest.approx(0.012)
     assert nav["meta"]["pixel_m"][0] == pytest.approx(0.012 / 960.0)
+    # Single Mount Pure NavCam writes stage geometry so move.image works directly on it
+    assert nav["geometry"]["top_left_mm"] == pytest.approx([-6.0, 3.375], abs=1e-3)
+    assert nav["geometry"]["extent_um"] == pytest.approx([12000.0, 6750.0], abs=1.0)
+    side = store.read_json(req_dir / "1_nav.json")
+    assert side["geometry"] == nav["geometry"]
+
+    # Follow-up move.image directly targets a feature picked on that NavCam image (at [0.75, 0.25] -> [+3.0, +1.6875] mm)
+    req_mv = pure_env["out"] / "req_pure_move_from_navcam"
+    req_mv.mkdir(parents=True)
+    store.write_json(req_mv / "request.json", {
+        "request": req_mv.name, "mode": "ui",
+        "studies": {
+            "1_go": {"kind": "move", "move": {"image": f"{req_dir.name}/1_nav", "at": [0.75, 0.25], "stay": True}},
+        },
+    })
+    assert runner.Run(req_mv).run() == 0
+    res_mv = store.read_json(req_mv / "results.json")
+    assert res_mv["state"] == "done"
+    go = res_mv["studies"]["1_go"]
+    assert go["ok"] is True
+    assert go["from_image"]["stage_mm"] == pytest.approx([3.0, 1.6875], abs=1e-3)
+    assert go["at_um"][0] == pytest.approx(3000.0, abs=150.0)
+    assert go["at_um"][1] == pytest.approx(1687.5, abs=150.0)
     # RGB preview written cleanly
     with Image.open(req_dir / nav["files"]["png"]) as im:
         assert im.mode == "RGB"
