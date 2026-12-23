@@ -1103,12 +1103,13 @@ def test_win_activate_verifies_start_imaging_tooltip_and_refuses_wrong_tooltip(m
         bk._get_uia = lambda: FakeUIA()
         return bk, clicks, hovers
 
-    # 1) Verified 'Start imaging' tooltip -> clicks EjectButton at (25, 25) and waits through Moving to NavCam -> LiveNavCam
-    bk_ok, clicks_ok, hovers_ok = _make_bk("Start imaging")
-    st = bk_ok.activate(timeout_s=10.0)
-    assert hovers_ok == [(25, 25)]
-    assert clicks_ok == [(25, 25, "left")]
-    assert st["instrument_mode"] == "Operational" and st["operational_mode"] == "LiveNavCam"
+    # 1) Verified 'Start imaging' and 'Move to NavCam' tooltips -> click EjectButton at (25, 25) -> LiveNavCam
+    for wake_tip in ("Start imaging", "Move to NavCam"):
+        bk_ok, clicks_ok, hovers_ok = _make_bk(wake_tip)
+        st = bk_ok.activate(timeout_s=10.0)
+        assert hovers_ok == [(25, 25)]
+        assert clicks_ok == [(25, 25, "left")]
+        assert st["instrument_mode"] == "Operational" and st["operational_mode"] == "LiveNavCam"
 
     # 2) Wrong tooltip ('Eject') or missing tooltip -> refuses WITHOUT ever clicking EjectButton
     bk_bad, clicks_bad, _ = _make_bk("Eject sample")

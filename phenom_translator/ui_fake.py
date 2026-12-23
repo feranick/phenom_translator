@@ -419,9 +419,10 @@ class FakeUiBackend:
         if self.state["instrument_mode"] == "Operational":
             return self.read_state()
         tip = self.wake_tooltip
-        if not tip or "start imaging" not in tip.lower():
+        if not ui_map.is_wake_tooltip(tip):
             raise RuntimeError(
-                f"cannot wake Pure: hovering top-left button did not show 'Start imaging' (saw {tip!r})"
+                f"cannot wake Pure: hovering top-left button did not show 'Start imaging' or 'Move to NavCam' "
+                f"(saw {tip!r})"
             )
         self.state["instrument_mode"] = "Operational"
         self.state["operational_mode"] = "LiveNavCam"

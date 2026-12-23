@@ -388,6 +388,18 @@ def find_cancel_button(nodes: list[dict]) -> dict | None:
     return None
 
 
+WAKE_TOOLTIPS = ("start imaging", "move to navcam")
+
+
+def is_wake_tooltip(tip: str | None) -> bool:
+    """True when a visible top-left button tooltip in StandbyOrUnloaded confirms waking/loading to NavCam
+    ('Start imaging' observed 2026-12-22 23:44 and 'Move to NavCam' observed 2026-12-23 00:42 on BRKRSPC-SEM2)."""
+    if not tip:
+        return False
+    low = norm_space(tip).lower()
+    return any(w in low for w in WAKE_TOOLTIPS)
+
+
 def find_tooltip(nodes: list[dict]) -> str | None:
     """Return the normalized text of a visible Qt Quick ToolTip (e.g. 'Start imaging' on BRKRSPC-SEM2, 2026-12-22)."""
     for n in nodes:

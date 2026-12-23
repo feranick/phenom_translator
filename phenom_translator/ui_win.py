@@ -1911,10 +1911,10 @@ class WinPureBackend:
             raise RuntimeError("top-left Start imaging / EjectButton not found in Phenom UI")
 
         tip = self._hover_tooltip(w, btn, wait_s=2.5)
-        if not tip or "start imaging" not in tip.lower():
+        if not ui_map.is_wake_tooltip(tip):
             raise RuntimeError(
-                f"cannot wake Pure: hovering top-left button did not show 'Start imaging' (saw {tip!r}); "
-                "check at the PC that a sample holder is loaded and the door is closed"
+                f"cannot wake Pure: hovering top-left button did not show 'Start imaging' or 'Move to NavCam' "
+                f"(saw {tip!r}); check at the PC that a sample holder is loaded and the door is closed"
             )
 
         self._reset_stage()
