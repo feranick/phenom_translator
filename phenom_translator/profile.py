@@ -68,6 +68,9 @@ DEFAULT = {
         "series_count_max": 500,
         "study_minutes_max": 60.0,      # one study (refused above)
         "request_minutes_max": 120.0},  # a whole request (warned above: the instrument is held that long)
+    # study kinds that may run without an operator Yes when every study in the request is in this set (2026.12.24.1):
+    # null uses the instrument default (["wake", "navcam"] on Pure UI; [] on XL); set [] to always ask
+    "confirm": {"skip_kinds": None},
     "presets": {
         "kv": {"AllMaterials": 5.3, "HighResolution": 10.0, "Analysis": 15.0},
         "spot": {"Low": 2.1, "Image": 3.3, "Point": 4.3, "Map": 5.1},
@@ -175,6 +178,7 @@ PURE_UI_OVERRIDES = {
         "frames_max": 32,
         "image_s_max": 180.0,
     },
+    "confirm": {"skip_kinds": ["wake", "navcam"]},
     "presets": {
         "kv": {"AllMaterials": 5.3, "HighResolution": 10.0},
         "spot": {"Image": 3.3, "Point": 4.3},
@@ -213,6 +217,24 @@ def cap(prof: dict | None, name: str) -> bool:
     if name == "standby" and isinstance(p.get("ui"), dict):
         return True
     return bool(CAPABILITIES_DEFAULT.get(name, True))
+
+
+AUTO_CONFIRM_ALLOWED = ("wake", "navcam")
+
+
+def confirm_skip_kinds(prof: dict | None = None) -> tuple[str, ...]:
+    """Study kinds allowed to run without operator Yes when every study in a request belongs to this set.
+
+    Default (confirm.skip_kinds is None): ("wake", "navcam") on Pure UI profiles (optical-only, ~4-7 s, beam off),
+    () on XL profiles. Admins can override via `phnt profile set confirm.skip_kinds '[...]'` within AUTO_CONFIRM_ALLOWED.
+    """
+    p = prof if prof is not None else load()
+    sk = (p.get("confirm") or {}).get("skip_kinds")
+    if sk is None:
+        return AUTO_CONFIRM_ALLOWED if isinstance(p.get("ui"), dict) else ()
+    if not isinstance(sk, (list, tuple)):
+        return ()
+    return tuple(k for k in sk if k in AUTO_CONFIRM_ALLOWED)
 
 
 def pure_ui_default() -> dict:
@@ -442,6 +464,10 @@ def check(p: dict) -> list:
         errors.append("limits.kv_max_sensitive must not exceed limits.kv_max")
     if lim.get("spot_max_sensitive", 0) > lim.get("spot_max", 0):
         errors.append("limits.spot_max_sensitive must not exceed limits.spot_max")
+    sk = (p.get("confirm") or {}).get("skip_kinds")
+    if sk is not None:
+        if not isinstance(sk, list) or not all(isinstance(k, str) and k in AUTO_CONFIRM_ALLOWED for k in sk):
+            errors.append(f"confirm.skip_kinds must be null or a list of {', '.join(AUTO_CONFIRM_ALLOWED)}")
     return errors
 
 
@@ -636,11 +662,13 @@ def summary(p: dict) -> dict:
     rng = {k: v for k, v in p["ranges"].items() if k not in ("stage_step_um", "fine_by_image_shift")}
     caps = p.get("capabilities")
     ui = p.get("ui")
+    skip = confirm_skip_kinds(p)
     return {"reviewed": p.get("reviewed", False), "instrument": p["instrument"], "ranges": rng,
             "limits": p["limits"], "presets": p["presets"], "edx": {k: v for k, v in p["edx"].items()
                                                                      if k != "energy_correction_ev"},
             "licenses": p["licenses"],
             **({"capabilities": caps} if caps and not all(caps.values()) else {}),
+            **({"confirm": {"skip_kinds": list(skip)}} if skip else {}),
             **({"ui": {k: v for k, v in ui.items() if k != "gallery_dir"}} if ui else {})}
 
 

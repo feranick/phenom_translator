@@ -32,6 +32,21 @@ def confirm_policy() -> str:
     return {"off": "never", "on": "request"}.get(c, c) if c in CONFIRM + ("off", "on") else "request"
 
 
+def auto_confirm_reason(studies: dict, prof: dict | None = None) -> str | None:
+    """Audit label when every study in `studies` is in the profile's confirm.skip_kinds (e.g. wake/navcam on Pure),
+    else None (normal confirmation applies)."""
+    from . import profile
+    if not isinstance(studies, dict) or not studies:
+        return None
+    skip = set(profile.confirm_skip_kinds(prof))
+    if not skip:
+        return None
+    kinds = [s.get("kind") for s in studies.values() if isinstance(s, dict)]
+    if kinds and len(kinds) == len(studies) and all(k in skip for k in kinds):
+        return f"auto ({', '.join(dict.fromkeys(kinds))})"
+    return None
+
+
 def confirm_timeout_s() -> float:
     try:
         return float(os.environ.get("PHNT_CONFIRM_TIMEOUT_S", "600"))

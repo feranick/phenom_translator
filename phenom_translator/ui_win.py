@@ -2386,23 +2386,31 @@ class WinPureBackend:
             self.win.send_key(VK_ESCAPE)
             time.sleep(0.2)
 
-        w, btn, _ = self._find_toolbar_button("SemEjectButton")
-        eject_rect = list(btn["rect"])
-        rc = self._click_node(w, btn, allow_offscreen_rect=True, button="right", restore_cursor=False)
-        saved_prev = rc.get("prev_cursor") if isinstance(rc, dict) else None
-
         target = None
+        saved_prev = None
         try:
-            t_menu = time.monotonic()
-            while time.monotonic() - t_menu < 2.0:
-                time.sleep(0.15)
-                menu_nodes, _ = self._get_uia().snapshot(w["hwnd"])
-                target = ui_map.find_navcam_menu_target(menu_nodes, eject_rect)
+            for attempt in range(2):
+                w, btn, _ = self._find_toolbar_button("SemEjectButton")
+                eject_rect = list(btn["rect"])
+                rc = self._click_node(w, btn, allow_offscreen_rect=True, button="right", restore_cursor=False)
+                if saved_prev is None and isinstance(rc, dict):
+                    saved_prev = rc.get("prev_cursor")
+                t_menu = time.monotonic()
+                while time.monotonic() - t_menu < 2.0:
+                    time.sleep(0.15)
+                    menu_nodes, _ = self._get_uia().snapshot(w["hwnd"])
+                    target = ui_map.find_navcam_menu_target(menu_nodes, eject_rect)
+                    if target is not None:
+                        break
                 if target is not None:
                     break
-            if target is None:
+                # Immediately after NavCam -> SEM (within ~0.5 s), Phenom UI can take a moment to enable the
+                # right-click menu on SemEjectButton (BRKRSPC-SEM2 2026-12-23 run_20261223_150223_cc6b96): retry once.
                 self.win.focus_window(w["hwnd"])
                 self.win.send_key(VK_ESCAPE)
+                if attempt == 0:
+                    time.sleep(1.5)
+            if target is None:
                 raise RuntimeError(
                     "right-clicking SemEjectButton did not open the 'Move to NavCam' menu; refusing to click blindly"
                 )

@@ -1253,3 +1253,163 @@ def test_win32_error_5_diagnosis_desktop_keep_awake_and_locked_warning(pure_env,
     st = api.instrument("status")
     assert any("desktop on the Pure PC is locked" in w_txt for w_txt in (st.get("warnings") or []))
     bk.state.pop("desktop_locked", None)
+
+
+def test_auto_confirm_wake_and_navcam_on_pure_and_profile_override(pure_env, monkeypatch):
+    """Pure UI defaults confirm.skip_kinds to ['wake', 'navcam'] (including legacy profile.json lacking 'confirm');
+    XL defaults to (); wake/navcam-only requests run without asking Yes, while any SEM study still asks."""
+    from lab_translator import goahead
+    from phenom_translator import runner_lock
+
+    bk = pure_env["backend"]
+    xl = profile.DEFAULT
+    pure = profile.pure_ui_default()
+    legacy_pure = copy.deepcopy(pure)
+    legacy_pure.pop("confirm", None)
+
+    assert profile.confirm_skip_kinds(xl) == ()
+    assert profile.confirm_skip_kinds(pure) == ("wake", "navcam")
+    assert profile.confirm_skip_kinds(legacy_pure) == ("wake", "navcam")
+    assert runner_lock.auto_confirm_reason({"1_w": {"kind": "wake"}, "2_n": {"kind": "navcam"}}, pure) == "auto (wake, navcam)"
+    assert runner_lock.auto_confirm_reason({"1_w": {"kind": "wake"}, "2_i": {"kind": "image"}}, pure) is None
+    assert runner_lock.auto_confirm_reason({"1_w": {"kind": "wake"}}, xl) is None
+
+    # Invalid skip_kinds (e.g. SEM 'image') is rejected by profile.check()
+    bad_p = copy.deepcopy(pure)
+    bad_p["confirm"] = {"skip_kinds": ["image"]}
+    assert any("confirm.skip_kinds" in e for e in profile.check(bad_p))
+
+    monkeypatch.setenv("PHNT_CONFIRM", "request")
+    asked = []
+    monkeypatch.setattr(goahead, "ask", lambda folder, q, *a, **k: (asked.append(q) or {"answer": "yes", "by": "test"}))
+
+    # 1) Wake + NavCam on Pure runs immediately without calling goahead.ask (and api.run_studies reports confirm='auto')
+    bk.state["instrument_mode"] = "StandbyOrUnloaded"
+    bk.state["operational_mode"] = "Unavailable"
+    bk.state["sem_mode"] = "Off"
+    monkeypatch.setattr(api, "_spawn", lambda f: "in-test")
+    sub = api.run_studies({"1_wake": {"kind": "wake"}, "2_nav": {"kind": "navcam"}})
+    assert sub["ok"] and sub["confirm"] == "auto" and "auto-confirmed" in sub["next"]
+    req_auto = pure_env["out"] / sub["request"]
+    assert runner.Run(req_auto).run() == 0
+    res = store.read_json(req_auto / "results.json")
+    assert res["state"] == "done" and res["studies"]["1_wake"]["ok"] and res["studies"]["2_nav"]["ok"]
+    assert asked == []
+    assert res["confirmations"] == [{"studies": ["1_wake", "2_nav"], "answer": "yes", "by": "auto (wake, navcam)"}]
+
+    # 2) Mixed request (navcam + SEM image) STILL asks for confirmation
+    req_mix = pure_env["out"] / "req_pure_mixed_confirm"
+    req_mix.mkdir(parents=True)
+    store.write_json(req_mix / "request.json", {
+        "request": req_mix.name, "mode": "ui",
+        "studies": {
+            "1_nav": {"kind": "navcam"},
+            "2_img": {"kind": "image", "acquire": {"size_px": [960, 540], "frames": 1, "hfw_um": 500}},
+        },
+    })
+    assert runner.Run(req_mix).run() == 0
+    assert len(asked) == 1
+
+    # 3) Admin override `confirm.skip_kinds = []` forces confirmation even on standalone navcam
+    assert profile.set_value("confirm.skip_kinds", [])["ok"]
+    asked.clear()
+    req_opt = pure_env["out"] / "req_pure_optout_confirm"
+    req_opt.mkdir(parents=True)
+    store.write_json(req_opt / "request.json", {
+        "request": req_opt.name, "mode": "ui",
+        "studies": {"1_nav": {"kind": "navcam"}},
+    })
+    assert runner.Run(req_opt).run() == 0
+    assert len(asked) == 1
+    assert profile.set_value("confirm.skip_kinds", ["wake", "navcam"])["ok"]
+
+
+def test_standby_clears_stale_sem_stage_and_select_navcam_retries_once(pure_env, monkeypatch):
+    """Entering Standby clears sem_stage.json so the next wake -> SEM move doesn't trip _check_start;
+    WinPureBackend.select_navcam retries right-clicking SemEjectButton once if the menu is slow to enable."""
+    from lab_translator import goahead
+    from phenom_translator import runner_lock, ui_win
+
+    bk = pure_env["backend"]
+    monkeypatch.setattr(goahead, "ask", lambda folder, q, *a, **k: {"answer": "yes", "by": "test"})
+
+    # Seed a stale pre-standby stage position (3.2, 1.7) mm in sem_stage.json
+    store.write(runner_lock.STAGE_MEMORY, {
+        "pure-single": {"x_m": 0.0032, "y_m": 0.0017, "how": "prior run", "request": "old", "time": time.time()}
+    })
+    assert runner_lock.sem_stage("pure-single") is not None
+
+    req_stby = pure_env["out"] / "req_standby_clears_stage"
+    req_stby.mkdir(parents=True)
+    store.write_json(req_stby / "request.json", {
+        "request": req_stby.name, "mode": "ui",
+        "studies": {"1_standby": {"kind": "standby"}},
+    })
+    assert runner.Run(req_stby).run() == 0
+    assert runner_lock.sem_stage("pure-single") is None
+
+    # WinPureBackend.select_navcam retries right-click once when attempt 1 misses the popup menu
+    sem_nodes = [
+        {"type": "Button", "class_base": "SemEjectButton", "offscreen": False, "rect": [0, 0, 50, 50]},
+        {"type": "Button", "class_base": "SemFocusButton", "offscreen": False, "rect": [0, 210, 50, 50]},
+    ]
+    menu_nodes = sem_nodes + [
+        {"type": "MenuItem", "name": "Move to NavCam", "offscreen": False, "rect": [52, 4, 140, 40]},
+    ]
+    nav_nodes = [
+        {"type": "Button", "class_base": "MoveToSemButton", "offscreen": False, "rect": [0, 58, 50, 50]},
+        {"type": "Button", "class_base": "NavCamFocusButton", "offscreen": False, "rect": [0, 210, 50, 50]},
+    ]
+    right_clicks = []
+    left_clicks = []
+    switched = {"done": False}
+
+    class _FakeWin:
+        def find_window(self, *_a, **_k):
+            return {"hwnd": 100, "pid": 4242, "title": "Phenom User Interface", "minimized": False}
+        def focus_window(self, _hwnd):
+            return True
+        def is_desktop_locked(self):
+            return False, "Default"
+        def send_key(self, _vk, **_k):
+            return 2
+        def click_screen(self, x, y, *, button="left", **_k):
+            if button == "right":
+                right_clicks.append((x, y))
+            else:
+                left_clicks.append((x, y))
+                switched["done"] = True
+            return {"x": x, "y": y}
+
+    class _FakeUia:
+        def snapshot(self, _hwnd):
+            if switched["done"]:
+                return nav_nodes, [None] * len(nav_nodes)
+            # First right-click attempt sees no popup menu; second right-click sees 'Move to NavCam'
+            if len(right_clicks) >= 2:
+                return menu_nodes, [None] * len(menu_nodes)
+            return sem_nodes, [None] * len(sem_nodes)
+
+    now = [0.0]
+    monkeypatch.setattr(ui_win.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(ui_win.time, "sleep", lambda s: now.__setitem__(0, now[0] + float(s)))
+    wbk = ui_win.WinPureBackend.__new__(ui_win.WinPureBackend)
+    wbk.gallery_dir = pure_env["gallery_dir"]
+    wbk.process_name = "PhenomUserInterface"
+    wbk.win = _FakeWin()
+    wbk._uia_local = type("_L", (), {"reader": _FakeUia()})()
+    wbk._pos_m = [0.0, 0.0]
+    wbk._has_fei_anchor = False
+    wbk._fei_offset_m = None
+    wbk._last_fei_pos_m = None
+    wbk._last_beam_shift_m = None
+    wbk._last_fei_size_px = None
+    wbk._last_snap = None
+    wbk._last_state = None
+    wbk._last_state_at = float("-inf")
+    wbk._acquire_btn_cache = None
+
+    st_out = wbk.select_navcam(timeout_s=5.0)
+    assert st_out["operational_mode"] == "LiveNavCam"
+    assert len(right_clicks) == 2
+    assert len(left_clicks) == 1 and left_clicks[0][0] > 50  # clicked 'Move to NavCam', never SemEjectButton!

@@ -499,8 +499,11 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
         req["policy"] = pol            # the limits it was validated with hold for its whole run
     if sess is not None:
         req["session"] = {"id": sess.id, "started_at": sess.started, "user": sess.user, "pid": os.getpid()}
+    auto_why = None if survey else _runner().auto_confirm_reason(studies, prof)
     if survey:
         req["survey"], req["confirm"] = survey, "survey"
+    elif auto_why:
+        req["confirm"] = "auto"
     store.write_json(folder / "request.json", req)
     store.write_json(folder / "state.json", {"request": folder.name, "state": "queued"})
     how = _spawn(folder)
@@ -513,6 +516,8 @@ def run_studies(studies: dict, survey: str | None = None) -> dict:
     if survey:
         out["next"] = (f"inside survey {survey}: no question; follow it with study_status, then survey_status for "
                        "the survey as a whole")
+    elif auto_why:
+        out["next"] = f"auto-confirmed ({auto_why}): no question; follow it with study_status"
     elif req["confirm"] != "never":
         out["next"] = ("the runner asks the operator before it starts: call study_status, show its question to the "
                        "person, and call confirm with their own answer (or they answer in the panel on the PC)")

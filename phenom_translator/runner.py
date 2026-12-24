@@ -55,6 +55,7 @@ from .runner_lock import (
     _cal_better,
     _used,
     _uses_eds,
+    auto_confirm_reason,
     confirm_policy,
     confirm_timeout_s,
     exclusive_wanted,
@@ -1200,6 +1201,9 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             mode = self.a.activate()
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "kind": "wake", "from": before, "error": f"{type(e).__name__}: {e}"}
+        if mode == "Operational" and isinstance(self.prof.get("ui"), dict):
+            # Pure resets its SEM stage to (0, 0) after Standby: drop any pre-standby sem_stage.json record
+            self._forget_stage(self._holder_id())
         return {"ok": mode == "Operational", "kind": "wake", "from": before, "instrument_mode": mode,
                 **({} if mode == "Operational" else {"error": f"the instrument is in {mode}"})}
 
@@ -1221,6 +1225,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         if not hasattr(self.a, "standby"):
             return {"ok": False, "kind": "standby", "from": before,
                     "error": "standby is not supported on this instrument adapter"}
+        hid = self._holder_id()
         self.state(message="putting the Phenom into Standby")
         self._restoring = True          # leaving Operational is intentional; watchdog must not trip
         try:
@@ -1232,6 +1237,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         if ok:
             self._entered_standby = True
             self.changed.clear()
+            self._forget_stage(hid)
         else:
             self._restoring = False
         return {"ok": ok, "kind": "standby", "from": before, "instrument_mode": mode,
@@ -1267,6 +1273,24 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         q = "Load the sample? " + ("The door closes (its motor): hands clear of the door. " if door == "motor" else "")
         return q + ("Then the chamber pumps down and the sample goes under the NavCam (about 10 s)"
                     + (", then under the SEM (about a minute, pumping)." if then == "sem" else "."))
+
+    def _forget_stage(self, hid: str):
+        """Drop recorded SEM stage position(s) after Standby (Pure parks and re-homes to (0, 0) on wake)."""
+        try:
+            mem = store.read(STAGE_MEMORY)
+            if not mem:
+                return
+            changed = False
+            if isinstance(self.prof.get("ui"), dict):
+                mem.clear()
+                changed = True
+            elif hid in mem:
+                mem.pop(hid, None)
+                changed = True
+            if changed:
+                store.write(STAGE_MEMORY, mem)
+        except Exception as e:  # noqa: BLE001 - a record only
+            self.log(f"forget stage ({STAGE_MEMORY}): {e}")
 
     def _forget_holder(self, hid: str):
         """After a load the holder may carry another sample: phnt's records for it (the stage under the SEM, the WD in
@@ -1547,7 +1571,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
         except Exception as e:  # noqa: BLE001 - the adapter's own check still applies
             self.log(f"stroke not read: {e}")
 
-    def _run_studies_loop(self, names: list[str], woke: str | None, policy: str) -> None:
+    def _run_studies_loop(self, names: list[str], woke: str | None, policy: str, auto_why: str | None = None) -> None:
         runners = {
             "image": self.run_image, "navcam": self.run_navcam, "move": self.run_move, "select": self.run_select,
             "standby": self.run_standby,
@@ -1562,7 +1586,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             if i > 1:
                 self.between_studies(name)
             s = self.studies[name]
-            if (policy == "study" or (policy == "never" and s["kind"] == "standby" and getattr(self, "_going_standby", False))) and not self.survey_id:
+            if (policy == "study" or (policy == "never" and s["kind"] == "standby" and getattr(self, "_going_standby", False))) and not self.survey_id and not auto_why:
                 self.confirm([name])
             self.state(state="running", study=name, index=i, of=len(names), question=None, message=None)
             self.log(f"study {i}/{len(names)} {name} ({s['kind']})")
@@ -1717,17 +1741,20 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
             names = study_order(self.studies)
             policy = confirm_policy()
             self.results["confirm_policy"] = policy
+            auto_why = None if self.survey_id else auto_confirm_reason(self.studies, self.prof)
             if self.survey_id:
                 # inside an approved survey: the operator's Yes was given once for it (run_studies checked this
                 # request against it)
                 self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": f"survey {self.survey_id}"}]
+            elif auto_why:
+                self.results["confirmations"] = [{"studies": names, "answer": "yes", "by": auto_why}]
             elif policy == "request":
                 self.confirm(names)
             woke = names[0] if self.studies[names[0]].get("kind") == "wake" else None
             if woke:
                 # before anything is read: in Standby the settings do not read (GetHFWRange fails)
-                # always asked (tier 3), with PHNT_CONFIRM=never too, when there is something to wake
-                if (policy == "study" or (policy == "never" and self._waking)) and not self.survey_id:
+                # always asked (tier 3), with PHNT_CONFIRM=never too, when there is something to wake (unless auto-approved)
+                if (policy == "study" or (policy == "never" and self._waking)) and not self.survey_id and not auto_why:
                     self.confirm([woke])
                 self.state(state="running", study=woke, index=1, of=len(names), question=None)
                 self.log(f"study 1/{len(names)} {woke} (wake)")
@@ -1750,7 +1777,7 @@ class Run(_FocusMixin, _ImagingMixin, _EdsMixin):
                     self._exclusive = True
                 self._capture_as_found()
                 self.watch_start()
-            self._run_studies_loop(names, woke, policy)
+            self._run_studies_loop(names, woke, policy, auto_why=auto_why)
             final = "done"
         except Stop as e:
             final = self._handle_stop(e)
